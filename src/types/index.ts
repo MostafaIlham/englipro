@@ -17,6 +17,7 @@ export interface Profile {
 export interface Article {
   id:           string
   title:        string
+  subtitle?:    string | null
   source:       string | null
   author:       string | null
   published_at: string          // ISO date string
@@ -25,6 +26,7 @@ export interface Article {
   bangla_body:  string | null
   cover_image:  string | null
   extra_images: { url: string; caption: string; placement: string }[] | null
+  read_minutes?: number
   is_published: boolean
   created_by:   string
   created_at:   string

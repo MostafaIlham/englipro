@@ -1,18 +1,25 @@
 import { Routes, Route } from 'react-router-dom'
+import { AuthProvider } from './context/AuthContext'
 import Layout from './components/Layout'
 import Home from './pages/Home'
+import Login from './pages/auth/Login'
+import Register from './pages/auth/Register'
 import Placeholder from './pages/Placeholder'
 
 export default function App() {
   return (
-    <Routes>
-      <Route element={<Layout />}>
-        <Route path="/"         element={<Home />} />
-        <Route path="/words"    element={<Placeholder title="My Words" />} />
-        <Route path="/quiz"     element={<Placeholder title="Quiz" />} />
-        <Route path="/progress" element={<Placeholder title="My Progress" />} />
-        <Route path="/more"     element={<Placeholder title="More" />} />
-      </Route>
-    </Routes>
+    <AuthProvider>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route path="/"         element={<Home />} />
+          <Route path="/login"    element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/words"    element={<Placeholder title="My Words (আমার সংরক্ষিত শব্দ)" />} />
+          <Route path="/quiz"     element={<Placeholder title="Quiz (কুইজ ও অনুশীলন)" />} />
+          <Route path="/progress" element={<Placeholder title="My Progress (শিক্ষার অগ্রগতি)" />} />
+          <Route path="/more"     element={<Placeholder title="Menu & Settings (মেনু ও সেটিংস)" />} />
+        </Route>
+      </Routes>
+    </AuthProvider>
   )
 }
