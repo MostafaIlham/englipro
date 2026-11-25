@@ -22,17 +22,22 @@ export default {
       },
       fontFamily: {
         display: ['"Playfair Display"', 'Georgia', 'serif'],
-        bengali: ['"Noto Sans Bengali"', 'sans-serif'],
-        body:    ['Georgia', '"Times New Roman"', 'ui-serif', 'serif'],
+        bengali: ['"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
+        body:    ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
         ui:      ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
       },
       borderRadius: {
-        card: '14px',
-        btn:  '10px',
+        card: '20px',
+        btn:  '12px',
+        pill: '9999px',
+      },
+      boxShadow: {
+        'soft': '0 4px 20px -2px rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.02)',
+        'card-hover': '0 10px 25px -4px rgba(37, 99, 235, 0.1), 0 4px 10px -2px rgba(37, 99, 235, 0.04)',
       },
       animation: {
-        'slide-up': 'slideUp 0.28s ease-out',
-        'fade-in':  'fadeIn 0.2s ease-out',
+        'slide-up': 'slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
+        'fade-in':  'fadeIn 0.25s ease-out',
       },
       keyframes: {
         slideUp: {

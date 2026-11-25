@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react'
 import { Sun, Moon } from 'lucide-react'
 
-export type Theme = 'paper' | 'dark'
+export type Theme = 'light' | 'dark'
 
 export default function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem('englipro-theme') as Theme | null
     if (saved) return saved
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'paper'
+    return 'light' // Default to soft bright Ed-Tech look!
   })
 
   useEffect(() => {
@@ -21,30 +21,29 @@ export default function ThemeToggle() {
   }, [theme])
 
   const toggle = () => {
-    setTheme(prev => (prev === 'dark' ? 'paper' : 'dark'))
+    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'))
   }
 
   return (
     <button
       onClick={toggle}
-      title={theme === 'dark' ? 'Switch to Paper mode (দিনের আলো)' : 'Switch to Dark mode (রাত্রিকালীন মোড)'}
+      title={theme === 'dark' ? 'সফট লাইট মোড' : 'ডার্ক মোড'}
       aria-label="Toggle Theme"
-      className="p-2 rounded-lg border flex items-center gap-2 text-xs font-medium font-ui transition-all duration-150 active:scale-95 shadow-sm"
+      className="px-3 py-1.5 rounded-full border flex items-center gap-2 text-xs font-medium font-ui transition-all duration-150 active:scale-95 bg-white/80 dark:bg-slate-800 shadow-sm hover:shadow"
       style={{
-        backgroundColor: 'var(--ep-surface)',
         borderColor: 'var(--ep-border)',
         color: 'var(--ep-primary)'
       }}
     >
       {theme === 'dark' ? (
         <>
-          <Sun size={17} className="text-amber-400" />
-          <span className="hidden sm:inline">Paper (পড়া মোড)</span>
+          <Sun size={15} className="text-amber-400" />
+          <span>Soft Light</span>
         </>
       ) : (
         <>
-          <Moon size={17} className="text-sky-700" />
-          <span className="hidden sm:inline">Dark (রাত্রিকালীন)</span>
+          <Moon size={15} className="text-blue-600" />
+          <span>Dark Mode</span>
         </>
       )}
     </button>
