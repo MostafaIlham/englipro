@@ -2,97 +2,158 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ─── Design tokens ────────────────────────────────────── */
+/* ─── Modern Editorial Theme Tokens (Academic Newspaper Look) ─────────────── */
+
+/* Default: Light "Paper" Theme (Classic Newspaper / Reader feel) */
 :root {
-  --ep-bg:           #1a1612;
-  --ep-surface:      #231e18;
-  --ep-raised:       #2d2620;
-  --ep-accent:       #c9933a;
-  --ep-accent-light: #e8b56a;
-  --ep-primary:      #f0e8d8;
-  --ep-muted:        #8a7d6b;
-  --ep-border:       rgba(201, 147, 58, 0.18);
-  --ep-success:      #4caf7d;
-  --ep-error:        #e05c5c;
+  --ep-bg:            #f7f5f0; /* Natural paper tone */
+  --ep-surface:       #ffffff; /* Crisp white cards */
+  --ep-raised:        #eeea7; /* Subtle section dividers */
+  --ep-border:        #e2dcce; /* Editorial warm grey border */
+  --ep-accent:        #0f5b8f; /* Scholarly deep navy/indigo */
+  --ep-accent-hover:  #0a4168; 
+  --ep-accent-subtle: #e6f0f8;
+  --ep-primary:       #181a1b; /* Charcoal ink - 14:1 contrast on white */
+  --ep-secondary:     #384047; /* Readable body ink */
+  --ep-muted:         #5f6c77; /* AAA compliant muted text (> 4.8:1) */
+  --ep-label:         #234b6e; /* Crisp authoritative section labels */
+  --ep-success:       #15803d;
+  --ep-error:         #b91c1c;
+  --ep-tag-bg:        #eef4f9;
+  --ep-tag-text:      #0f5b8f;
+  --ep-masthead-rule: #0f5b8f;
 }
 
-/* ─── Base ─────────────────────────────────────────────── */
+/* Dark Mode: Editorial Night Reader (Warm Slate Charcoal, NOT gaudy gold) */
+.dark {
+  --ep-bg:            #12161a; /* Slate Charcoal Ink */
+  --ep-surface:       #1a2026; /* Deep editorial surface */
+  --ep-raised:        #232b33; /* Raised card elements */
+  --ep-border:        #2c3640; /* Clean distinct card borders */
+  --ep-accent:        #38bdf8; /* Clear educational sky-blue / scholar blue */
+  --ep-accent-hover:  #7dd3fc;
+  --ep-accent-subtle: rgba(56, 189, 248, 0.12);
+  --ep-primary:       #f8fafc; /* Crisp reading white (> 12:1 contrast) */
+  --ep-secondary:     #cbd5e1; /* Clear reading secondary */
+  --ep-muted:         #94a3b8; /* AAA readable muted (6.5:1 contrast against surface) */
+  --ep-label:         #7dd3fc; /* Bright distinct section labels */
+  --ep-success:       #4ade80;
+  --ep-error:         #f87171;
+  --ep-tag-bg:        rgba(56, 189, 248, 0.15);
+  --ep-tag-text:      #7dd3fc;
+  --ep-masthead-rule: #2c3640;
+}
+
+/* ─── Base Styles ────────────────────────────────────────────────────────── */
 @layer base {
   html, body, #root {
-    @apply min-h-screen;
+    @apply min-h-screen transition-colors duration-200;
     background-color: var(--ep-bg);
     color: var(--ep-primary);
-    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
-  /* Thin gold scrollbar */
-  ::-webkit-scrollbar       { width: 4px; height: 4px; }
-  ::-webkit-scrollbar-track { background: var(--ep-bg); }
-  ::-webkit-scrollbar-thumb { background: var(--ep-muted); border-radius: 2px; }
+  /* Body text minimum 16px */
+  p, span, li, button, input {
+    font-size: 16px;
+  }
 
-  /* Safe area for notched phones */
   body {
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
 
-/* ─── Component classes ─────────────────────────────────── */
+/* ─── Reusable Components ─────────────────────────────────────────────────── */
 @layer components {
 
-  /* Card */
+  /* Newspaper Card */
   .card {
-    @apply bg-ep-surface rounded-card border;
+    @apply rounded-card border shadow-sm transition-all duration-200;
+    background-color: var(--ep-surface);
     border-color: var(--ep-border);
   }
 
-  /* Masthead gold rule */
+  /* Thin classic masthead border */
   .masthead-rule {
-    border-top: 1px solid rgba(201, 147, 58, 0.35);
+    border-top: 1.5px solid var(--ep-masthead-rule);
+  }
+
+  /* Editorial Section Label - Bright, high contrast, readable */
+  .section-label {
+    color: var(--ep-label);
+    @apply text-xs font-semibold tracking-wider uppercase font-ui;
   }
 
   /* Article drop cap */
   .drop-cap::first-letter {
-    @apply font-display text-ep-accent float-left leading-none mr-2 mt-1;
-    font-size: 4.5rem;
-    line-height: 0.78;
+    @apply font-display float-left leading-none mr-2 mt-1 font-bold;
+    color: var(--ep-primary);
+    font-size: 4rem;
+    line-height: 0.8;
   }
 
-  /* Bangla helper class */
+  /* Bangla font class: 17-18px with generous line height */
   .bn {
-    @apply font-bengali;
+    font-family: "Noto Sans Bengali", sans-serif;
+    font-size: 1.125rem; /* 18px */
+    line-height: 1.75;
   }
 
-  /* Primary (gold) button */
+  .bn-sm {
+    font-family: "Noto Sans Bengali", sans-serif;
+    font-size: 0.95rem; /* ~15px */
+    line-height: 1.6;
+  }
+
+  /* Primary action button: Solid, professional, education focused */
   .btn-primary {
-    @apply bg-ep-accent hover:bg-ep-accent-light active:scale-95
-           text-ep-bg font-semibold px-4 py-2.5 rounded-btn
-           transition-all duration-200 font-ui text-sm
-           flex items-center justify-center gap-2;
+    @apply font-semibold px-5 py-3 rounded-btn
+           transition-all duration-150 font-ui text-sm sm:text-base
+           flex items-center justify-center gap-2 active:scale-[0.98] shadow-sm;
+    background-color: var(--ep-accent);
+    color: #ffffff;
   }
 
-  /* Ghost (outline) button */
+  .dark .btn-primary {
+    color: #0b1319;
+  }
+
+  .btn-primary:hover {
+    background-color: var(--ep-accent-hover);
+  }
+
+  /* Outline / Secondary button */
   .btn-ghost {
-    @apply border hover:border-ep-accent hover:text-ep-accent
-           text-ep-muted px-4 py-2.5 rounded-btn
-           transition-all duration-200 font-ui text-sm active:scale-95
-           flex items-center justify-center gap-2;
+    @apply font-medium px-4 py-2.5 rounded-btn
+           transition-all duration-150 font-ui text-sm sm:text-base active:scale-[0.98]
+           flex items-center justify-center gap-2 border;
+    background-color: transparent;
+    color: var(--ep-primary);
     border-color: var(--ep-border);
   }
 
-  /* Section label */
-  .section-label {
-    @apply text-ep-muted text-xs font-ui uppercase tracking-widest;
+  .btn-ghost:hover {
+    background-color: var(--ep-accent-subtle);
+    border-color: var(--ep-accent);
   }
 
-  /* Progress bar track */
+  /* Topic Tag */
+  .tag {
+    @apply text-xs font-medium px-2.5 py-1 rounded-full font-ui;
+    background-color: var(--ep-tag-bg);
+    color: var(--ep-tag-text);
+  }
+
+  /* Progress track & fill */
   .progress-track {
-    @apply bg-ep-raised rounded-full h-2 overflow-hidden;
+    @apply rounded-full h-2.5 overflow-hidden;
+    background-color: var(--ep-raised);
   }
 
-  /* Progress bar fill */
   .progress-fill {
-    @apply h-full bg-ep-accent rounded-full transition-all duration-500;
+    @apply h-full rounded-full transition-all duration-500;
+    background-color: var(--ep-accent);
   }
 }

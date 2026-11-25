@@ -3,8 +3,8 @@ import Navbar from './Navbar'
 
 export default function Layout() {
   return (
-    <div className="min-h-screen bg-ep-bg flex flex-col">
-      {/* Page content — padded bottom so navbar doesn't cover it */}
+    <div className="min-h-screen bg-ep-bg flex flex-col transition-colors duration-200">
+      {/* Page content */}
       <main className="flex-1 pb-24">
         <Outlet />
       </main>
