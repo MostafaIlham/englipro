@@ -1,0 +1,98 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Design tokens ────────────────────────────────────── */
+:root {
+  --ep-bg:           #1a1612;
+  --ep-surface:      #231e18;
+  --ep-raised:       #2d2620;
+  --ep-accent:       #c9933a;
+  --ep-accent-light: #e8b56a;
+  --ep-primary:      #f0e8d8;
+  --ep-muted:        #8a7d6b;
+  --ep-border:       rgba(201, 147, 58, 0.18);
+  --ep-success:      #4caf7d;
+  --ep-error:        #e05c5c;
+}
+
+/* ─── Base ─────────────────────────────────────────────── */
+@layer base {
+  html, body, #root {
+    @apply min-h-screen;
+    background-color: var(--ep-bg);
+    color: var(--ep-primary);
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Thin gold scrollbar */
+  ::-webkit-scrollbar       { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track { background: var(--ep-bg); }
+  ::-webkit-scrollbar-thumb { background: var(--ep-muted); border-radius: 2px; }
+
+  /* Safe area for notched phones */
+  body {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* ─── Component classes ─────────────────────────────────── */
+@layer components {
+
+  /* Card */
+  .card {
+    @apply bg-ep-surface rounded-card border;
+    border-color: var(--ep-border);
+  }
+
+  /* Masthead gold rule */
+  .masthead-rule {
+    border-top: 1px solid rgba(201, 147, 58, 0.35);
+  }
+
+  /* Article drop cap */
+  .drop-cap::first-letter {
+    @apply font-display text-ep-accent float-left leading-none mr-2 mt-1;
+    font-size: 4.5rem;
+    line-height: 0.78;
+  }
+
+  /* Bangla helper class */
+  .bn {
+    @apply font-bengali;
+  }
+
+  /* Primary (gold) button */
+  .btn-primary {
+    @apply bg-ep-accent hover:bg-ep-accent-light active:scale-95
+           text-ep-bg font-semibold px-4 py-2.5 rounded-btn
+           transition-all duration-200 font-ui text-sm
+           flex items-center justify-center gap-2;
+  }
+
+  /* Ghost (outline) button */
+  .btn-ghost {
+    @apply border hover:border-ep-accent hover:text-ep-accent
+           text-ep-muted px-4 py-2.5 rounded-btn
+           transition-all duration-200 font-ui text-sm active:scale-95
+           flex items-center justify-center gap-2;
+    border-color: var(--ep-border);
+  }
+
+  /* Section label */
+  .section-label {
+    @apply text-ep-muted text-xs font-ui uppercase tracking-widest;
+  }
+
+  /* Progress bar track */
+  .progress-track {
+    @apply bg-ep-raised rounded-full h-2 overflow-hidden;
+  }
+
+  /* Progress bar fill */
+  .progress-fill {
+    @apply h-full bg-ep-accent rounded-full transition-all duration-500;
+  }
+}
