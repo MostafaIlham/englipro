@@ -6,8 +6,8 @@ export type Theme = 'light' | 'dark'
 export default function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(() => {
     const saved = localStorage.getItem('englipro-theme') as Theme | null
-    if (saved) return saved
-    return 'light' // Default to soft bright Ed-Tech look!
+    if (saved === 'dark' || saved === 'light') return saved
+    return 'light' // Default to bright soft Ed-Tech mode
   })
 
   useEffect(() => {
@@ -27,18 +27,19 @@ export default function ThemeToggle() {
   return (
     <button
       onClick={toggle}
-      title={theme === 'dark' ? 'সফট লাইট মোড' : 'ডার্ক মোড'}
+      title={theme === 'dark' ? 'সফট লাইট মোডে ফিরুন' : 'ডার্ক মোড চালু করুন'}
       aria-label="Toggle Theme"
-      className="px-3 py-1.5 rounded-full border flex items-center gap-2 text-xs font-medium font-ui transition-all duration-150 active:scale-95 bg-white/80 dark:bg-slate-800 shadow-sm hover:shadow"
+      className="px-3 py-1.5 rounded-full border flex items-center gap-2 text-xs font-semibold font-ui transition-all duration-150 active:scale-95 shadow-sm"
       style={{
-        borderColor: 'var(--ep-border)',
-        color: 'var(--ep-primary)'
+        backgroundColor: 'var(--card-inner-box)',
+        borderColor:     'var(--ep-border)',
+        color:           'var(--ep-primary)',
       }}
     >
       {theme === 'dark' ? (
         <>
           <Sun size={15} className="text-amber-400" />
-          <span>Soft Light</span>
+          <span className="text-amber-300 font-bold">Light Mode</span>
         </>
       ) : (
         <>
