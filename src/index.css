@@ -2,72 +2,36 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ─── Soft Ed-Tech Theme (Apar's Classroom Modern Style) ─────────────────── */
+/* ─── EngliPro Official Ed-Tech Theme (Single Clean Mode) ─────────────────── */
 
 :root {
-  /* ☀️ Light Mode */
-  --ep-bg:            #f8faff; /* Soft cloud blue */
-  --ep-surface:       #ffffff;
-  --ep-raised:        #f1f5f9;
-  --ep-border:        #e2e8f0;
-  --ep-accent:        #2563eb; /* Vibrant Education Blue */
-  --ep-accent-hover:  #1d4ed8; 
-  --ep-accent-subtle: #eff6ff;
-  --ep-primary:       #0f172a; /* Deep charcoal black (100% readable) */
-  --ep-secondary:     #334155; /* Slate 700 */
-  --ep-muted:         #64748b; /* Slate 500 */
-  --ep-label:         #2563eb;
-  --ep-success:       #16a34a;
-  --ep-error:         #dc2626;
+  --ep-brand:         #0A5C46; /* Official EngliPro deep emerald */
+  --ep-brand-hover:   #084837;
+  --ep-brand-subtle:  #ECFDF5; /* Soft emerald background */
+  --ep-red:           #F0483E; /* Official logo red dot */
+  --ep-ink:           #0B2A22; /* Official deep forest ink */
+  --ep-bg:            #F8FAFB; /* Soft, clean, pristine light background */
+  --ep-surface:       #FFFFFF; /* Crisp white cards */
+  --ep-border:        #E2E8F0; /* Soft card border */
+  --ep-primary:       #0B2A22; /* 100% readable crisp dark ink text */
+  --ep-secondary:     #334155; /* Slate 700 for body reading */
+  --ep-muted:         #64748B; /* Slate 500 for captions & labels */
 
-  /* Card pastels in Light Mode */
-  --card-blue-bg:     #f0f7ff;
-  --card-blue-border: #bfdbfe;
-  --card-green-bg:    #f0fdf4;
-  --card-green-border:#bbf7d0;
-  --card-purple-bg:   #faf5ff;
-  --card-purple-border:#e9d5ff;
-  --card-amber-bg:    #fffbeb;
-  --card-amber-border:#fde68a;
-
-  --card-inner-box:   #ffffff;
-  --card-inner-border:#e2e8f0;
-}
-
-/* 🌙 Dark Mode (Crisp, High Contrast, 100% Readable) */
-.dark {
-  --ep-bg:            #090d16; /* Deep midnight navy */
-  --ep-surface:       #131c2e; /* Slate navy surface */
-  --ep-raised:        #1e293b; /* Slate 800 */
-  --ep-border:        #26354a;
-  --ep-accent:        #38bdf8; /* Sky blue */
-  --ep-accent-hover:  #7dd3fc;
-  --ep-accent-subtle: rgba(56, 189, 248, 0.12);
-  --ep-primary:       #ffffff; /* PURE CRISP WHITE for all headlines & main text */
-  --ep-secondary:     #e2e8f0; /* Crisp light slate for body */
-  --ep-muted:         #94a3b8; /* Clear readable muted text */
-  --ep-label:         #38bdf8;
-  --ep-success:       #4ade80;
-  --ep-error:         #f87171;
-
-  /* Card pastels in Dark Mode: Solid dark slate with vibrant colored borders */
-  --card-blue-bg:     #131d2e;
-  --card-blue-border: #2563eb;
-  --card-green-bg:    #0f231c;
-  --card-green-border:#059669;
-  --card-purple-bg:   #1f1530;
-  --card-purple-border:#7c3aed;
-  --card-amber-bg:    #26190b;
-  --card-amber-border:#d97706;
-
-  --card-inner-box:   #0d1522;
-  --card-inner-border:#1e293b;
+  /* Pastel Card Variations (Apar's Classroom Modern Style) */
+  --card-green-bg:    #F0FDF4;
+  --card-green-border:#A7F3D0;
+  --card-blue-bg:     #F0F7FF;
+  --card-blue-border: #BAE6FD;
+  --card-purple-bg:   #FAF5FF;
+  --card-purple-border:#E9D5FF;
+  --card-amber-bg:    #FFFBEB;
+  --card-amber-border:#FDE68A;
 }
 
 /* ─── Base Styles ────────────────────────────────────────────────────────── */
 @layer base {
   html, body, #root {
-    @apply min-h-screen transition-colors duration-200;
+    @apply min-h-screen;
     background-color: var(--ep-bg);
     color: var(--ep-primary);
     font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -88,15 +52,15 @@
 @layer components {
 
   /* Pastel Card Variations */
-  .card-pastel-blue {
-    background-color: var(--card-blue-bg);
-    border: 1.5px solid var(--card-blue-border);
-    @apply rounded-card p-5 sm:p-6 transition-all shadow-sm;
-  }
-
   .card-pastel-green {
     background-color: var(--card-green-bg);
     border: 1.5px solid var(--card-green-border);
+    @apply rounded-card p-5 sm:p-6 transition-all shadow-sm;
+  }
+
+  .card-pastel-blue {
+    background-color: var(--card-blue-bg);
+    border: 1.5px solid var(--card-blue-border);
     @apply rounded-card p-5 sm:p-6 transition-all shadow-sm;
   }
 
@@ -130,48 +94,39 @@
     line-height: 1.6;
   }
 
-  /* Primary Button */
+  /* Primary Button: Uses Official EngliPro Emerald Green */
   .btn-primary {
     @apply font-semibold px-5 py-3 rounded-btn
            transition-all duration-150 font-ui text-sm sm:text-base
            flex items-center justify-center gap-2 active:scale-[0.98]
-           shadow-sm hover:shadow;
-    background-color: var(--ep-accent);
-    color: #ffffff;
-  }
-
-  .dark .btn-primary {
-    color: #08111e;
-    font-weight: 700;
+           text-white shadow-sm hover:shadow;
+    background-color: var(--ep-brand);
   }
 
   .btn-primary:hover {
-    background-color: var(--ep-accent-hover);
+    background-color: var(--ep-brand-hover);
   }
 
   /* Secondary Button */
   .btn-secondary {
     @apply font-medium px-4 py-2.5 rounded-btn
            transition-all duration-150 font-ui text-sm sm:text-base active:scale-[0.98]
-           flex items-center justify-center gap-2 border;
-    background-color: var(--card-inner-box);
+           flex items-center justify-center gap-2 border bg-white;
     color: var(--ep-primary);
     border-color: var(--ep-border);
   }
 
   .btn-secondary:hover {
-    border-color: var(--ep-accent);
-    color: var(--ep-accent);
+    border-color: var(--ep-brand);
+    color: var(--ep-brand);
   }
 
   /* Progress track & fill */
   .progress-track {
-    @apply rounded-full h-2.5 overflow-hidden;
-    background-color: var(--ep-raised);
+    @apply rounded-full h-2.5 overflow-hidden bg-emerald-100;
   }
 
   .progress-fill {
-    @apply h-full rounded-full transition-all duration-500;
-    background-color: var(--ep-accent);
+    @apply h-full rounded-full transition-all duration-500 bg-[#0A5C46];
   }
 }
