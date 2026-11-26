@@ -2,14 +2,15 @@ import { useState, useEffect, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft, Upload, FileSpreadsheet, Calendar, Sparkles,
-  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search
+  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { DictionaryWord, WordOfTheDay } from '../../types'
 import Logo from '../../components/Logo'
+import AdminArticlesTab from './AdminArticlesTab'
 
-type AdminTab = 'csv' | 'wotd'
+type AdminTab = 'csv' | 'wotd' | 'articles'
 
 interface ParsedCsvWord {
   word: string
@@ -306,26 +307,38 @@ export default function AdminPanel() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+        <button
+          onClick={() => setActiveTab('articles')}
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+            activeTab === 'articles' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <FileText size={15} />
+          <span>Articles & AI</span>
+        </button>
         <button
           onClick={() => setActiveTab('csv')}
-          className={`py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
             activeTab === 'csv' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
           <FileSpreadsheet size={15} />
-          <span>Word Bank CSV Import</span>
+          <span>CSV Words</span>
         </button>
         <button
           onClick={() => setActiveTab('wotd')}
-          className={`py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
             activeTab === 'wotd' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
           <Sparkles size={15} />
-          <span>Word of the Day</span>
+          <span>Word of Day</span>
         </button>
       </div>
+
+      {/* ── TAB 0: Articles & AI Importer ──────────────────────────────── */}
+      {activeTab === 'articles' && <AdminArticlesTab />}
 
       {/* ── TAB 1: CSV Import ──────────────────────────────────────────── */}
       {activeTab === 'csv' && (
