@@ -132,4 +132,65 @@
   .progress-fill {
     @apply h-full rounded-full transition-all duration-500 bg-[#0A5C46];
   }
+
+  /* ── Reader Article Body: comfortable reading typography ────────────── */
+  .reader-body {
+    font-size: 18px;
+    line-height: 1.85;
+    max-width: 65ch;   /* ~65 chars per line */
+    color: #2D3748;
+  }
+
+  /* Tapped word: yellow underline highlight */
+  .word-tapped {
+    text-decoration: underline;
+    text-decoration-color: #FBBF24;
+    text-decoration-thickness: 2.5px;
+    text-underline-offset: 3px;
+  }
+
+  /* Saved word: green dotted underline */
+  .word-saved {
+    text-decoration: underline;
+    text-decoration-color: #0A5C46;
+    text-decoration-style: dotted;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+
+  /* Plain white card with thin border (replaces colored card variants for most cards) */
+  .card-plain {
+    background-color: #FFFFFF;
+    border: 1.5px solid #E8E3DA;
+    @apply rounded-card p-5 sm:p-6 transition-all shadow-sm;
+  }
+
+  /* Level badge variants */
+  .badge-easy {
+    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold;
+    background-color: #DCFCE7;
+    color: #15803D;
+    border: 1px solid #86EFAC;
+  }
+  .badge-bcs {
+    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold;
+    background-color: #EEF2FF;
+    color: #4338CA;
+    border: 1px solid #A5B4FC;
+  }
+  .badge-advanced {
+    @apply inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold;
+    background-color: #FEF3C7;
+    color: #92400E;
+    border: 1px solid #FDE68A;
+  }
+}
+
+/* Hide scrollbar globally for overflow-x-auto chip rows */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }

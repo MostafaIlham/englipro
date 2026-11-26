@@ -8,9 +8,10 @@ interface WordPopupProps {
   word: string | null
   isOpen: boolean
   onClose: () => void
+  onWordSaved?: (word: string) => void
 }
 
-export default function WordPopup({ word, isOpen, onClose }: WordPopupProps) {
+export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPopupProps) {
   const { user } = useAuth()
   const [wordData, setWordData] = useState<DictionaryWord | null>(null)
   const [loading, setLoading] = useState(false)
@@ -132,6 +133,7 @@ export default function WordPopup({ word, isOpen, onClose }: WordPopupProps) {
             next_review: new Date().toISOString().split('T')[0],
           }, { onConflict: 'user_id,word_id' })
         setIsSaved(true)
+        onWordSaved?.(wordData.word)
       }
     } catch (err) {
       console.error('Error saving word:', err)

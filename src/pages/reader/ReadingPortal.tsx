@@ -19,6 +19,14 @@ const CATEGORIES: { id: CategoryFilter; label: string; sub: string; icon: any; c
   { id: 'passage',   label: 'পরীক্ষার প্যাসেজ',     sub: 'Exam Passages',icon: BookText,      color: 'text-amber-800',  bg: 'bg-amber-50',     border: 'border-amber-200' },
 ]
 
+function LevelBadge({ level }: { level?: string | null }) {
+  if (!level) return null
+  if (level === 'easy')     return <span className="badge-easy">সহজ · Easy</span>
+  if (level === 'bcs')      return <span className="badge-bcs">BCS</span>
+  if (level === 'advanced') return <span className="badge-advanced">Advanced</span>
+  return null
+}
+
 export default function ReadingPortal() {
   const [articles, setArticles] = useState<Article[]>([])
   const [loading, setLoading] = useState(true)
@@ -253,9 +261,12 @@ export default function ReadingPortal() {
                 className="block bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 hover:border-[#0A5C46] shadow-sm hover:shadow-md transition-all group"
               >
                 <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <span className={`pill-badge ${tagInfo.bg} ${tagInfo.text} border ${tagInfo.border} text-[11px] font-bold`}>
-                    {tagInfo.label}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`pill-badge ${tagInfo.bg} ${tagInfo.text} border ${tagInfo.border} text-[11px] font-bold`}>
+                      {tagInfo.label}
+                    </span>
+                    <LevelBadge level={art.level} />
+                  </div>
                   <span className="text-xs text-slate-400 font-medium flex items-center gap-1">
                     <Calendar size={13} />
                     {new Date(art.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}

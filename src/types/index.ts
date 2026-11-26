@@ -21,14 +21,15 @@ export interface Article {
   source:       string | null
   author:       string | null
   published_at: string          // ISO date string
-  section:      'front_page' | 'editorial' | 'feature' | 'sports'
+  section:      string          // 'front_page' | 'editorial' | 'newspaper' | 'story' | 'journal' | 'passage' etc.
+  level?:       'easy' | 'bcs' | 'advanced' | null
   body_md:      string
   bangla_body:  string | null
   cover_image:  string | null
   extra_images: { url: string; caption: string; placement: string }[] | null
   read_minutes?: number
   is_published: boolean
-  created_by:   string
+  created_by?:  string
   created_at:   string
 }
 

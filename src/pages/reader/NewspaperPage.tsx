@@ -29,6 +29,8 @@ export default function NewspaperPage() {
   const [selectedWord, setSelectedWord] = useState<string | null>(null)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  // Track saved words for green dotted underline
+  const [savedWords, setSavedWords] = useState<Set<string>>(new Set())
 
   useEffect(() => {
     async function fetchArticle() {
@@ -97,11 +99,11 @@ export default function NewspaperPage() {
     ? article.bangla_body.split(/\n\s*\n/).filter(p => p.trim().length > 0)
     : []
 
-  // Dynamic font sizing
+  // Dynamic font sizing (anchored at 18px per design spec)
   const textSizeClass = {
-    sm:   'text-[15px] leading-relaxed',
-    base: 'text-[17px] leading-[1.8]',
-    lg:   'text-[19px] leading-[1.85]',
+    sm:   'text-[16px] leading-[1.75]',
+    base: 'text-[18px] leading-[1.85]',
+    lg:   'text-[20px] leading-[1.9]',
   }[fontSize]
 
   if (loading) {
@@ -295,14 +297,16 @@ export default function NewspaperPage() {
 
         {/* ── MODE 1: Full Paragraph Mode ── */}
         {readingMode === 'paragraph' && (
-          <div className="space-y-6 font-body text-slate-800">
+          <div className="space-y-6 font-body text-slate-800 max-w-[65ch] mx-auto">
             {paragraphs.map((para, idx) => (
               <div key={idx} className="space-y-3">
                 <p className={`${textSizeClass} text-slate-800 leading-relaxed font-body`}>
-                  <TappableText 
-                    text={para} 
-                    onWordTap={handleWordTap} 
+                  <TappableText
+                    text={para}
+                    onWordTap={handleWordTap}
                     isFirstParagraph={idx === 0}
+                    selectedWord={selectedWord}
+                    savedWords={savedWords}
                   />
                 </p>
 
@@ -324,7 +328,7 @@ export default function NewspaperPage() {
 
         {/* ── MODE 2: Sentence-by-Sentence Mode ── */}
         {readingMode === 'sentence' && (
-          <div className="space-y-5">
+          <div className="space-y-5 max-w-[65ch] mx-auto">
             {sentences.length > 0 ? (
               sentences.map((sent, idx) => (
                 <div key={sent.id || idx} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
@@ -333,7 +337,12 @@ export default function NewspaperPage() {
                       {sent.position || idx + 1}
                     </span>
                     <p className={`${textSizeClass} text-slate-900 font-body leading-relaxed flex-1`}>
-                      <TappableText text={sent.english} onWordTap={handleWordTap} />
+                      <TappableText
+                        text={sent.english}
+                        onWordTap={handleWordTap}
+                        selectedWord={selectedWord}
+                        savedWords={savedWords}
+                      />
                     </p>
                   </div>
 
@@ -347,7 +356,12 @@ export default function NewspaperPage() {
                 {paragraphs.map((para, idx) => (
                   <div key={idx} className="space-y-2">
                     <p className={`${textSizeClass} text-slate-800 font-body leading-relaxed`}>
-                      <TappableText text={para} onWordTap={handleWordTap} />
+                      <TappableText
+                        text={para}
+                        onWordTap={handleWordTap}
+                        selectedWord={selectedWord}
+                        savedWords={savedWords}
+                      />
                     </p>
                     {banglaParagraphs[idx] && (
                       <p className="bn text-slate-700 bg-emerald-50/70 p-3 rounded-xl border border-emerald-100">
@@ -363,13 +377,15 @@ export default function NewspaperPage() {
 
         {/* ── MODE 3: Tap-Only (Translations Hidden) ── */}
         {readingMode === 'tap_only' && (
-          <div className="space-y-5 font-body text-slate-800">
+          <div className="space-y-5 font-body text-slate-800 max-w-[65ch] mx-auto">
             {paragraphs.map((para, idx) => (
               <p key={idx} className={`${textSizeClass} text-slate-800 leading-relaxed`}>
-                <TappableText 
-                  text={para} 
-                  onWordTap={handleWordTap} 
+                <TappableText
+                  text={para}
+                  onWordTap={handleWordTap}
                   isFirstParagraph={idx === 0}
+                  selectedWord={selectedWord}
+                  savedWords={savedWords}
                 />
               </p>
             ))}
@@ -403,6 +419,9 @@ export default function NewspaperPage() {
         onClose={() => {
           setIsPopupOpen(false)
           setSelectedWord(null)
+        }}
+        onWordSaved={(word) => {
+          setSavedWords(prev => new Set([...prev, word.toLowerCase()]))
         }}
       />
 

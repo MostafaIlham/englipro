@@ -3,6 +3,8 @@ interface TappableTextProps {
   onWordTap: (word: string) => void
   className?: string
   isFirstParagraph?: boolean
+  selectedWord?: string | null      // currently tapped word → yellow underline
+  savedWords?: Set<string>          // already-saved words  → green dotted underline
 }
 
 export default function TappableText({
@@ -10,11 +12,23 @@ export default function TappableText({
   onWordTap,
   className = '',
   isFirstParagraph = false,
+  selectedWord,
+  savedWords,
 }: TappableTextProps) {
-  // Regex matches words (sequences of letters/hyphens) vs whitespace/punctuation
   const tokens = text.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [text]
 
   let isFirstWordHandled = false
+
+  const getWordClass = (token: string) => {
+    const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
+    if (selectedWord && clean === selectedWord.toLowerCase()) {
+      return 'word-tapped'
+    }
+    if (savedWords && savedWords.has(clean)) {
+      return 'word-saved'
+    }
+    return ''
+  }
 
   return (
     <span className={`inline ${className}`}>
@@ -25,7 +39,9 @@ export default function TappableText({
           return <span key={index}>{token}</span>
         }
 
-        // Drop cap for the very first letter of the first paragraph
+        const underlineClass = getWordClass(token)
+
+        // Drop cap for the very first word of the first paragraph
         if (isFirstParagraph && !isFirstWordHandled) {
           isFirstWordHandled = true
           const firstChar = token.charAt(0)
@@ -38,7 +54,7 @@ export default function TappableText({
               </span>
               <span
                 onClick={() => onWordTap(token)}
-                className="cursor-pointer rounded-md hover:bg-emerald-100/70 hover:text-[#0A5C46] active:bg-emerald-200 transition-colors select-text inline px-0.5"
+                className={`cursor-pointer rounded-sm hover:bg-amber-100/60 active:bg-amber-200 transition-colors select-text inline px-0.5 ${underlineClass}`}
               >
                 {restOfWord}
               </span>
@@ -50,7 +66,7 @@ export default function TappableText({
           <span
             key={index}
             onClick={() => onWordTap(token)}
-            className="cursor-pointer rounded-md hover:bg-emerald-100/80 hover:text-[#0A5C46] active:bg-emerald-200 transition-all select-text inline px-0.5 font-medium"
+            className={`cursor-pointer rounded-sm hover:bg-amber-100/60 active:bg-amber-200 transition-all select-text inline px-0.5 ${underlineClass}`}
           >
             {token}
           </span>
