@@ -6,6 +6,7 @@ import {
   ChevronRight, Sparkles, Loader2, Share2, Check
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../context/AuthContext'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
@@ -16,6 +17,7 @@ type FontSize = 'sm' | 'base' | 'lg'
 
 export default function NewspaperPage() {
   const { id } = useParams<{ id: string }>()
+  const { user } = useAuth()
   
   const [article, setArticle] = useState<Article | null>(null)
   const [sentences, setSentences] = useState<ArticleSentence[]>([])
@@ -70,6 +72,36 @@ export default function NewspaperPage() {
 
     fetchArticle()
   }, [id])
+
+  // Load user's saved words for green dotted underline
+  useEffect(() => {
+    if (!user) {
+      setSavedWords(new Set())
+      return
+    }
+    async function loadSavedWords() {
+      try {
+        const { data } = await supabase
+          .from('user_words')
+          .select('word:dictionary(word, word_root)')
+          .eq('user_id', user!.id)
+          .eq('is_saved', true)
+
+        if (data) {
+          const set = new Set<string>()
+          data.forEach((row: any) => {
+            const d = Array.isArray(row.word) ? row.word[0] : row.word
+            if (d?.word) set.add(d.word.toLowerCase())
+            if (d?.word_root) set.add(d.word_root.toLowerCase())
+          })
+          setSavedWords(set)
+        }
+      } catch (err) {
+        console.error('Error loading saved words set:', err)
+      }
+    }
+    loadSavedWords()
+  }, [user])
 
   const handleWordTap = (word: string) => {
     setSelectedWord(word)

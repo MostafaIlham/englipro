@@ -6,6 +6,7 @@ import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
 import NewspaperPage from './pages/reader/NewspaperPage'
 import ReadingPortal from './pages/reader/ReadingPortal'
+import MyWords from './pages/words/MyWords'
 import Placeholder from './pages/Placeholder'
 
 export default function App() {
@@ -19,7 +20,7 @@ export default function App() {
           <Route path="/portal"        element={<ReadingPortal />} />
           <Route path="/login"         element={<Login />} />
           <Route path="/register"      element={<Register />} />
-          <Route path="/words"         element={<Placeholder title="My Words (আমার সংরক্ষিত শব্দ)" />} />
+          <Route path="/words"         element={<MyWords />} />
           <Route path="/quiz"          element={<Placeholder title="Quiz (কুইজ ও অনুশীলন)" />} />
           <Route path="/progress"      element={<Placeholder title="My Progress (শিক্ষার অগ্রগতি)" />} />
           <Route path="/more"          element={<Placeholder title="Menu & Settings (মেনু ও সেটিংস)" />} />
