@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Zap, TrendingUp, ChevronRight, Volume2, BookOpen, CheckCircle2, LogIn, LogOut, User, Library, Circle } from 'lucide-react'
+import { Zap, TrendingUp, ChevronRight, Volume2, BookOpen, CheckCircle2, LogIn, LogOut, User, Newspaper, GraduationCap, BookText, Circle } from 'lucide-react'
 import Logo from '../components/Logo'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -18,15 +18,62 @@ function LevelBadge({ level }: { level?: string | null }) {
   return null
 }
 
+// Category definitions for the "কী পড়তে চান?" section
+const READING_CATS = [
+  {
+    id: 'newspaper',
+    label: 'পত্রিকা ও সম্পাদকীয়',
+    sub: 'Newspapers & Editorials',
+    desc: 'দৈনিক সম্পাদকীয় ও বিশ্লেষণ — BCS ও পেশাদার ইংরেজির জন্য আদর্শ',
+    icon: Newspaper,
+    iconBg: 'bg-emerald-50',
+    iconColor: 'text-[#0A5C46]',
+    sections: ['newspaper', 'editorial', 'front_page'],
+  },
+  {
+    id: 'story',
+    label: 'ইংরেজি গল্পের বই',
+    sub: 'English Storybooks',
+    desc: 'ক্লাসিক ও মোটিভেশনাল গল্প — সহজ ইংরেজিতে পড়ার অভ্যাস গড়তে',
+    icon: BookOpen,
+    iconBg: 'bg-slate-100',
+    iconColor: 'text-slate-600',
+    sections: ['story'],
+  },
+  {
+    id: 'journal',
+    label: 'জার্নাল ও আর্টিকেল',
+    sub: 'Academic Journals',
+    desc: 'গবেষণামূলক ও বিশ্লেষণধর্মী লেখা — উচ্চতর ইংরেজি দক্ষতার জন্য',
+    icon: GraduationCap,
+    iconBg: 'bg-slate-100',
+    iconColor: 'text-slate-600',
+    sections: ['journal'],
+  },
+  {
+    id: 'passage',
+    label: 'বিসিএস ও পরীক্ষার প্যাসেজ',
+    sub: 'BCS Exam Passages',
+    desc: 'BCS লিখিত ও অনুবাদ অনুশীলনের জন্য কিউরেটেড প্যাসেজ সমূহ',
+    icon: BookText,
+    iconBg: 'bg-amber-50',
+    iconColor: 'text-amber-700',
+    sections: ['passage'],
+  },
+]
+
 export default function Home() {
   const { user, profile, signOut } = useAuth()
 
   const [article, setArticle] = useState<Article | null>(null)
   const [featuredWord, setFeaturedWord] = useState<DictionaryWord | null>(null)
+  // counts per category section
+  const [catCounts, setCatCounts] = useState<Record<string, number>>({})
 
   useEffect(() => {
     async function loadData() {
       try {
+        // Latest published article
         const { data: artData } = await supabase
           .from('articles')
           .select('*')
@@ -36,12 +83,28 @@ export default function Home() {
           .maybeSingle()
         if (artData) setArticle(artData as Article)
 
+        // Featured word
         const { data: dictData } = await supabase
           .from('dictionary')
           .select('*')
           .limit(1)
           .maybeSingle()
         if (dictData) setFeaturedWord(dictData as DictionaryWord)
+
+        // Count articles per section for category cards
+        const { data: allArts } = await supabase
+          .from('articles')
+          .select('section')
+          .eq('is_published', true)
+
+        if (allArts) {
+          const counts: Record<string, number> = {}
+          allArts.forEach(a => {
+            const sec = a.section?.toLowerCase() || 'newspaper'
+            counts[sec] = (counts[sec] || 0) + 1
+          })
+          setCatCounts(counts)
+        }
       } catch (err) {
         console.error('Error fetching live data:', err)
       }
@@ -58,6 +121,10 @@ export default function Home() {
       window.speechSynthesis.speak(utterance)
     }
   }
+
+  // Compute count for a category (sum of its sections)
+  const countFor = (cat: typeof READING_CATS[0]) =>
+    cat.sections.reduce((sum, sec) => sum + (catCounts[sec] || 0), 0)
 
   return (
     <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in">
@@ -93,22 +160,6 @@ export default function Home() {
           )}
         </div>
       </header>
-
-      {/* ── Hero Pills ───────────────────────────────────────────────── */}
-      <div className="flex items-center justify-center gap-2 flex-wrap py-1">
-        <span className="pill-badge bg-emerald-50 text-emerald-800 border border-emerald-200">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#0A5C46]"></span>
-          বিসিএস ও সরকারি চাকরি
-        </span>
-        <span className="pill-badge bg-slate-100 text-slate-700 border border-slate-200">
-          <span className="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
-          দৈনিক সম্পাদকীয়
-        </span>
-        <span className="pill-badge bg-slate-100 text-slate-700 border border-slate-200">
-          <span className="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
-          স্মার্ট শব্দভাণ্ডার
-        </span>
-      </div>
 
       {/* ── Feature 1: Today's Article ─── mint-tinted, the ONLY colored card ── */}
       <div className="card-pastel-green relative overflow-hidden">
@@ -148,18 +199,79 @@ export default function Home() {
           <span>Start Reading · পড়া শুরু করুন</span>
           <ChevronRight size={18} />
         </Link>
+      </div>
 
-        <div className="pt-3 border-t border-emerald-200/70 mt-4 flex items-center justify-between text-xs font-ui">
-          <span className="text-slate-600 font-medium">বিগত মাসের পত্রিকা, গল্প, জার্নাল:</span>
-          <Link to="/articles" className="font-bold text-[#0A5C46] hover:underline flex items-center gap-1">
-            <Library size={14} />
-            <span>পাঠাগার পোর্টাল</span>
-            <ChevronRight size={14} />
+      {/* ── কী পড়তে চান? — Category Cards ─────────────────────────────── */}
+      <div className="card-plain !p-0 overflow-hidden">
+        {/* Section header */}
+        <div className="flex items-center justify-between px-5 pt-5 pb-3">
+          <div>
+            <h3 className="font-display text-lg font-black text-[#0B2A22]">কী পড়তে চান?</h3>
+            <p className="text-xs text-slate-500 font-ui mt-0.5">আপনার পছন্দের বিভাগ বেছে নিন</p>
+          </div>
+          <Link
+            to="/articles"
+            className="text-xs font-bold text-[#0A5C46] hover:underline flex items-center gap-1 shrink-0"
+          >
+            সব লেখা দেখুন
+            <ChevronRight size={13} />
           </Link>
+        </div>
+
+        {/* Category rows */}
+        <div className="divide-y divide-slate-100">
+          {READING_CATS.map(cat => {
+            const Icon = cat.icon
+            const count = countFor(cat)
+            const hasArticles = count > 0
+
+            if (!hasArticles) {
+              // Not clickable — coming soon
+              return (
+                <div
+                  key={cat.id}
+                  className="flex items-center gap-4 px-5 py-4 opacity-60"
+                >
+                  <div className={`w-10 h-10 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0`}>
+                    <Icon size={20} className={cat.iconColor} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-bold text-slate-700 font-ui">{cat.label}</p>
+                    <p className="text-xs text-slate-400 font-ui mt-0.5 line-clamp-1">{cat.desc}</p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-400 bg-slate-100 border border-slate-200 rounded-full px-2.5 py-1 shrink-0 whitespace-nowrap font-ui">
+                    শীঘ্রই আসছে
+                  </span>
+                </div>
+              )
+            }
+
+            return (
+              <Link
+                key={cat.id}
+                to={`/articles?category=${cat.id}`}
+                className="flex items-center gap-4 px-5 py-4 hover:bg-emerald-50/40 transition-colors group"
+              >
+                <div className={`w-10 h-10 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform`}>
+                  <Icon size={20} className={cat.iconColor} />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-bold text-[#0B2A22] font-ui group-hover:text-[#0A5C46] transition-colors">{cat.label}</p>
+                  <p className="text-xs text-slate-500 font-ui mt-0.5 line-clamp-1">{cat.desc}</p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-bold text-[#0A5C46] bg-emerald-50 border border-emerald-200 rounded-full px-2.5 py-1 font-ui whitespace-nowrap">
+                    {count}টি লেখা
+                  </span>
+                  <ChevronRight size={15} className="text-slate-400 group-hover:text-[#0A5C46] group-hover:translate-x-0.5 transition-all" />
+                </div>
+              </Link>
+            )
+          })}
         </div>
       </div>
 
-      {/* ── Feature 2: Today's Plan Checklist ─────────────────────────────── */}
+      {/* ── Today's Plan Checklist ────────────────────────────────────── */}
       <div className="card-plain">
         <div className="flex items-center justify-between mb-4">
           <span className="text-xs font-bold uppercase tracking-wider text-[#0A5C46] font-ui">
@@ -171,10 +283,10 @@ export default function Home() {
         </div>
         <div className="space-y-3">
           {[
-            { label: 'আজকের সম্পাদকীয় পড়ুন', sub: 'Read today\'s article', to: '/article/today', done: false },
-            { label: 'নতুন শব্দ শিখুন',         sub: `${profile?.daily_goal || 10}টি শব্দ · Learn words`, to: '/words', done: false },
-            { label: 'কুইজ দিন',                sub: 'Take today\'s quiz', to: '/quiz', done: false },
-          ].map((task) => (
+            { label: 'আজকের সম্পাদকীয় পড়ুন', sub: "Read today's article", to: '/article/today' },
+            { label: 'নতুন শব্দ শিখুন', sub: `${profile?.daily_goal || 10}টি শব্দ · Learn words`, to: '/words' },
+            { label: 'কুইজ দিন', sub: "Take today's quiz", to: '/quiz' },
+          ].map(task => (
             <Link
               key={task.label}
               to={task.to}
@@ -193,7 +305,7 @@ export default function Home() {
         </div>
       </div>
 
-      {/* ── Feature 3: Daily Target & Progress ─── plain white card ─────────── */}
+      {/* ── Daily Target & Progress ───────────────────────────────────── */}
       <div className="card-plain">
         <div className="flex items-start gap-4">
           <div className="p-3 rounded-2xl bg-[#0A5C46] text-white shadow-md shadow-emerald-700/20 shrink-0">
@@ -223,7 +335,7 @@ export default function Home() {
         </button>
       </div>
 
-      {/* ── Feature 4: Streak ─── amber accent (streak/highlights) ─────────── */}
+      {/* ── Streak ───────────────────────────────────────────────────── */}
       <div className="card-plain flex items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="p-3 rounded-2xl bg-amber-500 text-white shadow-md shadow-amber-500/20 shrink-0">
@@ -246,7 +358,7 @@ export default function Home() {
         </span>
       </div>
 
-      {/* ── Feature 5: Interactive Word Card ─── plain white card ───────────── */}
+      {/* ── Featured Word Card ───────────────────────────────────────── */}
       {featuredWord && (
         <div className="card-plain relative">
           <div className="flex items-center justify-between mb-3">
@@ -312,7 +424,7 @@ export default function Home() {
         </div>
       )}
 
-      {/* ── Footer ──────────────────────────────────────────────────────── */}
+      {/* ── Footer ────────────────────────────────────────────────────── */}
       <footer className="text-center py-4 text-xs text-slate-500 font-ui space-y-1">
         <p className="flex items-center justify-center gap-1 font-medium text-slate-700">
           <CheckCircle2 size={15} className="text-[#0A5C46]" />
