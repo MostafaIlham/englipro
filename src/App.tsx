@@ -8,6 +8,7 @@ import NewspaperPage from './pages/reader/NewspaperPage'
 import ReadingPortal from './pages/reader/ReadingPortal'
 import MyWords from './pages/words/MyWords'
 import DailyWords from './pages/words/DailyWords'
+import QuizPage from './pages/quiz/QuizPage'
 import AdminPanel from './pages/admin/AdminPanel'
 import Placeholder from './pages/Placeholder'
 
@@ -25,7 +26,7 @@ export default function App() {
           <Route path="/words"         element={<MyWords />} />
           <Route path="/daily-words"   element={<DailyWords />} />
           <Route path="/admin"         element={<AdminPanel />} />
-          <Route path="/quiz"          element={<Placeholder title="Quiz (কুইজ ও অনুশীলন)" />} />
+          <Route path="/quiz"          element={<QuizPage />} />
           <Route path="/progress"      element={<Placeholder title="My Progress (শিক্ষার অগ্রগতি)" />} />
           <Route path="/more"          element={<Placeholder title="Menu & Settings (মেনু ও সেটিংস)" />} />
         </Route>

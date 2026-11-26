@@ -1,0 +1,704 @@
+import { useState, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  Trophy, Zap, BookMarked, AlertTriangle, Sparkles,
+  CheckCircle2, XCircle, Volume2, ArrowRight, RotateCcw,
+  Clock, Loader2, Play, History
+} from 'lucide-react'
+import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../context/AuthContext'
+import type { DictionaryWord, QuizSession } from '../../types'
+import {
+  buildQuizQuestions,
+  type GeneratedQuestion,
+  type QuizQuestionMode,
+  type QuizSourceType,
+} from '../../lib/quizGenerator'
+import Logo from '../../components/Logo'
+
+type ScreenMode = 'setup' | 'playing' | 'report'
+
+interface AnswerRecord {
+  question: GeneratedQuestion
+  selectedOption: string
+  isCorrect: boolean
+  timeSecs: number
+}
+
+export default function QuizPage() {
+  const { user } = useAuth()
+
+  const [screen, setScreen] = useState<ScreenMode>('setup')
+  const [loadingPool, setLoadingPool] = useState(true)
+
+  // Word pools
+  const [allBank, setAllBank] = useState<DictionaryWord[]>([])
+  const [todayWords, setTodayWords] = useState<DictionaryWord[]>([])
+  const [savedWords, setSavedWords] = useState<DictionaryWord[]>([])
+  const [weakWords, setWeakWords] = useState<DictionaryWord[]>([])
+  const [recentSessions, setRecentSessions] = useState<QuizSession[]>([])
+
+  // Setup choices
+  const [quizType, setQuizType] = useState<QuizSourceType>('all')
+  const [questionMode, setQuestionMode] = useState<QuizQuestionMode>('mixed')
+  const [setupError, setSetupError] = useState<string | null>(null)
+
+  // Active quiz state
+  const [questions, setQuestions] = useState<GeneratedQuestion[]>([])
+  const [currentIdx, setCurrentIdx] = useState(0)
+  const [selectedOption, setSelectedOption] = useState<string | null>(null)
+  const [answers, setAnswers] = useState<AnswerRecord[]>([])
+  const [elapsedSecs, setElapsedSecs] = useState(0)
+  const [savingReport, setSavingReport] = useState(false)
+
+  const questionStartRef = useRef<number>(Date.now())
+  const timerRef = useRef<number | null>(null)
+
+  // Load word pools & recent sessions
+  const loadQuizData = async () => {
+    setLoadingPool(true)
+    try {
+      const { data: dictData } = await supabase
+        .from('dictionary')
+        .select('*')
+        .order('created_at', { ascending: true })
+
+      const bank = (dictData || []) as DictionaryWord[]
+      setAllBank(bank)
+
+      if (user) {
+        // 1. User words (for today's drip set & saved words)
+        const { data: uWords } = await supabase
+          .from('user_words')
+          .select('is_saved, drip_set, word:dictionary(*)')
+          .eq('user_id', user.id)
+
+        if (uWords) {
+          const normalized = (uWords as any[])
+            .map(r => ({
+              ...r,
+              word: Array.isArray(r.word) ? r.word[0] : r.word,
+            }))
+            .filter(r => r.word)
+
+          const dripRows = normalized.filter(r => r.drip_set !== null && r.drip_set !== undefined)
+          if (dripRows.length > 0) {
+            const maxSet = Math.max(...dripRows.map(r => r.drip_set))
+            setTodayWords(dripRows.filter(r => r.drip_set === maxSet).map(r => r.word))
+            setQuizType('today')
+          } else {
+            setTodayWords([])
+          }
+
+          setSavedWords(normalized.filter(r => r.is_saved).map(r => r.word))
+        }
+
+        // 2. Weak words (words answered incorrectly in previous quizzes)
+        const { data: wrongAns } = await supabase
+          .from('quiz_answers')
+          .select('word:dictionary(*)')
+          .eq('user_id', user.id)
+          .eq('is_correct', false)
+          .order('answered_at', { ascending: false })
+          .limit(30)
+
+        if (wrongAns) {
+          const seen = new Set<string>()
+          const uniqueWeak: DictionaryWord[] = []
+          ;(wrongAns as any[]).forEach(r => {
+            const w = Array.isArray(r.word) ? r.word[0] : r.word
+            if (w && !seen.has(w.id)) {
+              seen.add(w.id)
+              uniqueWeak.push(w as DictionaryWord)
+            }
+          })
+          setWeakWords(uniqueWeak)
+        }
+
+        // 3. Recent quiz sessions
+        const { data: sessData } = await supabase
+          .from('quiz_sessions')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('started_at', { ascending: false })
+          .limit(5)
+
+        if (sessData) setRecentSessions(sessData as QuizSession[])
+      }
+    } catch (err) {
+      console.error('Error loading quiz pools:', err)
+    } finally {
+      setLoadingPool(false)
+    }
+  }
+
+  useEffect(() => {
+    loadQuizData()
+  }, [user])
+
+  // Quiz timer while playing
+  useEffect(() => {
+    if (screen === 'playing') {
+      timerRef.current = window.setInterval(() => {
+        setElapsedSecs(s => s + 1)
+      }, 1000)
+    } else if (timerRef.current) {
+      clearInterval(timerRef.current)
+      timerRef.current = null
+    }
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current)
+    }
+  }, [screen])
+
+  const playAudio = (text: string) => {
+    if ('speechSynthesis' in window && text) {
+      window.speechSynthesis.cancel()
+      const u = new SpeechSynthesisUtterance(text)
+      u.lang = 'en-US'
+      u.rate = 0.9
+      window.speechSynthesis.speak(u)
+    }
+  }
+
+  const getPoolForType = (type: QuizSourceType): DictionaryWord[] => {
+    if (type === 'today') return todayWords
+    if (type === 'saved') return savedWords
+    if (type === 'weak') return weakWords
+    return allBank
+  }
+
+  const startQuiz = (overrideWords?: DictionaryWord[], overrideType?: QuizSourceType) => {
+    setSetupError(null)
+    const activeType = overrideType || quizType
+    const pool = overrideWords || getPoolForType(activeType)
+
+    if (pool.length === 0) {
+      setSetupError('এই বিভাগে কুইজ দেওয়ার মতো পর্যাপ্ত শব্দ এখনো নেই। অন্য একটি বিভাগ বেছে নিন।')
+      return
+    }
+
+    const generated = buildQuizQuestions(pool, allBank, questionMode, Math.min(10, pool.length))
+    setQuestions(generated)
+    setCurrentIdx(0)
+    setSelectedOption(null)
+    setAnswers([])
+    setElapsedSecs(0)
+    questionStartRef.current = Date.now()
+    setScreen('playing')
+  }
+
+  const handleSelectOption = (option: string) => {
+    if (selectedOption !== null) return // already answered
+    const q = questions[currentIdx]
+    const timeSpent = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000))
+    const isCorrect = option === q.correctAnswer
+
+    setSelectedOption(option)
+    setAnswers(prev => [
+      ...prev,
+      {
+        question: q,
+        selectedOption: option,
+        isCorrect,
+        timeSecs: timeSpent,
+      },
+    ])
+  }
+
+  const handleNextOrFinish = async () => {
+    if (currentIdx + 1 < questions.length) {
+      setCurrentIdx(currentIdx + 1)
+      setSelectedOption(null)
+      questionStartRef.current = Date.now()
+      return
+    }
+
+    // Finish quiz & save report
+    setScreen('report')
+    if (user) {
+      setSavingReport(true)
+      try {
+        const correctCount = answers.filter(a => a.isCorrect).length
+        const scorePct = Math.round((correctCount / questions.length) * 100)
+
+        const { data: sessionRow, error: sessErr } = await supabase
+          .from('quiz_sessions')
+          .insert({
+            user_id: user.id,
+            quiz_type: quizType,
+            question_type: questionMode,
+            total_q: questions.length,
+            correct: correctCount,
+            score_pct: scorePct,
+            time_secs: elapsedSecs,
+            completed_at: new Date().toISOString(),
+          })
+          .select()
+          .single()
+
+        if (!sessErr && sessionRow) {
+          const answerRows = answers.map(a => ({
+            session_id: sessionRow.id,
+            user_id: user.id,
+            word_id: a.question.word.id.startsWith('fallback-') ? null : a.question.word.id,
+            question_type: a.question.type,
+            user_answer: a.selectedOption,
+            correct_answer: a.question.correctAnswer,
+            is_correct: a.isCorrect,
+            time_secs: a.timeSecs,
+          }))
+
+          await supabase.from('quiz_answers').insert(answerRows)
+        }
+
+        await loadQuizData()
+      } catch (err) {
+        console.error('Error saving quiz report:', err)
+      } finally {
+        setSavingReport(false)
+      }
+    }
+  }
+
+  const formatTime = (secs: number) => {
+    const m = Math.floor(secs / 60)
+    const s = secs % 60
+    return `${m}:${s < 10 ? '0' : ''}${s}`
+  }
+
+  // ── SCREEN 1: SETUP ─────────────────────────────────────────────────
+  if (screen === 'setup') {
+    const sourceCards: {
+      id: QuizSourceType
+      title: string
+      sub: string
+      count: number
+      icon: any
+      needsLogin?: boolean
+    }[] = [
+      {
+        id: 'today',
+        title: 'আজকের সেটের শব্দ (Daily Set)',
+        sub: 'আপনার বর্তমান Daily Words সেট থেকে পরীক্ষা',
+        count: todayWords.length,
+        icon: Zap,
+        needsLogin: true,
+      },
+      {
+        id: 'saved',
+        title: 'সংরক্ষিত শব্দ (My Saved Words)',
+        sub: 'পত্রিকা পড়ে যে শব্দগুলো সেভ করেছেন',
+        count: savedWords.length,
+        icon: BookMarked,
+        needsLogin: true,
+      },
+      {
+        id: 'weak',
+        title: 'দুর্বল শব্দ অনুশীলন (Weak Words)',
+        sub: 'আগের কুইজে যেগুলো ভুল হয়েছিল',
+        count: weakWords.length,
+        icon: AlertTriangle,
+        needsLogin: true,
+      },
+      {
+        id: 'all',
+        title: 'সব শব্দ থেকে কুইজ (Word Bank)',
+        sub: 'সম্পূর্ণ ওয়ার্ড ব্যাংক থেকে র‍্যান্ডম প্রশ্ন',
+        count: allBank.length,
+        icon: Sparkles,
+      },
+    ]
+
+    return (
+      <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+        <header className="flex items-center justify-between pb-2 border-b border-slate-200">
+          <Logo className="h-9 w-auto" />
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-[#0A5C46] border border-emerald-200 flex items-center gap-1.5">
+            <Trophy size={13} />
+            <span>স্মার্ট কুইজ</span>
+          </span>
+        </header>
+
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-black text-[#0B2A22]">
+            কুইজ ও অনুশীলন (Quiz Engine)
+          </h1>
+          <p className="text-xs text-slate-600 mt-1">
+            তাৎক্ষণিক রিপোর্ট ও ভুল শব্দের বিশ্লেষণসহ আপনার শব্দভাণ্ডার যাচাই করুন।
+          </p>
+        </div>
+
+        {loadingPool ? (
+          <div className="py-16 text-center">
+            <Loader2 size={32} className="animate-spin text-[#0A5C46] mx-auto mb-2" />
+            <p className="text-xs text-slate-500">কুইজ সেটআপ লোড হচ্ছে...</p>
+          </div>
+        ) : (
+          <>
+            {/* Source Selection */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                ১. কোন শব্দগুলো থেকে কুইজ দেবেন?
+              </p>
+              <div className="space-y-2">
+                {sourceCards.map(card => {
+                  const Icon = card.icon
+                  const isActive = quizType === card.id
+                  const disabled = card.count === 0
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setQuizType(card.id)
+                        setSetupError(null)
+                      }}
+                      className={`w-full text-left p-4 rounded-2xl border transition-all flex items-center gap-3.5 ${
+                        disabled
+                          ? 'bg-white/60 border-slate-200 opacity-55 cursor-not-allowed'
+                          : isActive
+                          ? 'bg-[#F0FAF5] border-[#0A5C46] shadow-sm'
+                          : 'bg-white border-[#E8E3DA] hover:border-slate-300'
+                      }`}
+                    >
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          isActive ? 'bg-[#0A5C46] text-white' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        <Icon size={19} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-bold text-[#0B2A22]">{card.title}</p>
+                        <p className="text-xs text-slate-500 mt-0.5">{card.sub}</p>
+                      </div>
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                          isActive
+                            ? 'bg-[#0A5C46] text-white'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        {card.count} শব্দ
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Question Type Selection */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                ২. প্রশ্নের ধরন (Question Type)
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'mixed',      label: 'মিশ্র (Mixed)' },
+                    { id: 'meaning',    label: 'বাংলা অর্থ যাচাই' },
+                    { id: 'synonym',    label: 'সমার্থক শব্দ (Synonym)' },
+                    { id: 'fill_blank', label: 'শূন্যস্থান পূরণ' },
+                  ] as { id: QuizQuestionMode; label: string }[]
+                ).map(mode => {
+                  const active = questionMode === mode.id
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => setQuestionMode(mode.id)}
+                      className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                        active
+                          ? 'bg-[#0A5C46] text-white border-[#0A5C46] shadow-sm'
+                          : 'bg-white text-slate-700 border-[#E8E3DA] hover:border-slate-300'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {setupError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                {setupError}
+              </div>
+            )}
+
+            <button
+              onClick={() => startQuiz()}
+              className="btn-primary w-full py-3.5 text-sm"
+            >
+              <Play size={17} />
+              <span>কুইজ শুরু করুন (Start Quiz)</span>
+            </button>
+
+            {/* Recent Quiz History */}
+            {recentSessions.length > 0 && (
+              <div className="card-plain space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <History size={14} className="text-[#0A5C46]" />
+                  <span>সাম্প্রতিক কুইজ ফলাফল</span>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {recentSessions.map(s => (
+                    <div key={s.id} className="py-2.5 flex items-center justify-between text-xs">
+                      <div>
+                        <span className="font-bold text-[#0B2A22] capitalize">{s.quiz_type}</span>
+                        <span className="text-slate-400 mx-1.5">•</span>
+                        <span className="text-slate-500">{s.correct}/{s.total_q} সঠিক</span>
+                      </div>
+                      <span
+                        className={`font-bold px-2.5 py-0.5 rounded-full ${
+                          (s.score_pct || 0) >= 70
+                            ? 'bg-emerald-50 text-[#0A5C46] border border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {Math.round(s.score_pct || 0)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    )
+  }
+
+  // ── SCREEN 2: PLAYING ───────────────────────────────────────────────
+  if (screen === 'playing' && questions[currentIdx]) {
+    const q = questions[currentIdx]
+    const currentScore = answers.filter(a => a.isCorrect).length
+
+    return (
+      <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+        {/* Top bar */}
+        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+          <span className="text-xs font-bold text-[#0A5C46] bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+            প্রশ্ন {currentIdx + 1} / {questions.length}
+          </span>
+          <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
+            <span className="flex items-center gap-1 bg-white border border-slate-200 px-2.5 py-1 rounded-full">
+              <Clock size={13} className="text-[#0A5C46]" />
+              {formatTime(elapsedSecs)}
+            </span>
+            <span className="bg-emerald-50 text-[#0A5C46] border border-emerald-200 px-2.5 py-1 rounded-full">
+              স্কোর: {currentScore}
+            </span>
+          </div>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="progress-track">
+          <div
+            className="progress-fill"
+            style={{ width: `${((currentIdx + 1) / questions.length) * 100}%` }}
+          />
+        </div>
+
+        {/* Question Card */}
+        <div className="card-plain space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              {q.type === 'meaning' && 'অর্থ যাচাই'}
+              {q.type === 'synonym' && 'সমার্থক শব্দ'}
+              {q.type === 'fill_blank' && 'শূন্যস্থান পূরণ'}
+            </span>
+            {q.type !== 'fill_blank' && (
+              <button
+                type="button"
+                onClick={() => playAudio(q.word.word)}
+                className="p-1.5 rounded-lg bg-emerald-50 text-[#0A5C46] hover:bg-emerald-100"
+                title="উচ্চারণ শুনুন"
+              >
+                <Volume2 size={16} />
+              </button>
+            )}
+          </div>
+
+          <h2 className="font-display text-xl sm:text-2xl font-black text-[#0B2A22] leading-snug">
+            {q.prompt}
+          </h2>
+
+          {q.subPrompt && (
+            <p
+              className={`text-sm ${
+                q.type === 'fill_blank'
+                  ? 'font-body text-slate-700 bg-slate-50 p-3.5 rounded-2xl border border-slate-200 leading-relaxed'
+                  : 'text-slate-500'
+              }`}
+            >
+              {q.subPrompt}
+            </p>
+          )}
+
+          {/* Options — icons (CheckCircle2 / XCircle) paired with green / red colors */}
+          <div className="space-y-2.5 pt-2">
+            {q.options.map(option => {
+              const isAnswered = selectedOption !== null
+              const isThisSelected = selectedOption === option
+              const isThisCorrect = option === q.correctAnswer
+
+              let styleClass =
+                'bg-white border-[#E8E3DA] text-[#0B2A22] hover:border-[#0A5C46] hover:bg-emerald-50/30'
+              let icon = null
+
+              if (isAnswered) {
+                if (isThisCorrect) {
+                  styleClass = 'bg-emerald-50 border-[#0A5C46] text-[#0A5C46] font-bold'
+                  icon = <CheckCircle2 size={19} className="text-[#0A5C46] shrink-0" />
+                } else if (isThisSelected && !isThisCorrect) {
+                  styleClass = 'bg-red-50 border-red-500 text-red-700 font-bold'
+                  icon = <XCircle size={19} className="text-red-600 shrink-0" />
+                } else {
+                  styleClass = 'bg-white border-slate-200 text-slate-400 opacity-70'
+                }
+              }
+
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  disabled={isAnswered}
+                  onClick={() => handleSelectOption(option)}
+                  className={`w-full text-left p-4 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 text-sm font-medium ${styleClass}`}
+                >
+                  <span className="leading-snug">{option}</span>
+                  {icon}
+                </button>
+              )
+            })}
+          </div>
+
+          {/* Instant Feedback & Next Button */}
+          {selectedOption !== null && (
+            <div className="pt-3 border-t border-slate-100 space-y-3 animate-fade-in">
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <p className="font-bold text-[#0B2A22]">
+                  {q.word.word} — {q.word.bangla_meaning}
+                </p>
+                {q.word.example_en && (
+                  <p className="text-slate-600 italic">"{q.word.example_en}"</p>
+                )}
+              </div>
+
+              <button
+                onClick={handleNextOrFinish}
+                className="btn-primary w-full py-3 text-sm"
+              >
+                <span>
+                  {currentIdx + 1 < questions.length ? 'পরবর্তী প্রশ্ন' : 'ফলাফল দেখুন (View Report)'}
+                </span>
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  // ── SCREEN 3: INSTANT QUIZ REPORT ───────────────────────────────────
+  const correctCount = answers.filter(a => a.isCorrect).length
+  const totalCount = questions.length || 1
+  const scorePct = Math.round((correctCount / totalCount) * 100)
+  const wrongAnswers = answers.filter(a => !a.isCorrect)
+
+  return (
+    <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+      <header className="flex items-center justify-between pb-2 border-b border-slate-200">
+        <Logo className="h-9 w-auto" />
+        {savingReport && (
+          <span className="text-xs text-slate-500 flex items-center gap-1">
+            <Loader2 size={13} className="animate-spin" />
+            <span>রিপোর্ট সেভ হচ্ছে...</span>
+          </span>
+        )}
+      </header>
+
+      {/* Score Summary Card */}
+      <div className="card-pastel-green text-center space-y-3">
+        <div className="w-14 h-14 rounded-2xl bg-[#0A5C46] text-white flex items-center justify-center mx-auto shadow-md">
+          <Trophy size={28} />
+        </div>
+        <h1 className="font-display text-3xl font-black text-[#0B2A22]">
+          {scorePct}% স্কোর!
+        </h1>
+        <p className="text-sm text-slate-700 font-semibold">
+          {totalCount}টি প্রশ্নের মধ্যে {correctCount}টি সঠিক ({formatTime(elapsedSecs)} সময় লেগেছে)
+        </p>
+        <p className="text-xs text-slate-600">
+          {scorePct >= 80
+            ? 'অসাধারণ প্রস্তুতি! এভাবেই চালিয়ে যান।'
+            : scorePct >= 50
+            ? 'ভালো চেষ্টা! ভুল শব্দগুলো আরেকবার দেখে নিলে পুরোপুরি আয়ত্তে চলে আসবে।'
+            : 'চিন্তা নেই! দুর্বল শব্দগুলো নিয়ে আরেকবার প্র্যাকটিস করুন।'}
+        </p>
+      </div>
+
+      {/* Wrong Answers Breakdown + Practice Weak Words */}
+      {wrongAnswers.length > 0 && (
+        <div className="card-plain space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-[#0B2A22]">
+              ভুল উত্তরগুলোর বিশ্লেষণ ({wrongAnswers.length}টি)
+            </h2>
+          </div>
+
+          <div className="space-y-3">
+            {wrongAnswers.map((item, i) => (
+              <div key={i} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-display text-base font-black text-[#0B2A22]">
+                    {item.question.word.word}
+                  </span>
+                  <span className="text-slate-500">{item.question.word.bangla_meaning}</span>
+                </div>
+                <p className="flex items-center gap-1.5 text-red-700 font-semibold">
+                  <XCircle size={14} className="shrink-0" />
+                  <span>আপনার উত্তর: {item.selectedOption}</span>
+                </p>
+                <p className="flex items-center gap-1.5 text-[#0A5C46] font-bold">
+                  <CheckCircle2 size={14} className="shrink-0" />
+                  <span>সঠিক উত্তর: {item.question.correctAnswer}</span>
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <button
+            onClick={() =>
+              startQuiz(
+                wrongAnswers.map(w => w.question.word),
+                'weak'
+              )
+            }
+            className="btn-primary w-full py-3 text-sm"
+          >
+            <RotateCcw size={16} />
+            <span>দুর্বল শব্দগুলো আবার প্র্যাকটিস করুন ({wrongAnswers.length}টি)</span>
+          </button>
+        </div>
+      )}
+
+      {/* Navigation Buttons */}
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          onClick={() => setScreen('setup')}
+          className="btn-secondary text-xs py-3"
+        >
+          নতুন কুইজ দিন
+        </button>
+        <Link to="/" className="btn-primary text-xs py-3">
+          হোম পেজে ফিরুন
+        </Link>
+      </div>
+    </div>
+  )
+}
