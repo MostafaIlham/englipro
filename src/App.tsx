@@ -4,6 +4,8 @@ import Layout from './components/Layout'
 import Home from './pages/Home'
 import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
+import NewspaperPage from './pages/reader/NewspaperPage'
+import ArticleList from './pages/reader/ArticleList'
 import Placeholder from './pages/Placeholder'
 
 export default function App() {
@@ -11,13 +13,15 @@ export default function App() {
     <AuthProvider>
       <Routes>
         <Route element={<Layout />}>
-          <Route path="/"         element={<Home />} />
-          <Route path="/login"    element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/words"    element={<Placeholder title="My Words (আমার সংরক্ষিত শব্দ)" />} />
-          <Route path="/quiz"     element={<Placeholder title="Quiz (কুইজ ও অনুশীলন)" />} />
-          <Route path="/progress" element={<Placeholder title="My Progress (শিক্ষার অগ্রগতি)" />} />
-          <Route path="/more"     element={<Placeholder title="Menu & Settings (মেনু ও সেটিংস)" />} />
+          <Route path="/"              element={<Home />} />
+          <Route path="/article/:id"   element={<NewspaperPage />} />
+          <Route path="/articles"      element={<ArticleList />} />
+          <Route path="/login"         element={<Login />} />
+          <Route path="/register"      element={<Register />} />
+          <Route path="/words"         element={<Placeholder title="My Words (আমার সংরক্ষিত শব্দ)" />} />
+          <Route path="/quiz"          element={<Placeholder title="Quiz (কুইজ ও অনুশীলন)" />} />
+          <Route path="/progress"      element={<Placeholder title="My Progress (শিক্ষার অগ্রগতি)" />} />
+          <Route path="/more"          element={<Placeholder title="Menu & Settings (মেনু ও সেটিংস)" />} />
         </Route>
       </Routes>
     </AuthProvider>

@@ -147,10 +147,13 @@ export default function Home() {
           {article?.body_md || "In an era of rapid technological convergence, linguistic agility in English paired with analytical skills has become the cornerstone for public service and competitive examinations..."}
         </p>
 
-        <button className="btn-primary w-full mt-5">
+        <Link
+          to="/article/today"
+          className="btn-primary w-full mt-5"
+        >
           <span>Start Reading · পড়া শুরু করুন</span>
           <ChevronRight size={18} />
-        </button>
+        </Link>
       </div>
 
       {/* ── Feature 2: Daily Target & Progress ────────────────────────────── */}

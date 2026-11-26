@@ -32,6 +32,14 @@ export interface Article {
   created_at:   string
 }
 
+export interface ArticleSentence {
+  id:         string
+  article_id: string
+  position:   number
+  english:    string
+  bangla:     string
+}
+
 export interface DictionaryWord {
   id:             string
   word:           string
