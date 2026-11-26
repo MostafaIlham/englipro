@@ -63,10 +63,16 @@ const READING_CATS = [
 ]
 
 export default function Home() {
-  const { user, profile, signOut } = useAuth()
+  const { user, profile, isAdmin, signOut } = useAuth()
 
   const [article, setArticle] = useState<Article | null>(null)
   const [featuredWord, setFeaturedWord] = useState<DictionaryWord | null>(null)
+  const [wotdNote, setWotdNote] = useState<string | null>(null)
+  const [dailyProgress, setDailyProgress] = useState<{ learned: number; total: number; setNum: number }>({
+    learned: 0,
+    total: profile?.daily_goal || 10,
+    setNum: 1,
+  })
   // counts per category section
   const [catCounts, setCatCounts] = useState<Record<string, number>>({})
 
@@ -83,13 +89,39 @@ export default function Home() {
           .maybeSingle()
         if (artData) setArticle(artData as Article)
 
-        // Featured word
-        const { data: dictData } = await supabase
-          .from('dictionary')
-          .select('*')
-          .limit(1)
+        // Shared Word of the Day (for today, or latest scheduled, or fallback dictionary row)
+        const todayStr = new Date().toISOString().split('T')[0]
+        const { data: wotdToday } = await supabase
+          .from('word_of_the_day')
+          .select('note, word:dictionary(*)')
+          .eq('wotd_date', todayStr)
           .maybeSingle()
-        if (dictData) setFeaturedWord(dictData as DictionaryWord)
+
+        let wotdRow: any = wotdToday
+        if (!wotdRow) {
+          const { data: wotdLatest } = await supabase
+            .from('word_of_the_day')
+            .select('note, word:dictionary(*)')
+            .order('wotd_date', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+          wotdRow = wotdLatest
+        }
+
+        if (wotdRow?.word) {
+          const w = Array.isArray(wotdRow.word) ? wotdRow.word[0] : wotdRow.word
+          if (w) {
+            setFeaturedWord(w as DictionaryWord)
+            setWotdNote(wotdRow.note || null)
+          }
+        } else {
+          const { data: dictData } = await supabase
+            .from('dictionary')
+            .select('*')
+            .limit(1)
+            .maybeSingle()
+          if (dictData) setFeaturedWord(dictData as DictionaryWord)
+        }
 
         // Count articles per section for category cards
         const { data: allArts } = await supabase
@@ -112,6 +144,31 @@ export default function Home() {
     loadData()
   }, [])
 
+  // Load user's live drip progress for current set
+  useEffect(() => {
+    if (!user) {
+      setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
+      return
+    }
+    async function loadDripProgress() {
+      const { data } = await supabase
+        .from('user_words')
+        .select('drip_set, is_seen')
+        .eq('user_id', user!.id)
+        .not('drip_set', 'is', null)
+
+      if (data && data.length > 0) {
+        const maxSet = Math.max(...data.map(r => r.drip_set || 1))
+        const inSet = data.filter(r => r.drip_set === maxSet)
+        const learned = inSet.filter(r => r.is_seen).length
+        setDailyProgress({ learned, total: inSet.length, setNum: maxSet })
+      } else {
+        setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
+      }
+    }
+    loadDripProgress()
+  }, [user, profile?.daily_goal])
+
   const playPronunciation = (text: string) => {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel()
@@ -133,6 +190,14 @@ export default function Home() {
       <header className="flex items-center justify-between pt-1 pb-2">
         <Logo className="h-10 w-auto" />
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <Link
+              to="/admin"
+              className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-ui transition-colors"
+            >
+              Admin
+            </Link>
+          )}
           {user ? (
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#ECFDF5] text-[#0A5C46] border border-[#A7F3D0] font-ui flex items-center gap-1.5 shadow-sm">
@@ -284,7 +349,7 @@ export default function Home() {
         <div className="space-y-3">
           {[
             { label: 'আজকের সম্পাদকীয় পড়ুন', sub: "Read today's article", to: '/article/today' },
-            { label: 'নতুন শব্দ শিখুন', sub: `${profile?.daily_goal || 10}টি শব্দ · Learn words`, to: '/words' },
+            { label: 'নতুন শব্দ শিখুন', sub: `${profile?.daily_goal || 10}টি শব্দ · Learn words`, to: '/daily-words' },
             { label: 'কুইজ দিন', sub: "Take today's quiz", to: '/quiz' },
           ].map(task => (
             <Link
@@ -314,25 +379,28 @@ export default function Home() {
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-[#0A5C46] font-ui">
-                আজকের শব্দ লক্ষ্য
+                আজকের শব্দ লক্ষ্য (Set {dailyProgress.setNum})
               </span>
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-200">
-                {profile?.daily_goal || 10}টি শব্দ
+                {dailyProgress.total}টি শব্দ
               </span>
             </div>
             <p className="font-display text-xl font-bold text-[#0B2A22] mt-1">
-              ০ / {profile?.daily_goal || 10} <span className="text-sm font-normal text-slate-600 font-ui">শব্দ শেখা হয়েছে</span>
+              {dailyProgress.learned} / {dailyProgress.total} <span className="text-sm font-normal text-slate-600 font-ui">শব্দ শেখা হয়েছে</span>
             </p>
             <div className="progress-track mt-3">
-              <div className="progress-fill" style={{ width: '0%' }} />
+              <div
+                className="progress-fill"
+                style={{ width: dailyProgress.total ? `${(dailyProgress.learned / dailyProgress.total) * 100}%` : '0%' }}
+              />
             </div>
           </div>
         </div>
-        <button className="btn-secondary w-full mt-4 text-[#0A5C46] border-emerald-300 hover:border-[#0A5C46]">
+        <Link to="/daily-words" className="btn-secondary w-full mt-4 text-[#0A5C46] border-emerald-300 hover:border-[#0A5C46]">
           <BookOpen size={17} />
           <span className="font-semibold">আজকের শব্দগুলো দেখুন</span>
           <ChevronRight size={16} />
-        </button>
+        </Link>
       </div>
 
       {/* ── Streak ───────────────────────────────────────────────────── */}
@@ -358,12 +426,12 @@ export default function Home() {
         </span>
       </div>
 
-      {/* ── Featured Word Card ───────────────────────────────────────── */}
+      {/* ── Shared Word of the Day Card ──────────────────────────────── */}
       {featuredWord && (
         <div className="card-plain relative">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-600 font-ui">
-              শব্দ কার্ড নমুনা · Word Card
+            <span className="text-xs font-bold uppercase tracking-wider text-[#0A5C46] font-ui">
+              আজকের বিশেষ শব্দ · Word of the Day
             </span>
             <span className="pill-badge bg-emerald-50 text-[#0A5C46] border border-emerald-200 font-bold uppercase">
               {featuredWord.difficulty}
@@ -395,6 +463,12 @@ export default function Home() {
             <p className="text-xs font-bold text-[#0A5C46] font-ui mb-0.5">বাংলা অর্থ:</p>
             <p className="bn font-bold text-[#0B2A22]">{featuredWord.bangla_meaning}</p>
           </div>
+
+          {wotdNote && (
+            <p className="mt-2.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-ui">
+              {wotdNote}
+            </p>
+          )}
 
           {featuredWord.example_en && (
             <div className="mt-3.5 space-y-1">

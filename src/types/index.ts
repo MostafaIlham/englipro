@@ -66,6 +66,7 @@ export interface UserWord {
   note:          string | null
   saved_at:      string | null
   assigned_date: string | null
+  drip_set?:     number | null
   is_seen:       boolean
   leitner_box:   1 | 2 | 3 | 4 | 5
   next_review:   string        // ISO date string
@@ -73,6 +74,14 @@ export interface UserWord {
   created_at:    string
   // Joined
   word?:         DictionaryWord
+}
+
+export interface WordOfTheDay {
+  wotd_date:  string
+  word_id:    string
+  note:       string | null
+  created_at: string
+  word?:      DictionaryWord
 }
 
 export interface QuizSession {

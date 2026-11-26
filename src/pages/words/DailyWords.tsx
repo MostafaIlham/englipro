@@ -1,0 +1,746 @@
+import { useState, useEffect, useMemo } from 'react'
+import { Link } from 'react-router-dom'
+import {
+  ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
+  Sparkles, Lock, Unlock, Loader2, LogIn, Bookmark, BookmarkCheck,
+  BookOpen, Check, RefreshCw
+} from 'lucide-react'
+import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../context/AuthContext'
+import Logo from '../../components/Logo'
+import {
+  loadUserDripState,
+  assignDripSet,
+  LEITNER_INTERVAL_DAYS,
+  addDaysISO,
+  todayISO,
+  type JoinedDailyWord,
+} from '../../lib/dailyDrip'
+
+type DailyTab = 'current' | 'review' | 'learned'
+
+function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
+  if (!difficulty) return null
+  if (difficulty === 'basic')    return <span className="badge-easy">Basic</span>
+  if (difficulty === 'bcs')      return <span className="badge-bcs">BCS</span>
+  if (difficulty === 'advanced') return <span className="badge-advanced">Advanced</span>
+  return null
+}
+
+export default function DailyWords() {
+  const { user, profile, loading: authLoading } = useAuth()
+  const dailyGoal = profile?.daily_goal || 10
+
+  const [activeTab, setActiveTab] = useState<DailyTab>('current')
+  const [loading, setLoading] = useState(true)
+  const [unlocking, setUnlocking] = useState(false)
+
+  const [currentSetNumber, setCurrentSetNumber] = useState(1)
+  const [currentSetWords, setCurrentSetWords] = useState<JoinedDailyWord[]>([])
+  const [learnedWords, setLearnedWords] = useState<JoinedDailyWord[]>([])
+  const [dueReviewWords, setDueReviewWords] = useState<JoinedDailyWord[]>([])
+  const [bankExhausted, setBankExhausted] = useState(false)
+
+  // Flashcard mode state (can be used for current set or due review)
+  const [flashcardQueue, setFlashcardQueue] = useState<JoinedDailyWord[] | null>(null)
+  const [flashIndex, setFlashIndex] = useState(0)
+  const [isFlipped, setIsFlipped] = useState(false)
+  const [updatingCard, setUpdatingCard] = useState(false)
+
+  // Learned filter
+  const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
+
+  const refreshState = async () => {
+    if (!user) return
+    setLoading(true)
+    try {
+      const state = await loadUserDripState(user.id, dailyGoal)
+      setCurrentSetNumber(state.currentSetNumber)
+      setCurrentSetWords(state.currentSetWords)
+      setLearnedWords(state.learnedWords)
+      setDueReviewWords(state.dueReviewWords)
+      setBankExhausted(state.allBankExhausted)
+    } catch (err) {
+      console.error('Error loading daily words:', err)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (authLoading) return
+    if (!user) {
+      setLoading(false)
+      return
+    }
+    refreshState()
+  }, [user, authLoading, dailyGoal])
+
+  const playAudio = (text: string) => {
+    if ('speechSynthesis' in window && text) {
+      window.speechSynthesis.cancel()
+      const u = new SpeechSynthesisUtterance(text)
+      u.lang = 'en-US'
+      u.rate = 0.9
+      window.speechSynthesis.speak(u)
+    }
+  }
+
+  const currentLearnedCount = currentSetWords.filter(w => w.is_seen).length
+  const isCurrentSetFinished =
+    currentSetWords.length > 0 && currentLearnedCount === currentSetWords.length
+
+  const handleMarkLearned = async (item: JoinedDailyWord) => {
+    if (!user) return
+    const today = todayISO()
+    const nextReview = addDaysISO(today, LEITNER_INTERVAL_DAYS[item.leitner_box || 1])
+    try {
+      const { error } = await supabase
+        .from('user_words')
+        .update({
+          is_seen: true,
+          last_reviewed: today,
+          next_review: nextReview,
+        })
+        .eq('id', item.id)
+        .eq('user_id', user.id)
+
+      if (error) throw error
+      const updated = { ...item, is_seen: true, last_reviewed: today, next_review: nextReview }
+      setCurrentSetWords(prev => prev.map(w => (w.id === item.id ? updated : w)))
+      setLearnedWords(prev => {
+        const exists = prev.some(w => w.id === item.id)
+        return exists ? prev.map(w => (w.id === item.id ? updated : w)) : [...prev, updated]
+      })
+    } catch (err) {
+      console.error('Error marking word learned:', err)
+    }
+  }
+
+  const handleToggleBookmark = async (item: JoinedDailyWord) => {
+    if (!user) return
+    const nextSaved = !item.is_saved
+    try {
+      const { error } = await supabase
+        .from('user_words')
+        .update({
+          is_saved: nextSaved,
+          saved_at: nextSaved ? new Date().toISOString() : item.saved_at,
+        })
+        .eq('id', item.id)
+        .eq('user_id', user.id)
+      if (error) throw error
+
+      const patch = (list: JoinedDailyWord[]) =>
+        list.map(w => (w.id === item.id ? { ...w, is_saved: nextSaved } : w))
+      setCurrentSetWords(patch)
+      setLearnedWords(patch)
+      setDueReviewWords(patch)
+    } catch (err) {
+      console.error('Error toggling bookmark:', err)
+    }
+  }
+
+  const handleUnlockNextSet = async () => {
+    if (!user || !isCurrentSetFinished) return
+    setUnlocking(true)
+    try {
+      const nextNum = currentSetNumber + 1
+      const nextWords = await assignDripSet(user.id, nextNum, dailyGoal)
+      if (nextWords.length === 0) {
+        setBankExhausted(true)
+      } else {
+        setCurrentSetNumber(nextNum)
+        setCurrentSetWords(nextWords)
+        setBankExhausted(false)
+      }
+    } catch (err) {
+      console.error('Error unlocking next set:', err)
+    } finally {
+      setUnlocking(false)
+    }
+  }
+
+  // Start Flashcard Session
+  const startFlashcards = (items: JoinedDailyWord[]) => {
+    if (items.length === 0) return
+    setFlashcardQueue(items)
+    setFlashIndex(0)
+    setIsFlipped(false)
+  }
+
+  const handleFlashcardResult = async (gotIt: boolean) => {
+    if (!user || !flashcardQueue) return
+    const current = flashcardQueue[flashIndex]
+    if (!current) return
+
+    setUpdatingCard(true)
+    try {
+      const today = todayISO()
+      const currentBox = current.leitner_box || 1
+      const nextBox = (gotIt ? Math.min(5, currentBox + 1) : 1) as 1 | 2 | 3 | 4 | 5
+      const nextReview = addDaysISO(today, LEITNER_INTERVAL_DAYS[nextBox])
+
+      const { error } = await supabase
+        .from('user_words')
+        .update({
+          is_seen: true,
+          leitner_box: nextBox,
+          next_review: nextReview,
+          last_reviewed: today,
+        })
+        .eq('id', current.id)
+        .eq('user_id', user.id)
+
+      if (error) throw error
+
+      const updated: JoinedDailyWord = {
+        ...current,
+        is_seen: true,
+        leitner_box: nextBox,
+        next_review: nextReview,
+        last_reviewed: today,
+      }
+
+      setCurrentSetWords(prev => prev.map(w => (w.id === current.id ? updated : w)))
+      setLearnedWords(prev => {
+        const exists = prev.some(w => w.id === current.id)
+        return exists ? prev.map(w => (w.id === current.id ? updated : w)) : [...prev, updated]
+      })
+      if (gotIt) {
+        setDueReviewWords(prev => prev.filter(w => w.id !== current.id))
+      }
+
+      if (flashIndex + 1 < flashcardQueue.length) {
+        setFlashIndex(flashIndex + 1)
+        setIsFlipped(false)
+      } else {
+        setFlashcardQueue(null)
+        setIsFlipped(false)
+      }
+    } catch (err) {
+      console.error('Error updating flashcard:', err)
+    } finally {
+      setUpdatingCard(false)
+    }
+  }
+
+  const availableSetNumbers = useMemo(() => {
+    const sets = new Set<number>()
+    learnedWords.forEach(w => {
+      if (w.drip_set) sets.add(w.drip_set)
+    })
+    return Array.from(sets).sort((a, b) => b - a)
+  }, [learnedWords])
+
+  const filteredLearned = useMemo(() => {
+    if (learnedFilterSet === 'all') return [...learnedWords].reverse()
+    const num = Number(learnedFilterSet)
+    return learnedWords.filter(w => w.drip_set === num)
+  }, [learnedWords, learnedFilterSet])
+
+  // ── Not Logged In ───────────────────────────────────────────────────
+  if (!authLoading && !user) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-5 space-y-6 animate-fade-in font-ui">
+        <header className="flex items-center justify-between pb-2 border-b border-slate-200">
+          <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]">
+            <ArrowLeft size={16} />
+            <span>হোম</span>
+          </Link>
+          <Logo className="h-8 w-auto" />
+        </header>
+
+        <div className="card-plain text-center py-10 space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#0A5C46] flex items-center justify-center mx-auto">
+            <Zap size={28} />
+          </div>
+          <h1 className="font-display text-2xl font-black text-[#0B2A22]">
+            দৈনিক শব্দ চর্চা (Daily Words)
+          </h1>
+          <p className="text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
+            আপনার ব্যক্তিগত লক্ষ্য (৫, ১০ বা ২০টি শব্দ) অনুযায়ী Day 1 থেকে শব্দ শেখা ও ফ্ল্যাশকার্ড রিভিশন শুরু করতে লগইন করুন।
+          </p>
+          <Link to="/login" className="btn-primary inline-flex text-sm py-2.5 px-6">
+            <LogIn size={16} />
+            <span>লগইন করুন (Sign In)</span>
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Active Flashcard Session View ───────────────────────────────────
+  if (flashcardQueue && flashcardQueue[flashIndex]?.word) {
+    const item = flashcardQueue[flashIndex]
+    const w = item.word!
+
+    return (
+      <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+          <button
+            onClick={() => setFlashcardQueue(null)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]"
+          >
+            <ArrowLeft size={16} />
+            <span>তালিকায় ফিরুন</span>
+          </button>
+          <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-[#0A5C46] border border-emerald-200">
+            কার্ড {flashIndex + 1} / {flashcardQueue.length}
+          </span>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="progress-track">
+          <div
+            className="progress-fill"
+            style={{ width: `${((flashIndex + 1) / flashcardQueue.length) * 100}%` }}
+          />
+        </div>
+
+        {/* Flashcard */}
+        <div
+          onClick={() => !isFlipped && setIsFlipped(true)}
+          className={`card-plain min-h-[320px] flex flex-col justify-between p-6 sm:p-8 transition-all ${
+            !isFlipped ? 'cursor-pointer hover:border-[#0A5C46]' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <DifficultyBadge difficulty={w.difficulty} />
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                Box {item.leitner_box} · {LEITNER_INTERVAL_DAYS[item.leitner_box]}d
+              </span>
+            </div>
+            {w.part_of_speech && (
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#0A5C46] text-white">
+                {w.part_of_speech}
+              </span>
+            )}
+          </div>
+
+          <div className="text-center my-6 space-y-3">
+            <div className="flex items-center justify-center gap-3">
+              <h2 className="font-display text-4xl font-black text-[#0B2A22] tracking-tight">
+                {w.word}
+              </h2>
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation()
+                  playAudio(w.word)
+                }}
+                className="p-2 rounded-xl bg-emerald-50 text-[#0A5C46] border border-emerald-200 hover:bg-emerald-100"
+              >
+                <Volume2 size={18} />
+              </button>
+            </div>
+            {w.phonetic && <p className="text-sm text-slate-500">{w.phonetic}</p>}
+
+            {!isFlipped ? (
+              <div className="pt-8">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A5C46] bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-full">
+                  <RotateCcw size={14} />
+                  <span>অর্থ দেখতে কার্ডে ট্যাপ করুন</span>
+                </span>
+              </div>
+            ) : (
+              <div className="pt-4 space-y-4 text-left animate-fade-in">
+                <div className="p-4 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
+                  <p className="text-[11px] font-bold text-[#0A5C46] uppercase mb-0.5">বাংলা অর্থ:</p>
+                  <p className="bn text-xl font-bold text-[#0B2A22]">{w.bangla_meaning}</p>
+                </div>
+
+                {w.example_en && (
+                  <div className="space-y-1">
+                    <p className="font-body text-sm text-slate-700 italic border-l-2 border-[#0A5C46] pl-3">
+                      "{w.example_en}"
+                    </p>
+                    {w.example_bn && <p className="bn-sm text-slate-600 pl-3 !text-xs">{w.example_bn}</p>}
+                  </div>
+                )}
+
+                {w.synonyms && w.synonyms.length > 0 && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-bold text-slate-500">Synonyms:</span>
+                    {w.synonyms.map(s => (
+                      <span key={s} className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                        {s}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isFlipped && (
+            <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100">
+              <button
+                onClick={() => handleFlashcardResult(false)}
+                disabled={updatingCard}
+                className="py-3 px-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 transition-colors"
+              >
+                <RefreshCw size={15} />
+                <span>আবার দেখব (Box 1)</span>
+              </button>
+              <button
+                onClick={() => handleFlashcardResult(true)}
+                disabled={updatingCard}
+                className="py-3 px-4 rounded-xl bg-[#0A5C46] text-white font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-[#084837] transition-colors"
+              >
+                <CheckCircle2 size={15} />
+                <span>মনে আছে (Got it!)</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+      {/* Top Bar */}
+      <header className="flex items-center justify-between pb-2 border-b border-slate-200">
+        <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]">
+          <ArrowLeft size={16} />
+          <span>হোম</span>
+        </Link>
+        <Logo className="h-8 w-auto" />
+      </header>
+
+      {/* Title */}
+      <div>
+        <h1 className="font-display text-2xl sm:text-3xl font-black text-[#0B2A22]">
+          দৈনিক শব্দভাণ্ডার (Daily Words)
+        </h1>
+        <p className="text-xs text-slate-600 mt-1">
+          আপনার লক্ষ্য ({dailyGoal}টি শব্দ/সেট): Basic → BCS → Advanced ক্রমে সাজানো। আগের সেট শেষ হলেই পরের সেট আনলক হবে।
+        </p>
+      </div>
+
+      {/* 3 Tabs */}
+      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+        <button
+          onClick={() => setActiveTab('current')}
+          className={`py-2 px-2 rounded-xl transition-all ${
+            activeTab === 'current' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          আজকের সেট ({currentSetNumber})
+        </button>
+        <button
+          onClick={() => setActiveTab('review')}
+          className={`py-2 px-2 rounded-xl transition-all flex items-center justify-center gap-1 ${
+            activeTab === 'review' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <span>রিভিশন</span>
+          {dueReviewWords.length > 0 && (
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+              activeTab === 'review' ? 'bg-white text-[#0A5C46]' : 'bg-amber-100 text-amber-900'
+            }`}>
+              {dueReviewWords.length}
+            </span>
+          )}
+        </button>
+        <button
+          onClick={() => setActiveTab('learned')}
+          className={`py-2 px-2 rounded-xl transition-all ${
+            activeTab === 'learned' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          শেখা শব্দ ({learnedWords.length})
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="py-16 text-center">
+          <Loader2 size={32} className="animate-spin text-[#0A5C46] mx-auto mb-2" />
+          <p className="text-xs text-slate-500">আপনার শব্দ সেট লোড হচ্ছে...</p>
+        </div>
+      ) : (
+        <>
+          {/* ── TAB 1: Current Drip Set ────────────────────────────────── */}
+          {activeTab === 'current' && (
+            <div className="space-y-4">
+              {/* Progress & Flashcard CTA Card */}
+              <div className="card-plain space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#0A5C46]">
+                    Set {currentSetNumber} অগ্রগতি
+                  </span>
+                  <span className="text-xs font-bold text-[#0B2A22]">
+                    {currentLearnedCount} / {currentSetWords.length} শেখা হয়েছে
+                  </span>
+                </div>
+                <div className="progress-track">
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width: currentSetWords.length
+                        ? `${(currentLearnedCount / currentSetWords.length) * 100}%`
+                        : '0%',
+                    }}
+                  />
+                </div>
+
+                {currentSetWords.length > 0 && (
+                  <button
+                    onClick={() =>
+                      startFlashcards(
+                        currentSetWords.filter(w => !w.is_seen).length > 0
+                          ? currentSetWords.filter(w => !w.is_seen)
+                          : currentSetWords
+                      )
+                    }
+                    className="btn-primary w-full text-sm py-2.5"
+                  >
+                    <Layers size={16} />
+                    <span>ফ্ল্যাশকার্ড দিয়ে শিখুন (Flashcards)</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Unlock Next Set Banner */}
+              {isCurrentSetFinished && !bankExhausted && (
+                <div className="card-pastel-green text-center space-y-3">
+                  <Sparkles size={26} className="text-[#0A5C46] mx-auto" />
+                  <h3 className="font-display text-xl font-black text-[#0B2A22]">
+                    অভিনন্দন! Set {currentSetNumber} সম্পন্ন হয়েছে 🎉
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    এখন আপনি পরবর্তী {dailyGoal}টি শব্দের নতুন সেট (Set {currentSetNumber + 1}) আনলক করতে পারেন।
+                  </p>
+                  <button
+                    onClick={handleUnlockNextSet}
+                    disabled={unlocking}
+                    className="btn-primary mx-auto text-sm py-2.5 px-6"
+                  >
+                    <Unlock size={16} />
+                    <span>{unlocking ? 'আনলক হচ্ছে...' : `Set ${currentSetNumber + 1} আনলক করুন`}</span>
+                  </button>
+                </div>
+              )}
+
+              {bankExhausted && (
+                <div className="card-plain text-center py-8 space-y-2">
+                  <CheckCircle2 size={30} className="text-[#0A5C46] mx-auto" />
+                  <h3 className="font-display text-lg font-bold text-[#0B2A22]">
+                    ওয়ার্ড ব্যাংকের সব শব্দ শেখা সম্পন্ন!
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    অ্যাডমিন নতুন শব্দ আপলোড করলে আবার নতুন সেট আনলক করতে পারবেন।
+                  </p>
+                </div>
+              )}
+
+              {!isCurrentSetFinished && currentSetWords.length > 0 && (
+                <div className="flex items-center gap-2 text-[11px] text-slate-500 px-1">
+                  <Lock size={13} className="text-amber-600 shrink-0" />
+                  <span>Set {currentSetNumber}-এর সব শব্দ শেষ করলে Set {currentSetNumber + 1} আনলক হবে।</span>
+                </div>
+              )}
+
+              {/* Word Cards in Current Set */}
+              <div className="space-y-3">
+                {currentSetWords.map(item => {
+                  const w = item.word
+                  if (!w) return null
+                  return (
+                    <div key={item.id} className="card-plain !p-4 sm:!p-5 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-display text-2xl font-black text-[#0B2A22]">
+                              {w.word}
+                            </h3>
+                            <button
+                              onClick={() => playAudio(w.word)}
+                              className="p-1.5 rounded-lg bg-emerald-50 text-[#0A5C46] hover:bg-emerald-100"
+                              title="উচ্চারণ শুনুন"
+                            >
+                              <Volume2 size={15} />
+                            </button>
+                            {w.phonetic && <span className="text-xs text-slate-500">{w.phonetic}</span>}
+                          </div>
+                          <div className="flex items-center gap-1.5 mt-1.5">
+                            {w.part_of_speech && (
+                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#0A5C46] border border-emerald-200">
+                                {w.part_of_speech}
+                              </span>
+                            )}
+                            <DifficultyBadge difficulty={w.difficulty} />
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleToggleBookmark(item)}
+                          title={item.is_saved ? 'সংরক্ষিত' : 'শব্দভাণ্ডারে সেভ করুন'}
+                          className={`p-2 rounded-xl border transition-colors ${
+                            item.is_saved
+                              ? 'bg-emerald-50 border-emerald-200 text-[#0A5C46]'
+                              : 'bg-white border-slate-200 text-slate-400 hover:text-[#0A5C46]'
+                          }`}
+                        >
+                          {item.is_saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}
+                        </button>
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
+                        <p className="bn font-bold text-[#0B2A22] !text-[16px]">{w.bangla_meaning}</p>
+                      </div>
+
+                      {w.example_en && (
+                        <p className="font-body text-sm text-slate-700 italic border-l-2 border-[#0A5C46] pl-3">
+                          "{w.example_en}"
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                        <span className="text-[11px] text-slate-400">
+                          Leitner Box {item.leitner_box}
+                        </span>
+                        {item.is_seen ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0A5C46]">
+                            <CheckCircle2 size={15} />
+                            <span>শেখা হয়েছে</span>
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => handleMarkLearned(item)}
+                            className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#0A5C46] text-white hover:bg-[#084837] flex items-center gap-1 transition-colors"
+                          >
+                            <Check size={14} />
+                            <span>শেখা হয়েছে চিহ্নিত করুন</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ── TAB 2: Leitner Due Reviews ─────────────────────────────── */}
+          {activeTab === 'review' && (
+            <div className="space-y-4">
+              <div className="card-plain space-y-3">
+                <h2 className="font-display text-xl font-bold text-[#0B2A22]">
+                  আজকের রিভিশন (Leitner Spaced Repetition)
+                </h2>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  ভুলে যাওয়া শব্দগুলো ১ দিন পরপর এবং মনে থাকা শব্দগুলো ২, ৪, ৮ ও ১৬ দিন পরপর এখানে রিভিশনের জন্য আসে।
+                </p>
+
+                {dueReviewWords.length > 0 ? (
+                  <button
+                    onClick={() => startFlashcards(dueReviewWords)}
+                    className="btn-primary w-full text-sm py-2.5"
+                  >
+                    <RotateCcw size={16} />
+                    <span>{dueReviewWords.length}টি শব্দ রিভিশন শুরু করুন</span>
+                  </button>
+                ) : (
+                  <div className="p-5 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0] text-center space-y-1">
+                    <CheckCircle2 size={24} className="text-[#0A5C46] mx-auto" />
+                    <p className="text-sm font-bold text-[#0B2A22]">আজকের সব রিভিশন শেষ!</p>
+                    <p className="text-xs text-slate-600">আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।</p>
+                  </div>
+                )}
+              </div>
+
+              {dueReviewWords.map(item => (
+                <div key={item.id} className="card-plain !p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="font-display text-lg font-bold text-[#0B2A22]">{item.word?.word}</p>
+                    <p className="text-xs text-slate-500">{item.word?.bangla_meaning}</p>
+                  </div>
+                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                    Box {item.leitner_box}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* ── TAB 3: Learned Words Archive ───────────────────────────── */}
+          {activeTab === 'learned' && (
+            <div className="space-y-4">
+              {/* Filter by Set */}
+              {availableSetNumbers.length > 0 && (
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  <button
+                    onClick={() => setLearnedFilterSet('all')}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 border ${
+                      learnedFilterSet === 'all'
+                        ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
+                        : 'bg-white text-slate-700 border-[#E8E3DA]'
+                    }`}
+                  >
+                    সব সেট ({learnedWords.length})
+                  </button>
+                  {availableSetNumbers.map(num => (
+                    <button
+                      key={num}
+                      onClick={() => setLearnedFilterSet(String(num))}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 border ${
+                        learnedFilterSet === String(num)
+                          ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
+                          : 'bg-white text-slate-700 border-[#E8E3DA]'
+                      }`}
+                    >
+                      Set {num}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {filteredLearned.length === 0 ? (
+                <div className="card-plain text-center py-10 space-y-2">
+                  <BookOpen size={30} className="text-[#0A5C46] mx-auto opacity-75" />
+                  <p className="text-sm font-bold text-[#0B2A22]">এখনো কোনো শব্দ শেখা শেষ হয়নি</p>
+                  <p className="text-xs text-slate-500">
+                    "আজকের সেট" থেকে শব্দগুলো শিখে চিহ্নিত করলে এখানে জমা থাকবে।
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredLearned.map(item => {
+                    const w = item.word
+                    if (!w) return null
+                    return (
+                      <div key={item.id} className="card-plain !p-4 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-display text-xl font-black text-[#0B2A22]">{w.word}</h3>
+                            <button
+                              onClick={() => playAudio(w.word)}
+                              className="p-1 rounded-lg bg-emerald-50 text-[#0A5C46]"
+                            >
+                              <Volume2 size={14} />
+                            </button>
+                            <DifficultyBadge difficulty={w.difficulty} />
+                          </div>
+                          <span className="text-[11px] font-semibold text-slate-500">
+                            Set {item.drip_set} · Box {item.leitner_box}
+                          </span>
+                        </div>
+                        <p className="bn text-sm font-bold text-[#0A5C46]">{w.bangla_meaning}</p>
+                        {w.example_en && (
+                          <p className="text-xs text-slate-600 italic">"{w.example_en}"</p>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
