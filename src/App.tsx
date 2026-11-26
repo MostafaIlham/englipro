@@ -5,7 +5,7 @@ import Home from './pages/Home'
 import Login from './pages/auth/Login'
 import Register from './pages/auth/Register'
 import NewspaperPage from './pages/reader/NewspaperPage'
-import ArticleList from './pages/reader/ArticleList'
+import ReadingPortal from './pages/reader/ReadingPortal'
 import Placeholder from './pages/Placeholder'
 
 export default function App() {
@@ -15,7 +15,8 @@ export default function App() {
         <Route element={<Layout />}>
           <Route path="/"              element={<Home />} />
           <Route path="/article/:id"   element={<NewspaperPage />} />
-          <Route path="/articles"      element={<ArticleList />} />
+          <Route path="/articles"      element={<ReadingPortal />} />
+          <Route path="/portal"        element={<ReadingPortal />} />
           <Route path="/login"         element={<Login />} />
           <Route path="/register"      element={<Register />} />
           <Route path="/words"         element={<Placeholder title="My Words (আমার সংরক্ষিত শব্দ)" />} />

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Zap, TrendingUp, ChevronRight, Volume2, BookOpen, CheckCircle2, LogIn, LogOut, User } from 'lucide-react'
+import { Zap, TrendingUp, ChevronRight, Volume2, BookOpen, CheckCircle2, LogIn, LogOut, User, Library } from 'lucide-react'
 import Logo from '../components/Logo'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -154,6 +154,19 @@ export default function Home() {
           <span>Start Reading · পড়া শুরু করুন</span>
           <ChevronRight size={18} />
         </Link>
+
+        {/* ── Direct Link to Reading Portal ── */}
+        <div className="pt-3 border-t border-emerald-200/70 mt-4 flex items-center justify-between text-xs font-ui">
+          <span className="text-slate-600 font-medium">বিগত মাসের পত্রিকা, গল্পের বই বা জার্নাল:</span>
+          <Link
+            to="/articles"
+            className="font-bold text-[#0A5C46] hover:underline flex items-center gap-1"
+          >
+            <Library size={14} />
+            <span>পাঠাগার পোর্টাল</span>
+            <ChevronRight size={14} />
+          </Link>
+        </div>
       </div>
 
       {/* ── Feature 2: Daily Target & Progress ────────────────────────────── */}
