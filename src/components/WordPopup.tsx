@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { X, Volume2, Bookmark, BookmarkCheck, Loader2, Sparkles, Plus } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
@@ -14,12 +15,14 @@ interface WordPopupProps {
 export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPopupProps) {
   const { user } = useAuth()
   const [wordData, setWordData] = useState<DictionaryWord | null>(null)
+  const [isFallback, setIsFallback] = useState(false)
   const [loading, setLoading] = useState(false)
   const [notFound, setNotFound] = useState(false)
   
   // Save state
   const [isSaved, setIsSaved] = useState(false)
   const [saveLoading, setSaveLoading] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [showNoteInput, setShowNoteInput] = useState(false)
 
@@ -34,12 +37,14 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
     async function fetchDefinition() {
       setLoading(true)
       setNotFound(false)
+      setIsFallback(false)
       setIsSaved(false)
+      setSaveError(null)
       setNote('')
       setShowNoteInput(false)
 
       try {
-        // 1. Direct word match
+        // 1. Direct word match in Supabase dictionary
         let { data } = await supabase
           .from('dictionary')
           .select('*')
@@ -56,9 +61,48 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
           data = rootData
         }
 
+        // 3. Fallback to Free Dictionary API if not in curated dictionary yet
+        if (!data) {
+          try {
+            const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`)
+            if (resp.ok) {
+              const json = await resp.json()
+              const entry = Array.isArray(json) ? json[0] : null
+              const firstMeaning = entry?.meanings?.[0]
+              const firstDef = firstMeaning?.definitions?.[0]
+
+              if (entry && firstDef?.definition) {
+                const fallbackWord: DictionaryWord = {
+                  id: `fallback-${cleanWord}`,
+                  word: entry.word || cleanWord,
+                  word_root: cleanWord,
+                  phonetic: entry.phonetic || entry.phonetics?.find((p: any) => p.text)?.text || null,
+                  part_of_speech: firstMeaning?.partOfSpeech || 'word',
+                  difficulty: 'bcs',
+                  bangla_meaning: firstDef.definition,
+                  synonyms: firstMeaning?.synonyms?.slice(0, 4) || firstDef?.synonyms?.slice(0, 4) || null,
+                  antonyms: firstMeaning?.antonyms?.slice(0, 4) || null,
+                  example_en: firstDef.example || null,
+                  example_bn: null,
+                  topic: 'general',
+                  created_at: new Date().toISOString(),
+                }
+                if (isMounted) {
+                  setWordData(fallbackWord)
+                  setIsFallback(true)
+                }
+                return
+              }
+            }
+          } catch (apiErr) {
+            console.warn('Fallback dictionary API error:', apiErr)
+          }
+        }
+
         if (isMounted) {
           if (data) {
             setWordData(data as DictionaryWord)
+            setIsFallback(false)
 
             // Check if user already saved this word
             if (user) {
@@ -108,22 +152,48 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
     if (!user || !wordData) return
 
     setSaveLoading(true)
+    setSaveError(null)
     try {
+      let targetWordId = wordData.id
+
+      // If this word came from external fallback API, ensure it exists in Supabase dictionary first
+      if (isFallback || targetWordId.startsWith('fallback-')) {
+        const { data: ensuredRows, error: rpcError } = await supabase.rpc('ensure_dictionary_word', {
+          p_word: wordData.word,
+          p_phonetic: wordData.phonetic,
+          p_part_of_speech: wordData.part_of_speech,
+          p_bangla_meaning: wordData.bangla_meaning,
+          p_synonyms: wordData.synonyms,
+          p_antonyms: wordData.antonyms,
+          p_example_en: wordData.example_en,
+        })
+
+        if (rpcError) throw rpcError
+        const ensured = Array.isArray(ensuredRows) ? ensuredRows[0] : ensuredRows
+        if (!ensured?.id) {
+          throw new Error('Could not register word in dictionary')
+        }
+        targetWordId = ensured.id
+        setWordData(ensured as DictionaryWord)
+        setIsFallback(false)
+      }
+
       if (isSaved) {
         // Unsave
-        await supabase
+        const { error } = await supabase
           .from('user_words')
           .update({ is_saved: false })
           .eq('user_id', user.id)
-          .eq('word_id', wordData.id)
+          .eq('word_id', targetWordId)
+        if (error) throw error
         setIsSaved(false)
       } else {
         // Save word with upsert
-        await supabase
+        const { error } = await supabase
           .from('user_words')
           .upsert({
             user_id: user.id,
-            word_id: wordData.id,
+            word_id: targetWordId,
             source: 'article',
             is_saved: true,
             note: note || null,
@@ -132,11 +202,13 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
             leitner_box: 1,
             next_review: new Date().toISOString().split('T')[0],
           }, { onConflict: 'user_id,word_id' })
+        if (error) throw error
         setIsSaved(true)
         onWordSaved?.(wordData.word)
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error saving word:', err)
+      setSaveError('শব্দটি সেভ করা যায়নি। অনুগ্রহ করে Supabase-এ 006 migration রান করা আছে কিনা যাচাই করুন।')
     } finally {
       setSaveLoading(false)
     }
@@ -237,12 +309,12 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
               </div>
             </div>
 
-            {/* Bangla Meaning Box */}
+            {/* Meaning Box */}
             <div className="p-4 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
               <span className="text-[11px] font-bold text-[#0A5C46] uppercase tracking-wider font-ui block mb-0.5">
-                বাংলা অর্থ (Bangla Meaning)
+                {isFallback ? 'English Definition (লাইভ ডিকশনারি)' : 'বাংলা অর্থ (Bangla Meaning)'}
               </span>
-              <p className="bn text-xl font-bold text-[#0B2A22]">
+              <p className={`${isFallback ? 'font-body text-base' : 'bn text-xl'} font-bold text-[#0B2A22]`}>
                 {wordData.bangla_meaning}
               </p>
             </div>
@@ -291,6 +363,11 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
 
             {/* User Note & Save Actions */}
             <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              {saveError && (
+                <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-ui">
+                  {saveError}
+                </div>
+              )}
               {user ? (
                 <>
                   <div className="flex items-center gap-2">
@@ -364,7 +441,9 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
               ) : (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-center font-ui text-xs text-slate-600">
                   শব্দ সংরক্ষণ করতে এবং প্র্যাকটিস লিস্টে রাখতে{' '}
-                  <span className="text-[#0A5C46] font-bold">লগইন করুন</span>।
+                  <Link to="/login" onClick={onClose} className="text-[#0A5C46] font-bold underline">
+                    লগইন করুন
+                  </Link>।
                 </div>
               )}
             </div>
