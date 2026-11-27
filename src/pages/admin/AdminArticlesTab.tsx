@@ -385,7 +385,13 @@ export default function AdminArticlesTab() {
       const mapped = json.items
         .map((it: any, idx: number) => {
           const cleanDesc = (it.description || it.content || '')
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#0?39;|&rsquo;|&lsquo;/g, "'")
             .replace(/\s+/g, ' ')
             .trim()
           const thumb =
@@ -451,12 +457,19 @@ export default function AdminArticlesTab() {
 
     let formattedBody = rawBody
     if (rawBody && !rawBody.includes('\n\n')) {
-      const sents = rawBody.split(/(?<=[.!?])\s+/).filter(Boolean)
+      const sents = rawBody
+        .split(/(?<=[.!?])\s+/)
+        .filter((s: string) => s && !/addEventListener|querySelector|innerHTML|navigator\.clipboard|classList\.toggle/i.test(s))
       const paras: string[] = []
       for (let i = 0; i < sents.length; i += 3) {
         paras.push(sents.slice(i, i + 3).join(' '))
       }
       formattedBody = paras.slice(0, 6).join('\n\n')
+    } else if (rawBody) {
+      formattedBody = rawBody
+        .split(/\n\s*\n/)
+        .filter((p: string) => !/addEventListener|querySelector|innerHTML|navigator\.clipboard|classList\.toggle/i.test(p))
+        .join('\n\n')
     }
 
     const parsedPubDate = item.webPublicationDate ? new Date(item.webPublicationDate) : null
