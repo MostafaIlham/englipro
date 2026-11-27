@@ -112,7 +112,22 @@ export default function AdminArticlesTab() {
         },
       })
 
-      if (error) throw error
+      if (error) {
+        let detailedMsg = error.message
+        try {
+          if (error.context && typeof error.context.json === 'function') {
+            const errBody = await error.context.json()
+            if (errBody?.error) detailedMsg = errBody.error
+            else if (errBody?.msg) detailedMsg = errBody.msg
+          } else if (error.context && typeof error.context.text === 'function') {
+            const txt = await error.context.text()
+            if (txt) detailedMsg = txt
+          }
+        } catch {
+          // ignore parse failure
+        }
+        throw new Error(detailedMsg)
+      }
       if (data?.error) throw new Error(data.error)
 
       // Populate review form with extracted data
