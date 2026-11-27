@@ -44,7 +44,11 @@ export default function NewspaperPage() {
           query = query.eq('id', id)
         } else {
           // Latest published article
-          query = query.eq('is_published', true).order('published_at', { ascending: false }).limit(1)
+          query = query
+            .eq('is_published', true)
+            .order('published_at', { ascending: false })
+            .order('created_at', { ascending: false })
+            .limit(1)
         }
 
         const { data: art } = await query.maybeSingle()

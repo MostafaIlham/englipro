@@ -42,6 +42,7 @@ export default function ReadingPortal() {
           .select('*')
           .eq('is_published', true)
           .order('published_at', { ascending: false })
+          .order('created_at', { ascending: false })
 
         if (data) setArticles(data as Article[])
       } catch (err) {

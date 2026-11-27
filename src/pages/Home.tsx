@@ -85,6 +85,7 @@ export default function Home() {
           .select('*')
           .eq('is_published', true)
           .order('published_at', { ascending: false })
+          .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
         if (artData) setArticle(artData as Article)

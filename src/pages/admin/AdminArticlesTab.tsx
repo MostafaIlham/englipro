@@ -214,6 +214,10 @@ export default function AdminArticlesTab() {
     setSaveMsg(null)
 
     try {
+      const safePublishedAt = /^\d{4}-\d{2}-\d{2}$/.test(publishedAt)
+        ? publishedAt
+        : new Date().toISOString().split('T')[0]
+
       // 1. Insert article
       const { data: artRow, error: artErr } = await supabase
         .from('articles')
@@ -222,7 +226,7 @@ export default function AdminArticlesTab() {
           subtitle: subtitle.trim() || null,
           source: source.trim() || null,
           author: author.trim() || null,
-          published_at: publishedAt,
+          published_at: safePublishedAt,
           section,
           level,
           read_minutes: readMinutes,
@@ -455,6 +459,12 @@ export default function AdminArticlesTab() {
       formattedBody = paras.slice(0, 6).join('\n\n')
     }
 
+    const parsedPubDate = item.webPublicationDate ? new Date(item.webPublicationDate) : null
+    const safeDate =
+      parsedPubDate && !isNaN(parsedPubDate.getTime())
+        ? parsedPubDate.toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0]
+
     setSection('newspaper')
     setLevel('bcs')
     setTitle(f.headline || item.webTitle || '')
@@ -462,7 +472,7 @@ export default function AdminArticlesTab() {
     setSource(item.sourceName || 'International Desk')
     setAuthor(f.byline || 'News Desk')
     setCoverImage(f.thumbnail || '')
-    setPublishedAt((item.webPublicationDate || '').split(' ')[0].split('T')[0] || new Date().toISOString().split('T')[0])
+    setPublishedAt(safeDate)
     setReadMinutes(Math.max(2, Math.min(8, Math.round(formattedBody.split(/\s+/).length / 150))))
     setBodyMd(formattedBody)
     setBanglaBody('')
@@ -783,7 +793,7 @@ export default function AdminArticlesTab() {
           <div className="sm:col-span-2 space-y-1">
             <label className="font-bold text-slate-600">কভার ছবির লিংক (Cover Image URL — ঐচ্ছিক)</label>
             <input
-              type="url"
+              type="text"
               value={coverImage}
               onChange={e => setCoverImage(e.target.value)}
               placeholder="https://... (লাইভ নিউজ আনলে অটোমেটিক বসে যাবে)"
