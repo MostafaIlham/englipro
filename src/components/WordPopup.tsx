@@ -61,38 +61,68 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
           data = rootData
         }
 
-        // 3. Fallback to Free Dictionary API if not in curated dictionary yet
+        // 3. Fallback to Free Dictionary API + Live Bangla Translation if not in curated dictionary yet
         if (!data) {
           try {
-            const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`)
-            if (resp.ok) {
-              const json = await resp.json()
-              const entry = Array.isArray(json) ? json[0] : null
-              const firstMeaning = entry?.meanings?.[0]
-              const firstDef = firstMeaning?.definitions?.[0]
+            const [dictRes, transRes] = await Promise.allSettled([
+              fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`),
+              fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanWord)}&langpair=en|bn`),
+            ])
 
-              if (entry && firstDef?.definition) {
-                const fallbackWord: DictionaryWord = {
-                  id: `fallback-${cleanWord}`,
-                  word: entry.word || cleanWord,
-                  word_root: cleanWord,
-                  phonetic: entry.phonetic || entry.phonetics?.find((p: any) => p.text)?.text || null,
-                  part_of_speech: firstMeaning?.partOfSpeech || 'word',
-                  difficulty: 'bcs',
-                  bangla_meaning: firstDef.definition,
-                  synonyms: firstMeaning?.synonyms?.slice(0, 4) || firstDef?.synonyms?.slice(0, 4) || null,
-                  antonyms: firstMeaning?.antonyms?.slice(0, 4) || null,
-                  example_en: firstDef.example || null,
-                  example_bn: null,
-                  topic: 'general',
-                  created_at: new Date().toISOString(),
-                }
-                if (isMounted) {
-                  setWordData(fallbackWord)
-                  setIsFallback(true)
-                }
-                return
+            let entry: any = null
+            if (dictRes.status === 'fulfilled' && dictRes.value.ok) {
+              const json = await dictRes.value.json()
+              entry = Array.isArray(json) ? json[0] : null
+            }
+
+            let banglaText: string | null = null
+            if (transRes.status === 'fulfilled' && transRes.value.ok) {
+              const tJson = await transRes.value.json()
+              const translated = tJson?.responseData?.translatedText?.trim()
+              if (translated && translated.toLowerCase() !== cleanWord) {
+                banglaText = translated
               }
+            }
+
+            const firstMeaning = entry?.meanings?.[0]
+            const firstDef = firstMeaning?.definitions?.[0]
+
+            if (entry || banglaText) {
+              // Gather synonyms & antonyms across all meanings
+              const allSyns = new Set<string>()
+              const allAnts = new Set<string>()
+              ;(entry?.meanings || []).forEach((m: any) => {
+                ;(m.synonyms || []).forEach((s: string) => allSyns.add(s))
+                ;(m.antonyms || []).forEach((a: string) => allAnts.add(a))
+                ;(m.definitions || []).forEach((d: any) => {
+                  ;(d.synonyms || []).forEach((s: string) => allSyns.add(s))
+                  ;(d.antonyms || []).forEach((a: string) => allAnts.add(a))
+                })
+              })
+
+              const synList = Array.from(allSyns).slice(0, 5)
+              const antList = Array.from(allAnts).slice(0, 5)
+
+              const fallbackWord: DictionaryWord = {
+                id: `fallback-${cleanWord}`,
+                word: entry?.word || cleanWord,
+                word_root: cleanWord,
+                phonetic: entry?.phonetic || entry?.phonetics?.find((p: any) => p.text)?.text || null,
+                part_of_speech: firstMeaning?.partOfSpeech || 'word',
+                difficulty: 'bcs',
+                bangla_meaning: banglaText || firstDef?.definition || cleanWord,
+                synonyms: synList.length > 0 ? synList : null,
+                antonyms: antList.length > 0 ? antList : null,
+                example_en: firstDef?.example || firstDef?.definition || null,
+                example_bn: banglaText && firstDef?.definition ? `English: ${firstDef.definition}` : null,
+                topic: 'general',
+                created_at: new Date().toISOString(),
+              }
+              if (isMounted) {
+                setWordData(fallbackWord)
+                setIsFallback(true)
+              }
+              return
             }
           } catch (apiErr) {
             console.warn('Fallback dictionary API error:', apiErr)
