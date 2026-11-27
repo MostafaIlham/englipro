@@ -307,25 +307,90 @@ export default function AdminArticlesTab() {
     }
   }
 
+  const RSS_FEEDS: Record<string, { label: string; source: string; url: string }> = {
+    bangladesh: {
+      label: 'Daily Star (BD)',
+      source: 'The Daily Star',
+      url: 'https://www.thedailystar.net/frontpage/rss.xml',
+    },
+    world: {
+      label: 'BBC World',
+      source: 'BBC News',
+      url: 'https://feeds.bbci.co.uk/news/world/rss.xml',
+    },
+    business: {
+      label: 'BBC Business',
+      source: 'BBC Business',
+      url: 'https://feeds.bbci.co.uk/news/business/rss.xml',
+    },
+    technology: {
+      label: 'BBC Tech',
+      source: 'BBC Technology',
+      url: 'https://feeds.bbci.co.uk/news/technology/rss.xml',
+    },
+    environment: {
+      label: 'BBC Science',
+      source: 'BBC Science & Environment',
+      url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml',
+    },
+    guardian: {
+      label: 'The Guardian',
+      source: 'The Guardian',
+      url: 'https://www.theguardian.com/world/rss',
+    },
+  }
+
   const handleFetchGuardianNews = async () => {
     setNewsLoading(true)
     setNewsError(null)
     try {
-      const params = new URLSearchParams({
-        'api-key': 'test',
-        'show-fields': 'headline,trailText,bodyText,thumbnail,byline',
-        'page-size': '6',
-        section: newsSection,
-      })
-      if (newsQuery.trim()) {
-        params.set('q', newsQuery.trim())
-      }
-      const resp = await fetch(`https://content.guardianapis.com/search?${params.toString()}`)
-      if (!resp.ok) throw new Error('নিউজ ফেচ করা যায়নি।')
+      const feed = RSS_FEEDS[newsSection] || RSS_FEEDS.world
+      const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed.url)}`
+      const resp = await fetch(apiUrl)
+      if (!resp.ok) throw new Error('নিউজ ফিড লোড করা যায়নি।')
       const json = await resp.json()
-      const items = json?.response?.results || []
-      setNewsResults(items)
-      if (items.length === 0) setNewsError('কোনো নিউজ পাওয়া যায়নি। অন্য টপিক দিয়ে চেষ্টা করুন।')
+      if (json.status !== 'ok' || !Array.isArray(json.items)) {
+        throw new Error(json.message || 'নিউজ পাওয়া যায়নি।')
+      }
+
+      const q = newsQuery.trim().toLowerCase()
+      const mapped = json.items
+        .map((it: any, idx: number) => {
+          const cleanDesc = (it.description || it.content || '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+          const thumb =
+            it.thumbnail ||
+            it.enclosure?.link ||
+            (it.content?.match(/<img[^>]+src="([^"]+)"/)?.[1] || '')
+          return {
+            id: it.guid || it.link || String(idx),
+            webTitle: it.title || '',
+            webPublicationDate: it.pubDate || '',
+            sourceName: feed.source,
+            fields: {
+              headline: it.title || '',
+              trailText: cleanDesc.slice(0, 140),
+              bodyText: cleanDesc,
+              thumbnail: thumb,
+              byline: it.author || `${feed.source} Desk`,
+            },
+          }
+        })
+        .filter((it: any) => {
+          if (!q) return true
+          return (
+            it.webTitle.toLowerCase().includes(q) ||
+            it.fields.bodyText.toLowerCase().includes(q)
+          )
+        })
+        .slice(0, 8)
+
+      setNewsResults(mapped)
+      if (mapped.length === 0) {
+        setNewsError('এই সার্চ শব্দ দিয়ে কোনো নিউজ পাওয়া যায়নি। সার্চ বক্স খালি রেখে আবার চেষ্টা করুন।')
+      }
     } catch (err: any) {
       setNewsError(err?.message || 'লাইভ নিউজ লোড করতে সমস্যা হয়েছে।')
     } finally {
@@ -337,7 +402,6 @@ export default function AdminArticlesTab() {
     const f = item.fields || {}
     const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
     const rawBody = (f.bodyText || '').trim()
-    // Group sentences into readable ~3-sentence paragraphs if bodyText is a single block
     let formattedBody = rawBody
     if (rawBody && !rawBody.includes('\n\n')) {
       const sents = rawBody.split(/(?<=[.!?])\s+/).filter(Boolean)
@@ -352,11 +416,11 @@ export default function AdminArticlesTab() {
     setLevel('bcs')
     setTitle(f.headline || item.webTitle || '')
     setSubtitle(cleanSubtitle)
-    setSource('The Guardian')
-    setAuthor(f.byline || 'Guardian News Desk')
+    setSource(item.sourceName || 'International Desk')
+    setAuthor(f.byline || 'News Desk')
     setCoverImage(f.thumbnail || '')
-    setPublishedAt((item.webPublicationDate || '').split('T')[0] || new Date().toISOString().split('T')[0])
-    setReadMinutes(Math.max(3, Math.min(8, Math.round(formattedBody.split(/\s+/).length / 150))))
+    setPublishedAt((item.webPublicationDate || '').split(' ')[0].split('T')[0] || new Date().toISOString().split('T')[0])
+    setReadMinutes(Math.max(2, Math.min(8, Math.round(formattedBody.split(/\s+/).length / 150))))
     setBodyMd(formattedBody)
     setBanglaBody('')
     setSentences([])
@@ -441,12 +505,12 @@ export default function AdminArticlesTab() {
 
         <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-[11px]">
           {[
-            { id: 'world',       label: 'World' },
-            { id: 'business',    label: 'Business' },
-            { id: 'technology',  label: 'Tech' },
-            { id: 'environment', label: 'Climate' },
-            { id: 'science',     label: 'Science' },
-            { id: 'education',   label: 'Education' },
+            { id: 'bangladesh',  label: 'Daily Star (BD)' },
+            { id: 'world',       label: 'BBC World' },
+            { id: 'business',    label: 'BBC Business' },
+            { id: 'technology',  label: 'BBC Tech' },
+            { id: 'environment', label: 'BBC Science' },
+            { id: 'guardian',    label: 'The Guardian' },
           ].map(t => (
             <button
               key={t.id}
