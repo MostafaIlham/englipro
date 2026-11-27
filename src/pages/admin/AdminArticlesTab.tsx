@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import { cleanArticleText } from '../../lib/cleanArticleText'
 import type { Article } from '../../types'
 
 interface ExtractedWord {
@@ -384,16 +385,7 @@ export default function AdminArticlesTab() {
       const q = newsQuery.trim().toLowerCase()
       const mapped = json.items
         .map((it: any, idx: number) => {
-          const cleanDesc = (it.description || it.content || '')
-            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-            .replace(/<[^>]+>/g, ' ')
-            .replace(/&nbsp;/g, ' ')
-            .replace(/&amp;/g, '&')
-            .replace(/&quot;/g, '"')
-            .replace(/&#0?39;|&rsquo;|&lsquo;/g, "'")
-            .replace(/\s+/g, ' ')
-            .trim()
+          const cleanDesc = cleanArticleText(it.description || it.content || '')
           const thumb =
             it.thumbnail ||
             it.enclosure?.link ||
@@ -436,7 +428,7 @@ export default function AdminArticlesTab() {
   const handleLoadNewsIntoEditor = async (item: any) => {
     const f = item.fields || {}
     const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
-    let rawBody = (f.bodyText || '').trim()
+    let rawBody = cleanArticleText(f.bodyText || '')
 
     // If RSS only returned a short summary and we have a link, fetch full paragraphs via Edge Function
     if (rawBody.length < 400 && item.link) {

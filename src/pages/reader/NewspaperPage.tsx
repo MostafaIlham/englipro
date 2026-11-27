@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import { cleanArticleText } from '../../lib/cleanArticleText'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
@@ -126,9 +127,9 @@ export default function NewspaperPage() {
     }
   }
 
-  // Split markdown body into paragraphs
+  // Split markdown body into paragraphs (cleaning any leaked JS artifacts)
   const paragraphs = article?.body_md 
-    ? article.body_md.split(/\n\s*\n/).filter(p => p.trim().length > 0)
+    ? cleanArticleText(article.body_md).split(/\n\s*\n/).filter(p => p.trim().length > 0)
     : []
 
   const banglaParagraphs = article?.bangla_body 
