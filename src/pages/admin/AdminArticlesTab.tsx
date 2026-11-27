@@ -430,15 +430,15 @@ export default function AdminArticlesTab() {
     const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
     let rawBody = cleanArticleText(f.bodyText || '')
 
-    // If RSS only returned a short summary and we have a link, fetch full paragraphs via Edge Function
-    if (rawBody.length < 400 && item.link) {
+    // If RSS only returned a short/truncated summary ("Continue reading...") and we have a link, fetch full paragraphs
+    if ((rawBody.length < 1000 || /continue reading/i.test(rawBody)) && item.link) {
       setNewsLoading(true)
       try {
         const { data, error } = await supabase.functions.invoke('ai-import-article', {
           body: { mode: 'extract_url', url: item.link },
         })
         if (!error && data?.bodyText && data.bodyText.length > rawBody.length) {
-          rawBody = data.bodyText
+          rawBody = cleanArticleText(data.bodyText)
         }
       } catch {
         // keep RSS summary if extraction fails
@@ -446,6 +446,7 @@ export default function AdminArticlesTab() {
         setNewsLoading(false)
       }
     }
+    rawBody = rawBody.replace(/\s*Continue reading\s*\.{0,3}\s*$/i, '').trim()
 
     let formattedBody = rawBody
     if (rawBody && !rawBody.includes('\n\n')) {
