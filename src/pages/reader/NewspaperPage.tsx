@@ -30,6 +30,7 @@ export default function NewspaperPage() {
 
   // Word Popup state
   const [selectedWord, setSelectedWord] = useState<string | null>(null)
+  const [selectedSentence, setSelectedSentence] = useState<string | null>(null)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   // Track saved words for green dotted underline
@@ -108,8 +109,9 @@ export default function NewspaperPage() {
     loadSavedWords()
   }, [user])
 
-  const handleWordTap = (word: string) => {
+  const handleWordTap = (word: string, contextSentence?: string) => {
     setSelectedWord(word)
+    setSelectedSentence(contextSentence || null)
     setIsPopupOpen(true)
   }
 
@@ -451,10 +453,12 @@ export default function NewspaperPage() {
       {/* ── Floating Word Card Drawer/Popup ─────────────────────────────── */}
       <WordPopup
         word={selectedWord}
+        contextSentence={selectedSentence}
         isOpen={isPopupOpen}
         onClose={() => {
           setIsPopupOpen(false)
           setSelectedWord(null)
+          setSelectedSentence(null)
         }}
         onWordSaved={(word) => {
           setSavedWords(prev => new Set([...prev, word.toLowerCase()]))

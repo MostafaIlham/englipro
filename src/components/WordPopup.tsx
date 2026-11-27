@@ -5,16 +5,30 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import type { DictionaryWord } from '../types'
 
+interface WordSense {
+  label: string
+  partOfSpeech: string
+  banglaMeaning: string
+  englishDef: string
+  example?: string | null
+  synonyms?: string[] | null
+  antonyms?: string[] | null
+  isContext?: boolean
+}
+
 interface WordPopupProps {
   word: string | null
+  contextSentence?: string | null
   isOpen: boolean
   onClose: () => void
   onWordSaved?: (word: string) => void
 }
 
-export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPopupProps) {
+export default function WordPopup({ word, contextSentence, isOpen, onClose, onWordSaved }: WordPopupProps) {
   const { user } = useAuth()
   const [wordData, setWordData] = useState<DictionaryWord | null>(null)
+  const [senses, setSenses] = useState<WordSense[]>([])
+  const [activeSenseIdx, setActiveSenseIdx] = useState(0)
   const [isFallback, setIsFallback] = useState(false)
   const [loading, setLoading] = useState(false)
   const [notFound, setNotFound] = useState(false)
@@ -38,6 +52,8 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
       setLoading(true)
       setNotFound(false)
       setIsFallback(false)
+      setSenses([])
+      setActiveSenseIdx(0)
       setIsSaved(false)
       setSaveError(null)
       setNote('')
@@ -61,13 +77,25 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
           data = rootData
         }
 
-        // 3. Fallback to Free Dictionary API + Live Bangla Translation if not in curated dictionary yet
+        // 3. Fallback to Free Dictionary API + Context-Aware AI / Bangla Translation
         if (!data) {
           try {
-            const [dictRes, transRes] = await Promise.allSettled([
+            const requests: Promise<any>[] = [
               fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`),
               fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanWord)}&langpair=en|bn`),
-            ])
+            ]
+            if (user && contextSentence) {
+              requests.push(
+                supabase.functions.invoke('ai-import-article', {
+                  body: { mode: 'context_word', word: cleanWord, sentence: contextSentence },
+                })
+              )
+            }
+
+            const results = await Promise.allSettled(requests)
+            const dictRes = results[0]
+            const transRes = results[1]
+            const ctxRes = results[2]
 
             let entry: any = null
             if (dictRes.status === 'fulfilled' && dictRes.value.ok) {
@@ -84,41 +112,76 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
               }
             }
 
-            const firstMeaning = entry?.meanings?.[0]
-            const firstDef = firstMeaning?.definitions?.[0]
+            // Build list of all parts of speech / senses from dictionaryapi.dev
+            const collectedSenses: WordSense[] = []
 
-            if (entry || banglaText) {
-              // Gather synonyms & antonyms across all meanings
-              const allSyns = new Set<string>()
-              const allAnts = new Set<string>()
-              ;(entry?.meanings || []).forEach((m: any) => {
-                ;(m.synonyms || []).forEach((s: string) => allSyns.add(s))
-                ;(m.antonyms || []).forEach((a: string) => allAnts.add(a))
-                ;(m.definitions || []).forEach((d: any) => {
-                  ;(d.synonyms || []).forEach((s: string) => allSyns.add(s))
-                  ;(d.antonyms || []).forEach((a: string) => allAnts.add(a))
+            if (ctxRes && ctxRes.status === 'fulfilled') {
+              const { data: ctxData, error: ctxErr } = ctxRes.value || {}
+              if (!ctxErr && ctxData?.bangla_meaning) {
+                collectedSenses.push({
+                  label: `✨ প্রসঙ্গ (${ctxData.part_of_speech || 'context'})`,
+                  partOfSpeech: ctxData.part_of_speech || 'word',
+                  banglaMeaning: ctxData.bangla_meaning,
+                  englishDef: ctxData.english_definition || '',
+                  example: contextSentence || null,
+                  synonyms: Array.isArray(ctxData.synonyms) ? ctxData.synonyms.slice(0, 5) : null,
+                  antonyms: Array.isArray(ctxData.antonyms) ? ctxData.antonyms.slice(0, 5) : null,
+                  isContext: true,
                 })
+              }
+            }
+
+            ;(entry?.meanings || []).forEach((m: any) => {
+              const def = m?.definitions?.[0]
+              if (!def?.definition) return
+              const syns = Array.from(
+                new Set([...(m.synonyms || []), ...(def.synonyms || [])])
+              ).slice(0, 5) as string[]
+              const ants = Array.from(
+                new Set([...(m.antonyms || []), ...(def.antonyms || [])])
+              ).slice(0, 5) as string[]
+
+              collectedSenses.push({
+                label: m.partOfSpeech || 'meaning',
+                partOfSpeech: m.partOfSpeech || 'word',
+                banglaMeaning: banglaText || def.definition,
+                englishDef: def.definition,
+                example: def.example || def.definition,
+                synonyms: syns.length > 0 ? syns : null,
+                antonyms: ants.length > 0 ? ants : null,
               })
+            })
 
-              const synList = Array.from(allSyns).slice(0, 5)
-              const antList = Array.from(allAnts).slice(0, 5)
+            if (collectedSenses.length === 0 && banglaText) {
+              collectedSenses.push({
+                label: 'word',
+                partOfSpeech: 'word',
+                banglaMeaning: banglaText,
+                englishDef: '',
+                example: contextSentence || null,
+              })
+            }
 
+            if (collectedSenses.length > 0) {
+              const primary = collectedSenses[0]
               const fallbackWord: DictionaryWord = {
                 id: `fallback-${cleanWord}`,
                 word: entry?.word || cleanWord,
                 word_root: cleanWord,
                 phonetic: entry?.phonetic || entry?.phonetics?.find((p: any) => p.text)?.text || null,
-                part_of_speech: firstMeaning?.partOfSpeech || 'word',
+                part_of_speech: primary.partOfSpeech,
                 difficulty: 'bcs',
-                bangla_meaning: banglaText || firstDef?.definition || cleanWord,
-                synonyms: synList.length > 0 ? synList : null,
-                antonyms: antList.length > 0 ? antList : null,
-                example_en: firstDef?.example || firstDef?.definition || null,
-                example_bn: banglaText && firstDef?.definition ? `English: ${firstDef.definition}` : null,
+                bangla_meaning: primary.banglaMeaning,
+                synonyms: primary.synonyms || null,
+                antonyms: primary.antonyms || null,
+                example_en: primary.example || null,
+                example_bn: primary.englishDef ? `English: ${primary.englishDef}` : null,
                 topic: 'general',
                 created_at: new Date().toISOString(),
               }
               if (isMounted) {
+                setSenses(collectedSenses)
+                setActiveSenseIdx(0)
                 setWordData(fallbackWord)
                 setIsFallback(true)
               }
@@ -339,12 +402,59 @@ export default function WordPopup({ word, isOpen, onClose, onWordSaved }: WordPo
               </div>
             </div>
 
+            {/* Context Sentence Pill & Sense Switcher (when multiple parts of speech exist) */}
+            {contextSentence && (
+              <p className="text-[11px] text-slate-500 italic bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 line-clamp-2">
+                "{contextSentence}"
+              </p>
+            )}
+
+            {senses.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+                {senses.map((s, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => {
+                      setActiveSenseIdx(idx)
+                      if (wordData) {
+                        setWordData({
+                          ...wordData,
+                          part_of_speech: s.partOfSpeech,
+                          bangla_meaning: s.banglaMeaning,
+                          synonyms: s.synonyms || null,
+                          antonyms: s.antonyms || null,
+                          example_en: s.example || null,
+                          example_bn: s.englishDef ? `English: ${s.englishDef}` : null,
+                        })
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold border shrink-0 transition-all capitalize ${
+                      activeSenseIdx === idx
+                        ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-[#0A5C46]'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {/* Meaning Box */}
             <div className="p-4 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
               <span className="text-[11px] font-bold text-[#0A5C46] uppercase tracking-wider font-ui block mb-0.5">
-                {isFallback ? 'English Definition (লাইভ ডিকশনারি)' : 'বাংলা অর্থ (Bangla Meaning)'}
+                {senses[activeSenseIdx]?.isContext
+                  ? 'বাক্য অনুযায়ী সঠিক অর্থ (Context-Aware)'
+                  : isFallback
+                  ? 'অর্থ ও সংজ্ঞা (Dictionary)'
+                  : 'বাংলা অর্থ (Bangla Meaning)'}
               </span>
-              <p className={`${isFallback ? 'font-body text-base' : 'bn text-xl'} font-bold text-[#0B2A22]`}>
+              <p
+                className={`${
+                  /[\u0980-\u09FF]/.test(wordData.bangla_meaning) ? 'bn text-xl' : 'font-body text-base'
+                } font-bold text-[#0B2A22]`}
+              >
                 {wordData.bangla_meaning}
               </p>
             </div>

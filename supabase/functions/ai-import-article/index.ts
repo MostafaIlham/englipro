@@ -41,6 +41,58 @@ Deno.serve(async (req) => {
       })
     }
 
+    const body = await req.json()
+    const { mode, section, q, url, word, sentence, imageBase64, mimeType, rawText, sectionHint } = body
+
+    // ── Mode 0: Context-Aware Word Meaning (available to any authenticated learner) ──
+    if (mode === 'context_word' && word && sentence) {
+      if (!geminiKey) {
+        return new Response(JSON.stringify({ error: 'GEMINI_API_KEY not set' }), {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      const ctxPrompt = `Give the exact contextual meaning of the English word "${word}" as it is used in this sentence:
+"${sentence}"
+Return strictly valid JSON:
+{
+  "part_of_speech": "noun|verb|adjective|adverb|preposition",
+  "bangla_meaning": "এই বাক্যে শব্দটির সঠিক ও প্রাসঙ্গিক বাংলা অর্থ (সংক্ষিপ্ত)",
+  "english_definition": "Clear contextual English definition",
+  "synonyms": ["syn1", "syn2", "syn3"],
+  "antonyms": ["ant1", "ant2"]
+}`
+      const gRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: ctxPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+          }),
+        }
+      )
+      if (!gRes.ok) {
+        return new Response(JSON.stringify({ error: 'Gemini busy' }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      const gData = await gRes.json()
+      const txt = gData?.candidates?.[0]?.content?.parts?.[0]?.text
+      if (!txt) {
+        return new Response(JSON.stringify({ error: 'Empty response' }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(txt, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
     const { data: adminRow } = await supabase
       .from('admin_users')
       .select('user_id')
@@ -53,9 +105,6 @@ Deno.serve(async (req) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
-
-    const body = await req.json()
-    const { mode, section, q, url, imageBase64, mimeType, rawText, sectionHint } = body
 
     // ── Mode 1: Fetch full articles from The Guardian Open API (server-side, no CORS) ──
     if (mode === 'guardian') {
