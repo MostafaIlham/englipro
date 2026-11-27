@@ -345,6 +345,29 @@ export default function AdminArticlesTab() {
     setNewsLoading(true)
     setNewsError(null)
     try {
+      // If The Guardian is selected, try server-side full-article API first
+      if (newsSection === 'guardian') {
+        try {
+          const { data, error } = await supabase.functions.invoke('ai-import-article', {
+            body: {
+              mode: 'guardian',
+              section: 'all',
+              q: newsQuery.trim() || undefined,
+            },
+          })
+          if (!error && Array.isArray(data?.results) && data.results.length > 0) {
+            const fullItems = data.results.map((r: any) => ({
+              ...r,
+              sourceName: 'The Guardian',
+            }))
+            setNewsResults(fullItems)
+            return
+          }
+        } catch {
+          // fall back to RSS below
+        }
+      }
+
       const feed = RSS_FEEDS[newsSection] || RSS_FEEDS.world
       const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed.url)}`
       const resp = await fetch(apiUrl)
@@ -367,6 +390,7 @@ export default function AdminArticlesTab() {
             (it.content?.match(/<img[^>]+src="([^"]+)"/)?.[1] || '')
           return {
             id: it.guid || it.link || String(idx),
+            link: it.link || '',
             webTitle: it.title || '',
             webPublicationDate: it.pubDate || '',
             sourceName: feed.source,
@@ -399,10 +423,28 @@ export default function AdminArticlesTab() {
     }
   }
 
-  const handleLoadNewsIntoEditor = (item: any) => {
+  const handleLoadNewsIntoEditor = async (item: any) => {
     const f = item.fields || {}
     const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
-    const rawBody = (f.bodyText || '').trim()
+    let rawBody = (f.bodyText || '').trim()
+
+    // If RSS only returned a short summary and we have a link, fetch full paragraphs via Edge Function
+    if (rawBody.length < 400 && item.link) {
+      setNewsLoading(true)
+      try {
+        const { data, error } = await supabase.functions.invoke('ai-import-article', {
+          body: { mode: 'extract_url', url: item.link },
+        })
+        if (!error && data?.bodyText && data.bodyText.length > rawBody.length) {
+          rawBody = data.bodyText
+        }
+      } catch {
+        // keep RSS summary if extraction fails
+      } finally {
+        setNewsLoading(false)
+      }
+    }
+
     let formattedBody = rawBody
     if (rawBody && !rawBody.includes('\n\n')) {
       const sents = rawBody.split(/(?<=[.!?])\s+/).filter(Boolean)

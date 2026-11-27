@@ -28,13 +28,6 @@ Deno.serve(async (req) => {
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!
     const geminiKey = Deno.env.get('GEMINI_API_KEY')
 
-    if (!geminiKey) {
-      return new Response(
-        JSON.stringify({ error: 'GEMINI_API_KEY is not configured in Supabase Edge Function Secrets.' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      )
-    }
-
     // Verify caller is authenticated and is an admin
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
@@ -62,7 +55,72 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json()
-    const { imageBase64, mimeType, rawText, sectionHint } = body
+    const { mode, section, q, url, imageBase64, mimeType, rawText, sectionHint } = body
+
+    // ── Mode 1: Fetch full articles from The Guardian Open API (server-side, no CORS) ──
+    if (mode === 'guardian') {
+      const params = new URLSearchParams({
+        'api-key': 'test',
+        'show-fields': 'headline,trailText,bodyText,thumbnail,byline',
+        'page-size': '8',
+      })
+      if (section && section !== 'all') params.set('section', section)
+      if (q) params.set('q', q)
+
+      const gResp = await fetch(`https://content.guardianapis.com/search?${params.toString()}`)
+      if (!gResp.ok) {
+        return new Response(JSON.stringify({ error: 'Failed to fetch Guardian news' }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      const gJson = await gResp.json()
+      return new Response(JSON.stringify({ results: gJson?.response?.results || [] }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    // ── Mode 2: Extract full article paragraphs from an article URL (e.g. BBC / Daily Star) ──
+    if (mode === 'extract_url' && url) {
+      const pageResp = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; EngliPro/1.0)' },
+      })
+      if (!pageResp.ok) {
+        return new Response(JSON.stringify({ error: 'Could not fetch article URL' }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      const html = await pageResp.text()
+      const matches = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
+      const paragraphs = matches
+        .map(m =>
+          m[1]
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;/g, "'")
+            .replace(/\s+/g, ' ')
+            .trim()
+        )
+        .filter(p => p.length > 55 && !/cookie|subscribe|sign up|copyright|all rights reserved/i.test(p))
+        .slice(0, 10)
+
+      return new Response(JSON.stringify({ bodyText: paragraphs.join('\n\n') }), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
+    // ── Mode 3: Gemini Vision / Text Importer ──
+    if (!geminiKey) {
+      return new Response(
+        JSON.stringify({ error: 'GEMINI_API_KEY is not configured in Supabase Edge Function Secrets.' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      )
+    }
 
     if (!imageBase64 && !rawText) {
       return new Response(JSON.stringify({ error: 'Provide either imageBase64 or rawText' }), {
