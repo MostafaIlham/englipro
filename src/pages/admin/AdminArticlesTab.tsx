@@ -81,14 +81,42 @@ export default function AdminArticlesTab() {
   const handleImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    setAiMimeType(file.type || 'image/jpeg')
     setAiError(null)
+
     const reader = new FileReader()
     reader.onload = ev => {
-      const dataUrl = String(ev.target?.result || '')
-      setAiImagePreview(dataUrl)
-      const base64 = dataUrl.split(',')[1] || ''
-      setAiImageBase64(base64)
+      const rawDataUrl = String(ev.target?.result || '')
+      setAiImagePreview(rawDataUrl)
+
+      // Compress/resize image via canvas so large newspaper photos stay well under Edge Function limits
+      const img = new Image()
+      img.onload = () => {
+        const maxDim = 1600
+        let { width, height } = img
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height)
+          width = Math.round(width * ratio)
+          height = Math.round(height * ratio)
+        }
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const ctx = canvas.getContext('2d')
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height)
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.82)
+          setAiMimeType('image/jpeg')
+          setAiImageBase64(compressedDataUrl.split(',')[1] || '')
+        } else {
+          setAiMimeType(file.type || 'image/jpeg')
+          setAiImageBase64(rawDataUrl.split(',')[1] || '')
+        }
+      }
+      img.onerror = () => {
+        setAiMimeType(file.type || 'image/jpeg')
+        setAiImageBase64(rawDataUrl.split(',')[1] || '')
+      }
+      img.src = rawDataUrl
     }
     reader.readAsDataURL(file)
   }
