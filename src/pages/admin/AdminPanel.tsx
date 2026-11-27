@@ -348,13 +348,30 @@ export default function AdminPanel() {
               <h2 className="font-display text-lg font-bold text-[#0B2A22]">
                 CSV ফাইল আপলোড বা পেস্ট করুন
               </h2>
-              <button
-                type="button"
-                onClick={() => setCsvText(SAMPLE_CSV)}
-                className="text-xs font-bold text-[#0A5C46] hover:underline"
-              >
-                স্যাম্পল CSV লোড করুন
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([SAMPLE_CSV], { type: 'text/csv;charset=utf-8;' })
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = 'englipro_word_bank_template.csv'
+                    a.click()
+                    URL.revokeObjectURL(url)
+                  }}
+                  className="text-xs font-bold text-slate-600 hover:text-[#0A5C46] hover:underline"
+                >
+                  টেমপ্লেট ডাউনলোড
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCsvText(SAMPLE_CSV)}
+                  className="text-xs font-bold text-[#0A5C46] hover:underline"
+                >
+                  স্যাম্পল লোড
+                </button>
+              </div>
             </div>
 
             <p className="text-[11px] text-slate-500 leading-relaxed">
