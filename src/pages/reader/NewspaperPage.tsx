@@ -23,8 +23,8 @@ export default function NewspaperPage() {
   const [sentences, setSentences] = useState<ArticleSentence[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Reading preferences
-  const [readingMode, setReadingMode] = useState<ReadingMode>('paragraph')
+  // Reading preferences (default: clean English-only newspaper view)
+  const [readingMode, setReadingMode] = useState<ReadingMode>('tap_only')
   const [fontSize, setFontSize] = useState<FontSize>('base')
 
   // Word Popup state
@@ -286,6 +286,18 @@ export default function NewspaperPage() {
       <div className="flex items-center justify-between gap-2 mb-4">
         <div className="inline-flex bg-white p-1 rounded-xl border border-[#E8E3DA] shadow-sm text-xs font-semibold">
           <button
+            onClick={() => setReadingMode('tap_only')}
+            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
+              readingMode === 'tap_only'
+                ? 'bg-[#0A5C46] text-white'
+                : 'text-slate-600 hover:bg-slate-50'
+            }`}
+          >
+            <EyeOff size={13} />
+            <span>শুধু ইংরেজি</span>
+          </button>
+
+          <button
             onClick={() => setReadingMode('paragraph')}
             className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
               readingMode === 'paragraph'
@@ -307,18 +319,6 @@ export default function NewspaperPage() {
           >
             <BookOpen size={13} />
             <span>বাক্য</span>
-          </button>
-
-          <button
-            onClick={() => setReadingMode('tap_only')}
-            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
-              readingMode === 'tap_only'
-                ? 'bg-[#0A5C46] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <EyeOff size={13} />
-            <span>শুধু ইংরেজি</span>
           </button>
         </div>
 
