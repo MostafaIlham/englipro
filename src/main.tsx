@@ -8,6 +8,13 @@ import App from './App.tsx'
 document.documentElement.classList.remove('dark')
 localStorage.removeItem('englipro-theme')
 
+// Register Service Worker for PWA installability & offline shell
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {})
+  })
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>

@@ -1,0 +1,19 @@
+{
+  "name": "EngliPro — ইংরেজি শিক্ষার আধুনিক প্ল্যাটফর্ম",
+  "short_name": "EngliPro",
+  "description": "Newspaper, journal, and storybook-based English vocabulary builder with daily words & quizzes.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF7F2",
+  "theme_color": "#0A5C46",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
