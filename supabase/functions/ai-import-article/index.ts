@@ -92,7 +92,14 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
       }
-      const html = await pageResp.text()
+      const rawHtml = await pageResp.text()
+      // Remove script, style, noscript, svg blocks BEFORE extracting <p> tags
+      const html = rawHtml
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+
       const matches = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
       const paragraphs = matches
         .map(m =>
@@ -101,11 +108,17 @@ Deno.serve(async (req) => {
             .replace(/&nbsp;/g, ' ')
             .replace(/&amp;/g, '&')
             .replace(/&quot;/g, '"')
-            .replace(/&#39;/g, "'")
+            .replace(/&#0?39;|&rsquo;|&lsquo;/g, "'")
+            .replace(/&ldquo;|&rdquo;/g, '"')
+            .replace(/&mdash;|&ndash;/g, '—')
             .replace(/\s+/g, ' ')
             .trim()
         )
-        .filter(p => p.length > 55 && !/cookie|subscribe|sign up|copyright|all rights reserved/i.test(p))
+        .filter(
+          p =>
+            p.length > 55 &&
+            !/cookie|subscribe|sign up|copyright|all rights reserved|function\s*\(|innerHTML|document\.|window\.|navigator\./i.test(p)
+        )
         .slice(0, 10)
 
       return new Response(JSON.stringify({ bodyText: paragraphs.join('\n\n') }), {
