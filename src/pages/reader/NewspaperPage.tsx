@@ -3,7 +3,7 @@ import { useParams, Link } from 'react-router-dom'
 import { 
   ArrowLeft, BookOpen, Layers, EyeOff, 
   Calendar, Clock, User, 
-  ChevronRight, Sparkles, Loader2, Share2, Check
+  ChevronRight, Loader2, Share2, Check
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -282,62 +282,48 @@ export default function NewspaperPage() {
         )}
       </div>
 
-      {/* ── Reading Mode Switcher (3 Tabs) ─────────────────────────────── */}
-      <div className="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-sm mb-6">
-        <div className="grid grid-cols-3 gap-1 text-xs font-semibold">
+      {/* ── Compact Reading Mode Switcher ──────────────────────────────── */}
+      <div className="flex items-center justify-between gap-2 mb-4">
+        <div className="inline-flex bg-white p-1 rounded-xl border border-[#E8E3DA] shadow-sm text-xs font-semibold">
           <button
             onClick={() => setReadingMode('paragraph')}
-            className={`py-2 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
               readingMode === 'paragraph'
-                ? 'bg-[#0A5C46] text-white shadow-sm'
+                ? 'bg-[#0A5C46] text-white'
                 : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <Layers size={15} />
-            <span className="hidden sm:inline">প্যারাগ্রাফ মোড</span>
-            <span className="sm:hidden">প্যারা</span>
+            <Layers size={13} />
+            <span>প্যারা</span>
           </button>
 
           <button
             onClick={() => setReadingMode('sentence')}
-            className={`py-2 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
               readingMode === 'sentence'
-                ? 'bg-[#0A5C46] text-white shadow-sm'
+                ? 'bg-[#0A5C46] text-white'
                 : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <BookOpen size={15} />
-            <span className="hidden sm:inline">বাক্যভিত্তিক মোড</span>
-            <span className="sm:hidden">বাক্য</span>
+            <BookOpen size={13} />
+            <span>বাক্য</span>
           </button>
 
           <button
             onClick={() => setReadingMode('tap_only')}
-            className={`py-2 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
               readingMode === 'tap_only'
-                ? 'bg-[#0A5C46] text-white shadow-sm'
+                ? 'bg-[#0A5C46] text-white'
                 : 'text-slate-600 hover:bg-slate-50'
             }`}
           >
-            <EyeOff size={15} />
-            <span className="hidden sm:inline">ট্যাপ-অনলি মোড</span>
-            <span className="sm:hidden">ট্যাপ</span>
+            <EyeOff size={13} />
+            <span>শুধু ইংরেজি</span>
           </button>
         </div>
 
-        {/* Mode helper hint */}
-        <p className="text-[11px] text-slate-500 text-center mt-2 px-2">
-          {readingMode === 'paragraph' && '💡 প্যারাগ্রাফ মোড: প্রতিটি প্যারাগ্রাফের পর তার সম্পূর্ণ বাংলা অনুবাদ নিচে প্রদর্শিত হচ্ছে।'}
-          {readingMode === 'sentence' && '💡 বাক্যভিত্তিক মোড: একটি ইংরেজি বাক্য, এরপরই তার বাংলা অনুবাদ—একসাথে মেলাতে সহজ।'}
-          {readingMode === 'tap_only' && '💡 ট্যাপ-অনলি মোড: খাঁটি ইংরেজি পত্রিকা পড়ার অভিজ্ঞতা! অর্থ দেখতে যেকোনো শব্দে ট্যাপ করুন।'}
-        </p>
-      </div>
-
-      {/* ── Hint Pill (Tap Word Instruction) ────────────────────────────── */}
-      <div className="mb-6 p-3 rounded-2xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center gap-2.5 text-xs text-[#0A5C46]">
-        <Sparkles size={18} className="shrink-0 text-[#0A5C46]" />
-        <span>
-          <strong>পরামর্শ:</strong> লেখার <strong>যেকোনো শব্দে ট্যাপ করুন</strong> — সাথে সাথে বাংলা অর্থ, ব্যাকরণ, উচ্চারণ এবং শব্দ সংরক্ষণের অপশন ভেসে উঠবে!
+        <span className="text-[11px] text-slate-400 font-ui hidden sm:inline">
+          যেকোনো শব্দে ট্যাপ করে অর্থ দেখুন
         </span>
       </div>
 
