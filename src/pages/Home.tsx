@@ -263,8 +263,6 @@ export default function Home() {
 
         <div className="flex items-center gap-2 text-xs text-slate-500 font-ui mt-3 pt-3 border-t border-emerald-200/80">
           <span className="font-medium">{article?.author || 'Academic Feature Desk'}</span>
-          <span>•</span>
-          <span>{article?.read_minutes || 4} মিনিট পঠন</span>
         </div>
 
         <p className="font-body text-[15px] text-slate-700 mt-3 leading-relaxed line-clamp-3">

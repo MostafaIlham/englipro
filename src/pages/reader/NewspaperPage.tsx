@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { 
   ArrowLeft, BookOpen, Layers, EyeOff, 
-  Calendar, Clock, User, 
+  Calendar, User, 
   ChevronRight, Loader2, Share2, Check
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -242,10 +242,6 @@ export default function NewspaperPage() {
         <div className="flex items-center gap-2">
           <span className="pill-badge bg-[#ECFDF5] text-[#0A5C46] border border-[#A7F3D0] uppercase">
             {article.section || 'Editorial'}
-          </span>
-          <span className="text-xs text-slate-500 flex items-center gap-1">
-            <Clock size={13} />
-            {article.read_minutes || 4} মিনিট পঠন ({article.read_minutes || 4} min read)
           </span>
         </div>
 

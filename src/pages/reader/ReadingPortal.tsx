@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { 
   Search, BookOpen, Newspaper, BookText, 
-  GraduationCap, Calendar, Clock, ChevronRight, 
+  GraduationCap, Calendar, ChevronRight, 
   Sparkles, Filter, Loader2, ArrowRight
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -299,16 +299,9 @@ export default function ReadingPortal() {
                 </p>
 
                 <div className="flex items-center justify-between mt-4 pt-3.5 border-t border-slate-100 text-xs text-slate-500">
-                  <div className="flex items-center gap-3">
-                    <span className="font-medium text-slate-600 truncate max-w-[150px]">
-                      {art.source || art.author || 'Academic Desk'}
-                    </span>
-                    <span>•</span>
-                    <span className="flex items-center gap-1">
-                      <Clock size={13} />
-                      {art.read_minutes || 4} মিনিট পঠন
-                    </span>
-                  </div>
+                  <span className="font-medium text-slate-600 truncate max-w-[200px]">
+                    {art.source || art.author || 'Academic Desk'}
+                  </span>
 
                   <span className="text-[#0A5C46] font-bold flex items-center gap-1 group-hover:translate-x-1 transition-transform shrink-0">
                     <span>পড়ুন</span>
