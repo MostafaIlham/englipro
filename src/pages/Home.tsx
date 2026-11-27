@@ -246,6 +246,17 @@ export default function Home() {
           {article?.title || "Bangladesh's Digital Transformation & Global Competitiveness"}
         </h2>
 
+        {article?.cover_image && (
+          <div className="mt-3 rounded-2xl overflow-hidden border border-emerald-200/70 max-h-48">
+            <img
+              src={article.cover_image}
+              alt={article.title}
+              className="w-full h-48 object-cover"
+              loading="lazy"
+            />
+          </div>
+        )}
+
         {article?.subtitle && (
           <p className="font-ui text-sm text-slate-600 font-medium mt-2">{article.subtitle}</p>
         )}

@@ -263,6 +263,23 @@ export default function NewspaperPage() {
           <User size={13} className="text-[#0A5C46]" />
           <span className="font-semibold text-slate-700">{article.author || 'Staff Correspondent'}</span>
         </div>
+
+        {/* Newspaper Cover Image */}
+        {article.cover_image && (
+          <figure className="mt-4 rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-sm">
+            <img
+              src={article.cover_image}
+              alt={article.title}
+              className="w-full max-h-72 object-cover"
+              loading="lazy"
+            />
+            {article.source && (
+              <figcaption className="px-3.5 py-2 text-[11px] text-slate-500 bg-slate-50 border-t border-slate-100 font-ui">
+                ছবি ও সূত্র: {article.source}
+              </figcaption>
+            )}
+          </figure>
+        )}
       </div>
 
       {/* ── Reading Mode Switcher (3 Tabs) ─────────────────────────────── */}

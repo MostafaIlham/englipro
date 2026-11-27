@@ -277,6 +277,17 @@ export default function ReadingPortal() {
                   {art.title}
                 </h3>
 
+                {art.cover_image && (
+                  <div className="mt-3 rounded-2xl overflow-hidden border border-slate-100 max-h-44">
+                    <img
+                      src={art.cover_image}
+                      alt={art.title}
+                      className="w-full h-44 object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      loading="lazy"
+                    />
+                  </div>
+                )}
+
                 {art.subtitle && (
                   <p className="font-ui text-xs text-slate-600 line-clamp-1 mt-1 font-medium">
                     {art.subtitle}

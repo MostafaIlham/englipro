@@ -2,7 +2,7 @@ import { useState, useEffect, type ChangeEvent, type FormEvent } from 'react'
 import {
   ImagePlus, Sparkles, FileText, Trash2, Eye, EyeOff,
   CheckCircle2, AlertCircle, Loader2, CheckSquare, Square,
-  Newspaper, BookOpen, GraduationCap, BookText
+  Newspaper, BookOpen, GraduationCap, BookText, Globe
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -48,6 +48,7 @@ export default function AdminArticlesTab() {
   const [subtitle, setSubtitle] = useState('')
   const [source, setSource] = useState('The Daily Star Editorial')
   const [author, setAuthor] = useState('Academic Feature Desk')
+  const [coverImage, setCoverImage] = useState('')
   const [publishedAt, setPublishedAt] = useState(() => new Date().toISOString().split('T')[0])
   const [section, setSection] = useState<'newspaper' | 'story' | 'journal' | 'passage'>('newspaper')
   const [level, setLevel] = useState<'easy' | 'bcs' | 'advanced'>('bcs')
@@ -55,6 +56,13 @@ export default function AdminArticlesTab() {
   const [bodyMd, setBodyMd] = useState('')
   const [banglaBody, setBanglaBody] = useState('')
   const [isPublished, setIsPublished] = useState(true)
+
+  // Live News Fetcher (The Guardian Open API)
+  const [newsSection, setNewsSection] = useState('world')
+  const [newsQuery, setNewsQuery] = useState('')
+  const [newsLoading, setNewsLoading] = useState(false)
+  const [newsResults, setNewsResults] = useState<any[]>([])
+  const [newsError, setNewsError] = useState<string | null>(null)
 
   // AI-extracted extras for review before saving
   const [sentences, setSentences] = useState<SentencePair[]>([])
@@ -217,6 +225,7 @@ export default function AdminArticlesTab() {
           section,
           level,
           read_minutes: readMinutes,
+          cover_image: coverImage.trim() || null,
           body_md: bodyMd.trim(),
           bangla_body: banglaBody.trim() || null,
           is_published: isPublished,
@@ -281,6 +290,7 @@ export default function AdminArticlesTab() {
       // Reset form
       setTitle('')
       setSubtitle('')
+      setCoverImage('')
       setBodyMd('')
       setBanglaBody('')
       setSentences([])
@@ -295,6 +305,63 @@ export default function AdminArticlesTab() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleFetchGuardianNews = async () => {
+    setNewsLoading(true)
+    setNewsError(null)
+    try {
+      const params = new URLSearchParams({
+        'api-key': 'test',
+        'show-fields': 'headline,trailText,bodyText,thumbnail,byline',
+        'page-size': '6',
+        section: newsSection,
+      })
+      if (newsQuery.trim()) {
+        params.set('q', newsQuery.trim())
+      }
+      const resp = await fetch(`https://content.guardianapis.com/search?${params.toString()}`)
+      if (!resp.ok) throw new Error('নিউজ ফেচ করা যায়নি।')
+      const json = await resp.json()
+      const items = json?.response?.results || []
+      setNewsResults(items)
+      if (items.length === 0) setNewsError('কোনো নিউজ পাওয়া যায়নি। অন্য টপিক দিয়ে চেষ্টা করুন।')
+    } catch (err: any) {
+      setNewsError(err?.message || 'লাইভ নিউজ লোড করতে সমস্যা হয়েছে।')
+    } finally {
+      setNewsLoading(false)
+    }
+  }
+
+  const handleLoadNewsIntoEditor = (item: any) => {
+    const f = item.fields || {}
+    const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
+    const rawBody = (f.bodyText || '').trim()
+    // Group sentences into readable ~3-sentence paragraphs if bodyText is a single block
+    let formattedBody = rawBody
+    if (rawBody && !rawBody.includes('\n\n')) {
+      const sents = rawBody.split(/(?<=[.!?])\s+/).filter(Boolean)
+      const paras: string[] = []
+      for (let i = 0; i < sents.length; i += 3) {
+        paras.push(sents.slice(i, i + 3).join(' '))
+      }
+      formattedBody = paras.slice(0, 6).join('\n\n')
+    }
+
+    setSection('newspaper')
+    setLevel('bcs')
+    setTitle(f.headline || item.webTitle || '')
+    setSubtitle(cleanSubtitle)
+    setSource('The Guardian')
+    setAuthor(f.byline || 'Guardian News Desk')
+    setCoverImage(f.thumbnail || '')
+    setPublishedAt((item.webPublicationDate || '').split('T')[0] || new Date().toISOString().split('T')[0])
+    setReadMinutes(Math.max(3, Math.min(8, Math.round(formattedBody.split(/\s+/).length / 150))))
+    setBodyMd(formattedBody)
+    setBanglaBody('')
+    setSentences([])
+    setExtractedWords([])
+    setSaveMsg({ ok: true, msg: 'নিউজ ও ছবি এডিটরে লোড হয়েছে! নিচে দেখে Publish করুন।' })
   }
 
   const togglePublish = async (art: Article) => {
@@ -356,7 +423,99 @@ export default function AdminArticlesTab() {
         </div>
       </div>
 
-      {/* ── 1. AI Photo / Text Importer Card ───────────────────────────── */}
+      {/* ── 1A. 1-Click Live Newspaper Fetcher (With Real Photos) ─────── */}
+      <div className="card-plain space-y-3">
+        <div className="flex items-center gap-2">
+          <div className="p-2 rounded-xl bg-emerald-50 text-[#0A5C46] border border-emerald-200">
+            <Globe size={18} />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#0B2A22]">
+              ১-ক্লিক লাইভ পত্রিকা (আসল ছবি ও নিউজ)
+            </h2>
+            <p className="text-[11px] text-slate-500">
+              The Guardian থেকে আসল ছবিসহ আন্তর্জাতিক নিউজ এনে সরাসরি এডিটরে লোড করুন (কোনো Gemini 503 ঝামেলা নেই!)।
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-[11px]">
+          {[
+            { id: 'world',       label: 'World' },
+            { id: 'business',    label: 'Business' },
+            { id: 'technology',  label: 'Tech' },
+            { id: 'environment', label: 'Climate' },
+            { id: 'science',     label: 'Science' },
+            { id: 'education',   label: 'Education' },
+          ].map(t => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setNewsSection(t.id)}
+              className={`px-3 py-1 rounded-full font-bold border shrink-0 ${
+                newsSection === t.id
+                  ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
+                  : 'bg-white text-slate-600 border-[#E8E3DA]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={newsQuery}
+            onChange={e => setNewsQuery(e.target.value)}
+            placeholder="ঐচ্ছিক সার্চ (যেমন: Bangladesh, AI, Economy)..."
+            className="flex-1 p-2.5 rounded-xl border border-[#E8E3DA] bg-white text-xs focus:outline-none focus:border-[#0A5C46]"
+          />
+          <button
+            type="button"
+            onClick={handleFetchGuardianNews}
+            disabled={newsLoading}
+            className="btn-primary text-xs py-2 px-4 shrink-0"
+          >
+            {newsLoading ? <Loader2 size={14} className="animate-spin" /> : <Globe size={14} />}
+            <span>{newsLoading ? 'লোড হচ্ছে...' : 'খবর আনুন'}</span>
+          </button>
+        </div>
+
+        {newsError && (
+          <p className="text-xs text-red-600">{newsError}</p>
+        )}
+
+        {newsResults.length > 0 && (
+          <div className="grid sm:grid-cols-2 gap-2.5 pt-1 max-h-80 overflow-y-auto">
+            {newsResults.map(item => (
+              <div key={item.id} className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 flex flex-col justify-between gap-2">
+                <div>
+                  {item.fields?.thumbnail && (
+                    <img
+                      src={item.fields.thumbnail}
+                      alt={item.webTitle}
+                      className="w-full h-28 object-cover rounded-xl mb-2"
+                    />
+                  )}
+                  <p className="font-bold text-xs text-[#0B2A22] line-clamp-2 leading-snug">
+                    {item.fields?.headline || item.webTitle}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleLoadNewsIntoEditor(item)}
+                  className="w-full py-1.5 px-3 rounded-xl bg-[#0A5C46] text-white text-[11px] font-bold hover:bg-[#084837]"
+                >
+                  এডিটরে লোড করুন
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── 1B. AI Photo / Text Importer Card ──────────────────────────── */}
       <div className="card-plain space-y-4">
         <div className="flex items-center gap-2">
           <div className="p-2 rounded-xl bg-emerald-50 text-[#0A5C46] border border-emerald-200">
@@ -509,6 +668,24 @@ export default function AdminArticlesTab() {
               onChange={e => setPublishedAt(e.target.value)}
               className="w-full p-2.5 rounded-xl border border-[#E8E3DA] bg-white focus:outline-none focus:border-[#0A5C46]"
             />
+          </div>
+
+          <div className="sm:col-span-2 space-y-1">
+            <label className="font-bold text-slate-600">কভার ছবির লিংক (Cover Image URL — ঐচ্ছিক)</label>
+            <input
+              type="url"
+              value={coverImage}
+              onChange={e => setCoverImage(e.target.value)}
+              placeholder="https://... (লাইভ নিউজ আনলে অটোমেটিক বসে যাবে)"
+              className="w-full p-2.5 rounded-xl border border-[#E8E3DA] bg-white focus:outline-none focus:border-[#0A5C46]"
+            />
+            {coverImage && (
+              <img
+                src={coverImage}
+                alt="Cover preview"
+                className="mt-2 rounded-xl max-h-36 object-cover border border-slate-200"
+              />
+            )}
           </div>
 
           <div className="sm:col-span-2 space-y-1">
