@@ -1,7 +1,8 @@
 import { useState, useEffect, type ChangeEvent, type FormEvent } from 'react'
 import {
   ImagePlus, Sparkles, FileText, Trash2, Eye, EyeOff,
-  CheckCircle2, AlertCircle, Loader2, CheckSquare, Square
+  CheckCircle2, AlertCircle, Loader2, CheckSquare, Square,
+  Newspaper, BookOpen, GraduationCap, BookText
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -32,6 +33,7 @@ export default function AdminArticlesTab() {
   // Existing articles
   const [articles, setArticles] = useState<Article[]>([])
   const [loadingList, setLoadingList] = useState(true)
+  const [listFilter, setListFilter] = useState<'all' | 'newspaper' | 'story' | 'journal' | 'passage'>('all')
 
   // AI Importer state
   const [aiImagePreview, setAiImagePreview] = useState<string | null>(null)
@@ -267,6 +269,50 @@ export default function AdminArticlesTab() {
 
   return (
     <div className="space-y-5">
+      {/* ── 0. Content Classification Selector ─────────────────────────── */}
+      <div className="card-plain space-y-3">
+        <div>
+          <h2 className="font-display text-base font-bold text-[#0B2A22]">
+            ১. কী আপলোড করছেন? (বিভাগ নির্বাচন করুন)
+          </h2>
+          <p className="text-[11px] text-slate-500">
+            আপনি যা আপলোড করবেন তা লাইব্রেরির কোন সেগমেন্টে যাবে এখান থেকে ঠিক করে দিন:
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+          {(
+            [
+              { id: 'newspaper', label: 'পত্রিকা / আর্টিকেল', sub: 'Newspaper',    icon: Newspaper },
+              { id: 'story',     label: 'গল্পের বই',         sub: 'Book / Story', icon: BookOpen },
+              { id: 'journal',   label: 'জার্নাল',            sub: 'Journal',      icon: GraduationCap },
+              { id: 'passage',   label: 'বিসিএস প্যাসেজ',     sub: 'Exam Passage', icon: BookText },
+            ] as const
+          ).map(cat => {
+            const Icon = cat.icon
+            const active = section === cat.id
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSection(cat.id)}
+                className={`p-3 rounded-2xl border text-left transition-all flex flex-col gap-1 ${
+                  active
+                    ? 'bg-[#0A5C46] text-white border-[#0A5C46] shadow-sm'
+                    : 'bg-white text-[#0B2A22] border-[#E8E3DA] hover:border-[#0A5C46]'
+                }`}
+              >
+                <Icon size={17} className={active ? 'text-white' : 'text-[#0A5C46]'} />
+                <span className="font-bold leading-tight">{cat.label}</span>
+                <span className={`text-[10px] ${active ? 'text-emerald-100' : 'text-slate-400'}`}>
+                  {cat.sub}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
       {/* ── 1. AI Photo / Text Importer Card ───────────────────────────── */}
       <div className="card-plain space-y-4">
         <div className="flex items-center gap-2">
@@ -503,14 +549,49 @@ export default function AdminArticlesTab() {
 
       {/* ── 3. Existing Articles List ──────────────────────────────────── */}
       <div className="card-plain space-y-3">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-          প্রকাশিত ও ড্রাফট আর্টিকেলসমূহ ({articles.length})
-        </h3>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            প্রকাশিত ও ড্রাফট কনটেন্ট ({articles.length})
+          </h3>
+          <div className="flex items-center gap-1 overflow-x-auto scrollbar-none text-[11px]">
+            {(
+              [
+                { id: 'all', label: 'সব' },
+                { id: 'newspaper', label: 'পত্রিকা' },
+                { id: 'story', label: 'বই' },
+                { id: 'journal', label: 'জার্নাল' },
+                { id: 'passage', label: 'প্যাসেজ' },
+              ] as const
+            ).map(f => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setListFilter(f.id)}
+                className={`px-2.5 py-1 rounded-full font-bold border ${
+                  listFilter === f.id
+                    ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
+                    : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
         {loadingList ? (
           <Loader2 size={20} className="animate-spin text-[#0A5C46] mx-auto my-4" />
         ) : (
           <div className="divide-y divide-slate-100">
-            {articles.map(art => (
+            {articles
+              .filter(art => {
+                if (listFilter === 'all') return true
+                const sec = art.section?.toLowerCase() || 'newspaper'
+                if (listFilter === 'newspaper') {
+                  return sec === 'newspaper' || sec === 'editorial' || sec === 'front_page'
+                }
+                return sec === listFilter
+              })
+              .map(art => (
               <div key={art.id} className="py-3 flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
                   <p className="font-bold text-[#0B2A22] truncate">{art.title}</p>
