@@ -1,4 +1,4 @@
-import { useState, useEffect, type ChangeEvent, type FormEvent } from 'react'
+import { useState, useEffect, useRef, type ChangeEvent, type FormEvent } from 'react'
 import {
   ImagePlus, Sparkles, FileText, Trash2, Eye, EyeOff,
   CheckCircle2, AlertCircle, Loader2, CheckSquare, Square,
@@ -70,6 +70,7 @@ export default function AdminArticlesTab() {
 
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState<{ ok: boolean; msg: string } | null>(null)
+  const editorRef = useRef<HTMLFormElement>(null)
 
   const fetchArticles = async () => {
     setLoadingList(true)
@@ -426,6 +427,9 @@ export default function AdminArticlesTab() {
     setSentences([])
     setExtractedWords([])
     setSaveMsg({ ok: true, msg: 'নিউজ ও ছবি এডিটরে লোড হয়েছে! নিচে দেখে Publish করুন।' })
+    setTimeout(() => {
+      editorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
   }
 
   const togglePublish = async (art: Article) => {
@@ -655,7 +659,7 @@ export default function AdminArticlesTab() {
       </div>
 
       {/* ── 2. Manual / Review Article Editor ──────────────────────────── */}
-      <form onSubmit={handlePublishArticle} className="card-plain space-y-4">
+      <form ref={editorRef} onSubmit={handlePublishArticle} className="card-plain space-y-4">
         <div className="flex items-center gap-2">
           <FileText size={18} className="text-[#0A5C46]" />
           <h2 className="font-display text-lg font-bold text-[#0B2A22]">
