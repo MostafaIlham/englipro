@@ -6,6 +6,12 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import {
+  getExamDate,
+  setExamDate,
+  getDesiredRetention,
+  setDesiredRetention,
+} from '../../lib/fsrsScheduler'
 import Logo from '../../components/Logo'
 
 export default function MenuSettings() {
@@ -19,6 +25,8 @@ export default function MenuSettings() {
   const [guessFirst, setGuessFirst] = useState<boolean>(() =>
     typeof window !== 'undefined' ? localStorage.getItem('englipro_guess_first') !== 'false' : true
   )
+  const [examDateVal, setExamDateVal] = useState<string>(() => getExamDate())
+  const [retentionVal, setRetentionVal] = useState<number>(() => getDesiredRetention())
 
   // Browser notification state
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -235,6 +243,53 @@ export default function MenuSettings() {
                 }`}
               />
             </button>
+          </div>
+
+          {/* Exam-Deadline FSRS Scheduling */}
+          <div className="p-3.5 rounded-2xl bg-[#FAF9F5] border border-[#EAE6DC] space-y-3">
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-[#11231D]">
+                পরীক্ষার তারিখ (Exam-Deadline Mode · ঐচ্ছিক)
+              </label>
+              <p className="text-[11px] text-slate-500">
+                BCS বা Bank পরীক্ষার তারিখ দিলে তার আগেই সব রিভিশন শেষ করার শিডিউল হবে
+              </p>
+              <input
+                type="date"
+                value={examDateVal}
+                onChange={e => {
+                  setExamDateVal(e.target.value)
+                  setExamDate(e.target.value)
+                }}
+                className="w-full p-2.5 rounded-xl border border-[#EAE6DC] bg-white text-xs font-semibold text-[#11231D] focus:outline-none focus:border-[#08543F]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-[#11231D]">রিভিশন লক্ষ্য (FSRS Retention)</label>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { val: 0.85, label: '85% · হালকা রিডিং' },
+                  { val: 0.9, label: '90% · Exam Ready' },
+                ].map(p => (
+                  <button
+                    key={p.val}
+                    type="button"
+                    onClick={() => {
+                      setRetentionVal(p.val)
+                      setDesiredRetention(p.val)
+                    }}
+                    className={`py-2 px-3 rounded-xl border text-xs font-bold transition-all ${
+                      retentionVal === p.val
+                        ? 'bg-[#08543F] text-white border-[#08543F]'
+                        : 'bg-white text-slate-700 border-[#EAE6DC]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {savedMsg && (

@@ -16,6 +16,7 @@ import {
   todayISO,
   type JoinedDailyWord,
 } from '../../lib/dailyDrip'
+import { reviewWordWithFSRS, isWordLeech } from '../../lib/fsrsScheduler'
 
 type DailyTab = 'current' | 'review' | 'learned'
 
@@ -50,6 +51,7 @@ export default function DailyWords() {
   const [dragX, setDragX] = useState(0)
   const [typedAnswer, setTypedAnswer] = useState('')
   const [typedFeedback, setTypedFeedback] = useState<'idle' | 'correct' | 'hint'>('idle')
+  const [cardShownAt, setCardShownAt] = useState<number>(() => Date.now())
 
   // Learned filter
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
@@ -174,6 +176,7 @@ export default function DailyWords() {
     setDragX(0)
     setTypedAnswer('')
     setTypedFeedback('idle')
+    setCardShownAt(Date.now())
   }
 
   const handleFlashcardResult = async (gotIt: boolean) => {
@@ -184,9 +187,10 @@ export default function DailyWords() {
     setUpdatingCard(true)
     try {
       const today = todayISO()
-      const currentBox = current.leitner_box || 1
-      const nextBox = (gotIt ? Math.min(5, currentBox + 1) : 1) as 1 | 2 | 3 | 4 | 5
-      const nextReview = addDaysISO(today, LEITNER_INTERVAL_DAYS[nextBox])
+      const responseMs = Date.now() - cardShownAt
+      const fsrsResult = await reviewWordWithFSRS(current.word_id || current.id, gotIt, responseMs)
+      const nextBox = fsrsResult.leitnerBox
+      const nextReview = fsrsResult.nextReviewISO
 
       const { error } = await supabase
         .from('user_words')
@@ -224,6 +228,7 @@ export default function DailyWords() {
         setDragX(0)
         setTypedAnswer('')
         setTypedFeedback('idle')
+        setCardShownAt(Date.now())
       } else {
         setFlashcardQueue(null)
         setIsFlipped(false)
@@ -363,9 +368,16 @@ export default function DailyWords() {
           >
             {/* Top Badge + Stamp */}
             <div className="flex items-center justify-between gap-2">
-              <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#EEF8D6] text-[#11231D]">
-                {modeBadge}
-              </span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#EEF8D6] text-[#11231D]">
+                  {modeBadge}
+                </span>
+                {isWordLeech(w.id) && (
+                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#FFF5D6] text-[#92580A]">
+                    কঠিন শব্দ · বাক্যে মনে রাখুন
+                  </span>
+                )}
+              </div>
               {swipeStamp ? (
                 <span
                   className={`px-3 py-1 rounded-lg text-xs font-extrabold border-2 ${
@@ -531,6 +543,26 @@ export default function DailyWords() {
           আপনার লক্ষ্য ({dailyGoal}টি শব্দ/সেট): Basic → BCS → Advanced ক্রমে সাজানো। আগের সেট শেষ হলেই পরের সেট আনলক হবে।
         </p>
       </div>
+
+      {/* 1.5x Backlog Auto-Throttle & Smart Catch-Up Banner */}
+      {!loading && dueReviewWords.length > Math.round(dailyGoal * 1.5) && (
+        <div className="p-4 rounded-2xl bg-[#FFF5D6] border border-amber-200 flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-extrabold text-[#92580A]">
+              Smart Catch-Up · {dueReviewWords.length}টি রিভিশন জমেছে
+            </p>
+            <p className="text-[11px] text-[#92580A]/80 mt-0.5">
+              চাপ কমাতে আজকে শুধু ছোট ব্যাচে রিভিশন শেষ করুন।
+            </p>
+          </div>
+          <button
+            onClick={() => startFlashcards(dueReviewWords.slice(0, 20))}
+            className="px-3.5 py-2 rounded-full bg-[#11231D] text-white text-xs font-bold shrink-0"
+          >
+            ২০টি রিভিউ
+          </button>
+        </div>
+      )}
 
       {/* 3 Tabs */}
       <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">

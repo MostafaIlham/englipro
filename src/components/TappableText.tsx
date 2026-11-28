@@ -1,10 +1,13 @@
+import { useMemo } from 'react'
+import { findPhrasesInText, type PhraseEntry } from '../lib/phraseTagger'
+
 interface TappableTextProps {
   text: string
-  onWordTap: (word: string, contextSentence?: string) => void
+  onWordTap: (word: string, contextSentence?: string, matchedPhrase?: PhraseEntry | null) => void
   className?: string
   isFirstParagraph?: boolean
-  selectedWord?: string | null      // currently tapped word → yellow underline
-  savedWords?: Set<string>          // already-saved words  → green dotted underline
+  selectedWord?: string | null
+  savedWords?: Set<string>
 }
 
 /** Extracts the sentence containing character offset `charOffset` in `text`. */
@@ -31,7 +34,8 @@ export default function TappableText({
   selectedWord,
   savedWords,
 }: TappableTextProps) {
-  const tokens = text.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [text]
+  const phraseMatches = useMemo(() => findPhrasesInText(text), [text])
+  const tokens = useMemo(() => text.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [text], [text])
 
   let isFirstWordHandled = false
   let runningOffset = 0
@@ -54,18 +58,23 @@ export default function TappableText({
         runningOffset += token.length
 
         const isWord = /^[a-zA-Z0-9'-]+$/.test(token)
+        const phraseMatch = phraseMatches.find(m => tokenOffset >= m.start && tokenOffset < m.end)
 
         if (!isWord) {
-          return <span key={index}>{token}</span>
+          return (
+            <span key={index} className={phraseMatch ? 'phrase-tagged' : undefined}>
+              {token}
+            </span>
+          )
         }
 
         const underlineClass = getWordClass(token)
+        const phraseClass = phraseMatch ? 'phrase-tagged' : ''
         const handleTap = () => {
           const sentence = extractSentenceAt(text, tokenOffset)
-          onWordTap(token, sentence)
+          onWordTap(token, sentence, phraseMatch?.entry || null)
         }
 
-        // Drop cap for the very first word of the first paragraph
         if (isFirstParagraph && !isFirstWordHandled) {
           isFirstWordHandled = true
           const firstChar = token.charAt(0)
@@ -73,12 +82,12 @@ export default function TappableText({
 
           return (
             <span key={index} className="inline">
-              <span className="font-display float-left text-4xl sm:text-5xl font-black text-[#0A5C46] leading-none mr-2 mt-0.5 select-none">
+              <span className="font-serif float-left text-4xl sm:text-5xl font-bold text-[#08543F] leading-none mr-2 mt-0.5 select-none">
                 {firstChar}
               </span>
               <span
                 onClick={handleTap}
-                className={`cursor-pointer rounded-sm hover:bg-amber-100/60 active:bg-amber-200 transition-colors select-text inline px-0.5 ${underlineClass}`}
+                className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline px-0.5 ${underlineClass} ${phraseClass}`}
               >
                 {restOfWord}
               </span>
@@ -90,7 +99,7 @@ export default function TappableText({
           <span
             key={index}
             onClick={handleTap}
-            className={`cursor-pointer rounded-sm hover:bg-amber-100/60 active:bg-amber-200 transition-all select-text inline px-0.5 ${underlineClass}`}
+            className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline px-0.5 ${underlineClass} ${phraseClass}`}
           >
             {token}
           </span>

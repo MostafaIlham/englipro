@@ -15,6 +15,8 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { chunkEnglishSentence, type PhraseEntry } from '../lib/phraseTagger'
+import { getWordStability } from '../lib/fsrsScheduler'
 import type { DictionaryWord } from '../types'
 
 interface WordSense {
@@ -31,6 +33,7 @@ interface WordSense {
 interface WordPopupProps {
   word: string | null
   contextSentence?: string | null
+  matchedPhrase?: PhraseEntry | null
   isOpen: boolean
   onClose: () => void
   onWordSaved?: (word: string) => void
@@ -138,6 +141,7 @@ function renderBoldWordInSentence(sentence: string, target: string) {
 export default function WordPopup({
   word,
   contextSentence,
+  matchedPhrase,
   isOpen,
   onClose,
   onWordSaved,
@@ -155,6 +159,9 @@ export default function WordPopup({
   const [guessRevealed, setGuessRevealed] = useState(false)
   const [pickedGuess, setPickedGuess] = useState<string | null>(null)
   const [savedPhraseToast, setSavedPhraseToast] = useState<string | null>(null)
+  const [showSentenceChunks, setShowSentenceChunks] = useState(false)
+  const [revealBlurredBangla, setRevealBlurredBangla] = useState(false)
+  const [captureMode, setCaptureMode] = useState<'word' | 'phrase'>('phrase')
 
   // Save state
   const [isSaved, setIsSaved] = useState(false)
@@ -186,6 +193,9 @@ export default function WordPopup({
       setGuessRevealed(false)
       setPickedGuess(null)
       setSavedPhraseToast(null)
+      setShowSentenceChunks(false)
+      setRevealBlurredBangla(false)
+      setCaptureMode(matchedPhrase ? 'phrase' : 'word')
 
       try {
         let { data } = await supabase
@@ -508,6 +518,20 @@ export default function WordPopup({
 
   if (!isOpen) return null
 
+  const sentenceChunks = useMemo(
+    () => (contextSentence ? chunkEnglishSentence(contextSentence) : []),
+    [contextSentence]
+  )
+
+  const wordStability = useMemo(
+    () => (wordData?.id ? getWordStability(wordData.id) : 0),
+    [wordData?.id]
+  )
+  const shouldBlurBangla =
+    wordStability >= 14 &&
+    !revealBlurredBangla &&
+    Boolean(wordData?.example_bn || (wordData?.synonyms && wordData.synonyms.length > 0))
+
   const showGuessGate =
     guessFirstEnabled && !guessRevealed && !isSaved && wordData && /[\u0980-\u09FF]/.test(wordData.bangla_meaning)
 
@@ -582,6 +606,52 @@ export default function WordPopup({
               </button>
             </div>
 
+            {/* ── Tagged Phrase Banner ("Word Only" vs "Save Phrase") ── */}
+            {matchedPhrase && (
+              <div className="p-3.5 rounded-2xl bg-[#E8F5EE] border border-[#BEE3CE] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#08543F]">
+                      {matchedPhrase.tag}
+                    </span>
+                    <p className="font-display text-base font-extrabold text-[#11231D]">
+                      {matchedPhrase.phrase}
+                    </p>
+                    <p className="bn-sm text-xs font-bold text-[#08543F] mt-0.5">
+                      {matchedPhrase.bangla}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSavePhrase(matchedPhrase.phrase)}
+                    className="px-3.5 py-2 rounded-full bg-[#08543F] text-white text-xs font-extrabold shrink-0 hover:bg-[#064030] transition-colors"
+                  >
+                    Save Phrase
+                  </button>
+                </div>
+                <div className="inline-flex bg-white p-0.5 rounded-full border border-[#BEE3CE] text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setCaptureMode('phrase')}
+                    className={`px-3 py-1 rounded-full transition-colors ${
+                      captureMode === 'phrase' ? 'bg-[#08543F] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Phrase
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCaptureMode('word')}
+                    className={`px-3 py-1 rounded-full transition-colors ${
+                      captureMode === 'word' ? 'bg-[#08543F] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    Word Only
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* ── Guess-First 3-Option MCQ Gate ───────────────────────── */}
             {showGuessGate ? (
               <div className="p-4 rounded-2xl bg-[#FAF9F5] border border-[#EAE6DC] space-y-3">
@@ -634,34 +704,77 @@ export default function WordPopup({
               </div>
             ) : (
               <>
-                {/* ── Soft Lime Bangla Meaning Card ──────────────────── */}
+                {/* ── Soft Lime Bangla Meaning Card (Adaptive Blur at high stability) ── */}
                 <div className="p-4 rounded-2xl bg-[#EEF8D6]">
                   <span className="text-[11px] font-bold text-[#4A6B1D] block mb-1">
-                    বাংলা অর্থ
+                    {shouldBlurBangla ? 'ইংরেজি সংজ্ঞা (Consolidated · ট্যাপে বাংলা)' : 'বাংলা অর্থ'}
                   </span>
-                  <p
-                    className={`${
-                      /[\u0980-\u09FF]/.test(wordData.bangla_meaning)
-                        ? 'bn text-xl'
-                        : 'font-serif text-base'
-                    } font-extrabold text-[#11231D] leading-snug`}
-                  >
-                    {wordData.bangla_meaning}
-                  </p>
+                  {shouldBlurBangla ? (
+                    <div className="space-y-2.5">
+                      <p className="text-sm font-bold text-[#11231D]">
+                        {wordData.example_bn || wordData.synonyms?.join(', ')}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setRevealBlurredBangla(true)}
+                        className="px-3.5 py-1.5 rounded-full bg-white/80 text-[#08543F] text-xs font-extrabold border border-[#C6F36B]"
+                      >
+                        বাংলা দেখুন (Tap to reveal)
+                      </button>
+                    </div>
+                  ) : (
+                    <p
+                      className={`${
+                        /[\u0980-\u09FF]/.test(wordData.bangla_meaning)
+                          ? 'bn text-xl'
+                          : 'font-serif text-base'
+                      } font-extrabold text-[#11231D] leading-snug`}
+                    >
+                      {wordData.bangla_meaning}
+                    </p>
+                  )}
                 </div>
 
-                {/* ── Context Sentence ("এই বাক্যে") ──────────────────── */}
+                {/* ── Context Sentence ("এই বাক্যে") + Break Down Sentence ── */}
                 {(contextSentence || wordData.example_en) && (
-                  <div className="space-y-1">
-                    <span className="text-[11px] font-bold text-slate-400 block">
-                      এই বাক্যে
-                    </span>
-                    <p className="text-[14px] text-slate-700 leading-relaxed">
-                      {renderBoldWordInSentence(
-                        contextSentence || wordData.example_en || '',
-                        wordData.word
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-slate-400">
+                        এই বাক্যে
+                      </span>
+                      {sentenceChunks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowSentenceChunks(v => !v)}
+                          className="text-[11px] font-bold text-[#08543F] hover:underline"
+                        >
+                          {showSentenceChunks ? 'সাধারণ বাক্য' : 'বাক্য ভেঙে দেখুন'}
+                        </button>
                       )}
-                    </p>
+                    </div>
+                    {showSentenceChunks && sentenceChunks.length > 1 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {sentenceChunks.map((chunk, idx) => (
+                          <span
+                            key={idx}
+                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#11231D] border ${
+                              idx % 2 === 0
+                                ? 'bg-[#FAF9F5] border-[#EAE6DC]'
+                                : 'bg-[#E8F5EE]/60 border-[#BEE3CE]'
+                            }`}
+                          >
+                            {chunk}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[14px] text-slate-700 leading-relaxed">
+                        {renderBoldWordInSentence(
+                          contextSentence || wordData.example_en || '',
+                          wordData.word
+                        )}
+                      </p>
+                    )}
                   </div>
                 )}
 

@@ -19,6 +19,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
+import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
@@ -90,6 +91,7 @@ export default function NewspaperPage() {
   // Word Popup state
   const [selectedWord, setSelectedWord] = useState<string | null>(null)
   const [selectedSentence, setSelectedSentence] = useState<string | null>(null)
+  const [selectedPhrase, setSelectedPhrase] = useState<PhraseEntry | null>(null)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
 
@@ -232,9 +234,10 @@ export default function NewspaperPage() {
     [article, paragraphs]
   )
 
-  const handleWordTap = (word: string, contextSentence?: string) => {
+  const handleWordTap = (word: string, contextSentence?: string, matchedPhrase?: PhraseEntry | null) => {
     setSelectedWord(word)
     setSelectedSentence(contextSentence || null)
+    setSelectedPhrase(matchedPhrase || null)
     setIsPopupOpen(true)
 
     const nextTaps = tapCount + 1
@@ -662,11 +665,13 @@ export default function NewspaperPage() {
       <WordPopup
         word={selectedWord}
         contextSentence={selectedSentence}
+        matchedPhrase={selectedPhrase}
         isOpen={isPopupOpen}
         onClose={() => {
           setIsPopupOpen(false)
           setSelectedWord(null)
           setSelectedSentence(null)
+          setSelectedPhrase(null)
         }}
         onWordSaved={(w) => {
           setSavedWords(prev => new Set([...prev, w.toLowerCase()]))

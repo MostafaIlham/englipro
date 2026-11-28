@@ -86,17 +86,23 @@
     @apply inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold font-ui transition-all shadow-sm;
   }
 
-  /* Bangla font class */
+  /* Bangla font class + Android/WebKit ি vowel clipping protection */
   .bn {
-    font-family: "Noto Sans Bengali", system-ui, sans-serif;
-    font-size: 1.125rem; /* 18px */
-    line-height: 1.75;
+    font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, sans-serif;
+    font-size: 1.125rem;
+    line-height: 1.7;
+    letter-spacing: 0 !important;
   }
 
   .bn-sm {
-    font-family: "Noto Sans Bengali", system-ui, sans-serif;
-    font-size: 0.95rem; /* ~15px */
+    font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, sans-serif;
+    font-size: 0.95rem;
     line-height: 1.6;
+    letter-spacing: 0 !important;
+  }
+
+  button, a, span {
+    line-height: max(1.4, 1em);
   }
 
   /* Primary Button: Uses Official EngliPro Emerald Green */
@@ -159,6 +165,15 @@
     color: #08543F;
     border-radius: 5px;
     padding: 0 3px;
+  }
+
+  /* Tagged collocation / idiom / phrasal verb: whisper-thin dotted underline */
+  .phrase-tagged {
+    text-decoration: underline;
+    text-decoration-style: dotted;
+    text-decoration-color: rgba(8, 84, 63, 0.5);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 4px;
   }
 
   /* Plain white card with thin border + smooth hover lift */
