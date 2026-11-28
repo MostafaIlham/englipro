@@ -30,6 +30,7 @@ interface CleanImportResult {
   contentsTitles: string[]
   chapters: ParsedChapter[]
   suspiciousCapsCount: number
+  detectedHeadings: string[]
 }
 
 const CHAPTER_HEADING_RE = /^(?:chapter|part|act|section)\s+(?:[0-9ivxlc]+|[a-z]+)(?:[:.\s-]+.*)?$/i
@@ -74,36 +75,91 @@ function repairSplitDropCapsAndSmallCaps(text: string): { text: string; suspicio
   return { text: fixed, suspiciousCount: matches ? matches.length : 0 }
 }
 
-function recoverParagraphsAndDialogue(text: string): string {
-  const rawParas = text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+/**
+ * A. Page-break healing: joins PDF chunks split mid-sentence by blank lines.
+ * If chunk A doesn't end with sentence-ending punctuation (. ! ? or closing quote after one),
+ * OR chunk B starts with a lowercase letter, join with a single space.
+ */
+function healPdfPageBreaks(text: string): string {
+  const chunks = text.split(/\n\s*\n/).map(c => c.replace(/\n+/g, ' ').replace(/\s{2,}/g, ' ').trim()).filter(Boolean)
+  if (chunks.length <= 1) return chunks.join('')
+
+  const healed: string[] = [chunks[0]]
+  for (let i = 1; i < chunks.length; i++) {
+    const prev = healed[healed.length - 1]
+    const next = chunks[i]
+    const endsSentence = /[.!?]["”’']?$/.test(prev)
+    const startsLower = /^[a-z]/.test(next)
+    if (!endsSentence || startsLower) {
+      healed[healed.length - 1] = `${prev} ${next}`
+    } else {
+      healed.push(next)
+    }
+  }
+  return healed.join('\n\n')
+}
+
+/**
+ * C. Promote runs of 2+ ALL-CAPS words (e.g. "MY RECOVERY", "HOW I LEARNED ABOUT HABITS")
+ * sitting between sentences or on their own line into `## SUBHEADING` lines.
+ */
+function extractAllCapsSubheadings(text: string): { text: string; headings: string[] } {
+  const headings: string[] = []
+  // Match 2 to 8 ALL-CAPS words (each >= 2 chars, or single I/A) bounded by sentence boundary / newline
+  const re = /(?:^|\n|(?<=[.!?]["”’']?\s+))([A-Z]{2,}(?:\s+(?:[A-Z]{2,}|A|I)){1,7})(?=\s+[A-Z][a-z]|\n|$)/g
+  const out = text.replace(re, (_full, capRun: string) => {
+    const clean = capRun.trim()
+    if (/^(?:CHAPTER|PART|ACT|SECTION)\b/.test(clean)) return clean
+    if (!headings.includes(clean)) headings.push(clean)
+    return `\n\n## ${clean}\n\n`
+  })
+  return { text: out.replace(/\n{3,}/g, '\n\n').trim(), headings }
+}
+
+/**
+ * B. Paragraph rebuild: heal page breaks, extract ALL-CAPS subheadings,
+ * split dialogue, and split very long blocks (> 120 words) into 60-120 word paragraphs at sentence boundaries.
+ */
+function recoverParagraphsAndDialogue(text: string): { text: string; headings: string[] } {
+  const healed = healPdfPageBreaks(text)
+  const { text: withHeadings, headings } = extractAllCapsSubheadings(healed)
+  const rawParas = withHeadings.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
   const out: string[] = []
 
   for (const para of rawParas) {
-    // Split dialogue blocks like: ...answered.” “What year...
+    if (para.startsWith('## ')) {
+      out.push(para)
+      continue
+    }
+    // Start a new paragraph before dialogue (opening quote after sentence-ending punctuation)
     const withDialogueBreaks = para.replace(/([.!?]["”’']?)\s+(?=[“"'][A-Z])/g, '$1\n\n')
     const subParas = withDialogueBreaks.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean)
 
     for (const sp of subParas) {
-      // Cap very long wall-of-text paragraphs (> 750 chars) at sentence boundaries
-      if (sp.length <= 750) {
+      const wc = countWords(sp)
+      if (wc <= 120) {
         out.push(sp)
         continue
       }
       const sentences = sp.split(/(?<=[.!?]["”’']?)\s+/)
       let chunk = ''
+      let chunkWords = 0
       for (const s of sentences) {
-        if (chunk.length > 0 && chunk.length + s.length > 550) {
+        const sw = countWords(s)
+        if (chunkWords >= 60 && chunkWords + sw > 120) {
           out.push(chunk.trim())
           chunk = s
+          chunkWords = sw
         } else {
           chunk += (chunk ? ' ' : '') + s
+          chunkWords += sw
         }
       }
       if (chunk.trim()) out.push(chunk.trim())
     }
   }
 
-  return out.join('\n\n')
+  return { text: out.join('\n\n'), headings }
 }
 
 function parseContentsTitles(frontText: string): string[] {
@@ -188,6 +244,7 @@ function processBookInput(
   })
 
   let chapters: ParsedChapter[] = []
+  const allHeadings: string[] = []
 
   if (headingIndices.length >= 1) {
     for (let i = 0; i < headingIndices.length; i++) {
@@ -199,7 +256,10 @@ function processBookInput(
         title = `${title}: ${contentsTitles[i]}`
       }
       const rawBody = bodyLines.slice(start + 1, end).join('\n').trim()
-      const cleanBody = recoverParagraphsAndDialogue(rawBody)
+      const { text: cleanBody, headings } = recoverParagraphsAndDialogue(rawBody)
+      headings.forEach(h => {
+        if (!allHeadings.includes(h)) allHeadings.push(h)
+      })
       if (cleanBody.length > 0) {
         chapters.push({
           index: chapters.length + 1,
@@ -211,7 +271,10 @@ function processBookInput(
     }
   } else {
     // Fallback: ~3,000 word chunks at paragraph boundaries
-    const cleanBody = recoverParagraphsAndDialogue(text)
+    const { text: cleanBody, headings } = recoverParagraphsAndDialogue(text)
+    headings.forEach(h => {
+      if (!allHeadings.includes(h)) allHeadings.push(h)
+    })
     const paras = cleanBody.split(/\n\s*\n/).filter(Boolean)
     let buf: string[] = []
     let wc = 0
@@ -249,6 +312,7 @@ function processBookInput(
     contentsTitles,
     chapters,
     suspiciousCapsCount: suspiciousCount,
+    detectedHeadings: allHeadings,
   }
 }
 
@@ -568,6 +632,24 @@ export default function AdminBookTab() {
         {parsed.suspiciousCapsCount > 0 && (
           <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 font-semibold">
             {parsed.suspiciousCapsCount}টি জায়গায় ছোট/ভাঙা Drop Cap থাকতে পারে — পাবলিশের আগে প্রিভিউ দেখে নিন।
+          </div>
+        )}
+
+        {parsed.detectedHeadings.length > 0 && (
+          <div className="p-3 rounded-2xl bg-[#E8F5EE]/70 border border-[#BEE3CE] space-y-1.5">
+            <p className="text-[11px] font-extrabold text-[#08543F]">
+              শনাক্ত করা Subheading ({parsed.detectedHeadings.length}টি — আলাদা হেডিং হিসেবে দেখানো হবে):
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {parsed.detectedHeadings.slice(0, 12).map(h => (
+                <span
+                  key={h}
+                  className="text-[11px] px-2.5 py-0.5 rounded-full bg-white border border-[#BEE3CE] text-[#11231D] font-bold"
+                >
+                  {h}
+                </span>
+              ))}
+            </div>
           </div>
         )}
 

@@ -23,11 +23,11 @@ export default {
         },
       },
       fontFamily: {
-        display: ['"Plus Jakarta Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
-        serif:   ['"Literata"', 'Georgia', 'serif'],
+        display: ['"Plus Jakarta Sans"', '"Noto Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
+        serif:   ['"Literata"', 'Georgia', '"Noto Sans"', '"Noto Sans Bengali"', 'serif'],
         bengali: ['"Noto Sans Bengali"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
-        body:    ['"Literata"', 'Georgia', 'serif'],
-        ui:      ['"Plus Jakarta Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
+        body:    ['"Literata"', 'Georgia', '"Noto Sans"', '"Noto Sans Bengali"', 'serif'],
+        ui:      ['"Plus Jakarta Sans"', '"Noto Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
         card: '20px',

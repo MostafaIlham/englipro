@@ -84,6 +84,7 @@ export default function NewspaperPage() {
   const [fontSize, setFontSize] = useState<FontSize>('base')
   const [showAaMenu, setShowAaMenu] = useState(false)
   const [scrollProgress, setScrollProgress] = useState(0)
+  const [showSpeakerFab, setShowSpeakerFab] = useState(true)
 
   // Audio playback for article
   const [isSpeaking, setIsSpeaking] = useState(false)
@@ -108,10 +109,18 @@ export default function NewspaperPage() {
   const [answers, setAnswers] = useState<Record<number, number>>({})
 
   useEffect(() => {
+    let lastY = window.scrollY
     const onScroll = () => {
       const doc = document.documentElement
       const total = doc.scrollHeight - doc.clientHeight
-      setScrollProgress(total > 0 ? Math.min(100, Math.round((window.scrollY / total) * 100)) : 0)
+      const currentY = window.scrollY
+      setScrollProgress(total > 0 ? Math.min(100, Math.round((currentY / total) * 100)) : 0)
+      if (currentY <= 40 || currentY < lastY - 8) {
+        setShowSpeakerFab(true)
+      } else if (currentY > 80 && currentY > lastY + 8) {
+        setShowSpeakerFab(false)
+      }
+      lastY = currentY
     }
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
@@ -335,9 +344,9 @@ export default function NewspaperPage() {
   }
 
   const textSizeClass = {
-    sm: 'text-[17px] leading-[1.78]',
-    base: 'text-[19px] leading-[1.85]',
-    lg: 'text-[21px] leading-[1.9]',
+    sm: 'text-[17px] leading-[1.68]',
+    base: 'text-[19px] leading-[1.7]',
+    lg: 'text-[21px] leading-[1.74]',
   }[fontSize]
 
   if (loading) {
@@ -631,18 +640,27 @@ export default function NewspaperPage() {
 
         {readingMode === 'tap_only' && (
           <div className="space-y-5 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) => (
-              <p key={idx} className={`${textSizeClass} font-serif text-[#1A2B24]`}>
-                <TappableText
-                  text={para}
-                  onWordTap={handleWordTap}
-                  isFirstParagraph={idx === 0}
-                  enableDropCap={enableDropCap}
-                  selectedWord={selectedWord}
-                  savedWords={savedWords}
-                />
-              </p>
-            ))}
+            {paragraphs.map((para, idx) =>
+              para.startsWith('## ') ? (
+                <h2
+                  key={idx}
+                  className="font-display text-lg font-extrabold text-[#11231D] tracking-tight pt-3"
+                >
+                  {para.slice(3)}
+                </h2>
+              ) : (
+                <p key={idx} className={`${textSizeClass} font-serif text-[#1A2B24]`}>
+                  <TappableText
+                    text={para}
+                    onWordTap={handleWordTap}
+                    isFirstParagraph={idx === 0}
+                    enableDropCap={enableDropCap}
+                    selectedWord={selectedWord}
+                    savedWords={savedWords}
+                  />
+                </p>
+              )
+            )}
           </div>
         )}
       </article>
@@ -750,9 +768,13 @@ export default function NewspaperPage() {
         </div>
       </div>
 
-      {/* ── Single Clean Floating Reader Toolbar ─────────────────────────── */}
+      {/* ── Small Bottom-Right Speaker FAB (auto-hides on scroll down) ──── */}
       <div
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40"
+        className={`fixed right-4 z-40 transition-all duration-200 ${
+          showSpeakerFab || isSpeaking
+            ? 'translate-y-0 opacity-100'
+            : 'translate-y-20 opacity-0 pointer-events-none'
+        }`}
         style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
       >
         <div className="bg-[#11231D] rounded-full p-1.5 shadow-[0_10px_28px_rgba(17,35,29,0.28)] border border-white/10 flex items-center gap-1.5">
@@ -768,7 +790,7 @@ export default function NewspaperPage() {
           {savedInArticleCount > 0 && (
             <Link
               to="/words"
-              className="px-4 py-2 rounded-full bg-[#C6F36B] text-[#11231D] text-xs font-extrabold whitespace-nowrap"
+              className="px-3.5 py-2 rounded-full bg-[#C6F36B] text-[#11231D] text-xs font-extrabold whitespace-nowrap"
             >
               {savedInArticleCount}টি শব্দ সেভ
             </Link>
