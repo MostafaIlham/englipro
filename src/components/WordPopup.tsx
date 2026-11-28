@@ -175,9 +175,13 @@ export default function WordPopup({
         // ignore storage errors
       }
       try {
-        const { data: ctxData, error: ctxErr } = await supabase.functions.invoke('ai-import-article', {
+        const invokePromise = supabase.functions.invoke('ai-import-article', {
           body: { mode: 'context_word', word: cleanWord, sentence: contextSentence },
         })
+        const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), 4000))
+        const res = await Promise.race([invokePromise, timeoutPromise])
+        if (!res) return null
+        const { data: ctxData, error: ctxErr } = res as any
         if (!ctxErr && ctxData && (ctxData.bangla_meaning_for_this_sentence || ctxData.bangla_meaning)) {
           try {
             sessionStorage.setItem(cacheKey, JSON.stringify(ctxData))
@@ -190,6 +194,16 @@ export default function WordPopup({
         // non-blocking
       }
       return null
+    }
+
+    async function fetchWithTimeout(url: string, ms = 4000): Promise<Response> {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), ms)
+      try {
+        return await fetch(url, { signal: controller.signal })
+      } finally {
+        clearTimeout(timer)
+      }
     }
 
     async function fetchDefinition() {
@@ -316,8 +330,8 @@ export default function WordPopup({
         try {
           const lookupTarget = ctxLemma || cleanWord
           const results = await Promise.allSettled([
-            fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lookupTarget)}`),
-            fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lookupTarget)}&langpair=en|bn`),
+            fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lookupTarget)}`, 4000),
+            fetchWithTimeout(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lookupTarget)}&langpair=en|bn`, 4000),
           ])
           const dictRes = results[0]
           const transRes = results[1]

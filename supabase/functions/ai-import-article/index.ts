@@ -78,17 +78,20 @@ Return strictly valid JSON matching this schema:
   "antonyms": ["..."],
   "collocations": ["..."]
 }`
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), 7000)
       const gRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             contents: [{ parts: [{ text: ctxPrompt }] }],
             generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
           }),
         }
-      )
+      ).finally(() => clearTimeout(timeout))
       if (!gRes.ok) {
         return new Response(JSON.stringify({ error: 'Gemini busy' }), {
           status: 502,
