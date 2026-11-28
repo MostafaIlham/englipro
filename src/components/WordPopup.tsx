@@ -230,23 +230,14 @@ export default function WordPopup({
       setDragStartY(null)
 
       try {
-        // Run dictionary lookup and contextual sentence analysis in parallel when possible
-        const [dictDirectRes, ctxData] = await Promise.all([
-          supabase.from('dictionary').select('*').ilike('word', cleanWord).maybeSingle(),
-          fetchContextAnalysis(),
-        ])
+        // Start contextual analysis in the background without blocking fast DB hits
+        const ctxPromise = fetchContextAnalysis()
 
-        let data = dictDirectRes.data
-        const ctxLemma = ctxData?.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
-
-        if (!data && ctxLemma && ctxLemma !== cleanWord) {
-          const { data: lemmaData } = await supabase
-            .from('dictionary')
-            .select('*')
-            .ilike('word', ctxLemma)
-            .maybeSingle()
-          data = lemmaData
-        }
+        let { data } = await supabase
+          .from('dictionary')
+          .select('*')
+          .ilike('word', cleanWord)
+          .maybeSingle()
 
         if (!data) {
           const { data: rootData } = await supabase
@@ -255,6 +246,85 @@ export default function WordPopup({
             .ilike('word_root', cleanWord)
             .maybeSingle()
           data = rootData
+        }
+
+        if (data) {
+          const baseRow = data as DictionaryWord
+          if (isMounted) {
+            setTappedForm(cleanWord)
+            setWordData({
+              ...baseRow,
+              synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 3) : null,
+              antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 2) : null,
+            })
+            setIsFallback(false)
+
+            if (user) {
+              const { data: savedRow } = await supabase
+                .from('user_words')
+                .select('is_saved, note')
+                .eq('user_id', user.id)
+                .eq('word_id', baseRow.id)
+                .maybeSingle()
+
+              if (savedRow && savedRow.is_saved) {
+                setIsSaved(true)
+                setGuessRevealed(true)
+                if (savedRow.note) setNote(savedRow.note)
+              }
+            }
+          }
+
+          // Smoothly upgrade meaning/synonyms/collocations if contextual AI returns
+          void ctxPromise.then(ctxData => {
+            if (!isMounted || !ctxData) return
+            const ctxMeaning = ctxData.bangla_meaning_for_this_sentence || ctxData.bangla_meaning || null
+            if (!ctxMeaning) return
+            const ctxLemma = ctxData.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
+            const ctxPos = ctxData.pos || ctxData.part_of_speech || null
+            const ctxOtherSenses: string[] = Array.isArray(ctxData.bangla_other_senses)
+              ? ctxData.bangla_other_senses.filter((s: any) => typeof s === 'string' && s.trim() && s !== ctxMeaning)
+              : []
+            if (baseRow.bangla_meaning && baseRow.bangla_meaning !== ctxMeaning && !ctxOtherSenses.includes(baseRow.bangla_meaning)) {
+              ctxOtherSenses.unshift(baseRow.bangla_meaning)
+            }
+            const ctxSyns = Array.isArray(ctxData.synonyms) && ctxData.synonyms.length > 0 ? ctxData.synonyms.slice(0, 3) : null
+            const ctxAnts = Array.isArray(ctxData.antonyms) && ctxData.antonyms.length > 0 ? ctxData.antonyms.slice(0, 2) : null
+            const ctxCols = Array.isArray(ctxData.collocations) && ctxData.collocations.length > 0 ? ctxData.collocations.slice(0, 3) : null
+
+            setTappedForm(ctxData.form || cleanWord)
+            setOtherSenses(ctxOtherSenses)
+            setContextCollocations(ctxCols)
+            setWordData(prev =>
+              prev
+                ? {
+                    ...prev,
+                    word: ctxLemma || prev.word,
+                    word_root: ctxLemma || prev.word_root || prev.word,
+                    part_of_speech: ctxPos || prev.part_of_speech,
+                    bangla_meaning: ctxMeaning,
+                    synonyms: ctxSyns || prev.synonyms,
+                    antonyms: ctxAnts || prev.antonyms,
+                    example_en: contextSentence || prev.example_en,
+                    example_bn: ctxData.english_definition ? `English: ${ctxData.english_definition}` : prev.example_bn,
+                  }
+                : prev
+            )
+          })
+          return
+        }
+
+        // Not in Supabase dictionary yet -> run contextual AI + external dictionary + translation in parallel
+        const ctxData = await ctxPromise
+        const ctxLemma = ctxData?.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
+
+        if (ctxLemma && ctxLemma !== cleanWord) {
+          const { data: lemmaData } = await supabase
+            .from('dictionary')
+            .select('*')
+            .ilike('word', ctxLemma)
+            .maybeSingle()
+          data = lemmaData
         }
 
         const ctxMeaning = ctxData?.bangla_meaning_for_this_sentence || ctxData?.bangla_meaning || null
@@ -934,6 +1004,44 @@ export default function WordPopup({
                   </div>
                 )}
 
+                {/* ── Synonyms & Antonyms (Default Main View) ─────────── */}
+                {((wordData.synonyms && wordData.synonyms.length > 0) ||
+                  (wordData.antonyms && wordData.antonyms.length > 0)) && (
+                  <div className="space-y-1.5 pt-0.5">
+                    {wordData.synonyms && wordData.synonyms.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-slate-600 mr-0.5">
+                          সমার্থক (Synonyms):
+                        </span>
+                        {wordData.synonyms.slice(0, 3).map(s => (
+                          <span
+                            key={s}
+                            className="text-xs px-2.5 py-1 rounded-full bg-[#E8F5EE]/70 border border-[#BEE3CE] text-[#08543F] font-semibold"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {wordData.antonyms && wordData.antonyms.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-slate-600 mr-0.5">
+                          বিপরীত (Antonyms):
+                        </span>
+                        {wordData.antonyms.slice(0, 2).map(a => (
+                          <span
+                            key={a}
+                            className="text-xs px-2.5 py-1 rounded-full bg-[#F5F4EE] border border-[#DEDAD0] text-[#2F3E38] font-semibold"
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* ── Primary Action Row: "সেভ করুন" / "সেভ হয়েছে ✓ · পূর্বাবস্থা" + "আরও অর্থ" ── */}
                 {saveError && (
                   <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
@@ -1049,39 +1157,6 @@ export default function WordPopup({
                       </div>
                     )}
 
-                    {/* Synonyms (max 3, restricted to this sentence's sense) */}
-                    {wordData.synonyms && wordData.synonyms.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] font-bold text-slate-600 mr-0.5">
-                          সমার্থক (Synonyms):
-                        </span>
-                        {wordData.synonyms.slice(0, 3).map(s => (
-                          <span
-                            key={s}
-                            className="text-xs px-2.5 py-1 rounded-full bg-[#E8F5EE]/70 border border-[#BEE3CE] text-[#08543F] font-semibold"
-                          >
-                            {s}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Antonyms (neutral chips, shown only if confident) */}
-                    {wordData.antonyms && wordData.antonyms.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] font-bold text-slate-600 mr-0.5">
-                          বিপরীত (Antonyms):
-                        </span>
-                        {wordData.antonyms.slice(0, 2).map(a => (
-                          <span
-                            key={a}
-                            className="text-xs px-2.5 py-1 rounded-full bg-[#F5F4EE] border border-[#DEDAD0] text-[#2F3E38] font-semibold"
-                          >
-                            {a}
-                          </span>
-                        ))}
-                      </div>
-                    )}
                     {/* Sense switcher */}
                     {senses.length > 1 && (
                       <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
