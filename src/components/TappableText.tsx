@@ -11,10 +11,66 @@ interface TappableTextProps {
   savedWords?: Set<string>
 }
 
-/** Extracts the sentence containing character offset `charOffset` in `text`. */
+/**
+ * Trims a long sentence (> ~200 chars) around `relOffset` at word boundaries,
+ * adding "…" only where trimmed so it never starts or ends mid-word.
+ */
+function trimSentenceAtWordBoundaries(sentence: string, relOffset: number, maxLen = 200): string {
+  const clean = sentence.replace(/\s+/g, ' ').trim()
+  if (clean.length <= maxLen) return clean
+
+  const half = Math.floor(maxLen / 2)
+  let start = Math.max(0, relOffset - half)
+  let end = Math.min(clean.length, start + maxLen)
+  if (end === clean.length) {
+    start = Math.max(0, end - maxLen)
+  }
+
+  // Snap start forward to a word boundary if we cut mid-text
+  if (start > 0) {
+    const nextSpace = clean.indexOf(' ', start)
+    if (nextSpace !== -1 && nextSpace < relOffset) {
+      start = nextSpace + 1
+    }
+  }
+
+  // Snap end backward to a word boundary if we cut mid-text
+  if (end < clean.length) {
+    const prevSpace = clean.lastIndexOf(' ', end)
+    if (prevSpace !== -1 && prevSpace > relOffset) {
+      end = prevSpace
+    }
+  }
+
+  const slice = clean.slice(start, end).trim()
+  return `${start > 0 ? '…' : ''}${slice}${end < clean.length ? '…' : ''}`
+}
+
+/** Extracts the full sentence containing character offset `charOffset` in `text` using Intl.Segmenter. */
 function extractSentenceAt(text: string, charOffset: number): string {
-  const before = text.slice(0, charOffset)
-  const after = text.slice(charOffset)
+  const safeOffset = Math.max(0, Math.min(charOffset, Math.max(0, text.length - 1)))
+
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    try {
+      const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' })
+      for (const seg of segmenter.segment(text)) {
+        const segEnd = seg.index + seg.segment.length
+        if (safeOffset >= seg.index && safeOffset < segEnd) {
+          const rawSeg = seg.segment
+          const leadingWs = rawSeg.length - rawSeg.trimStart().length
+          const trimmed = rawSeg.trim()
+          if (!trimmed) continue
+          const relOffset = Math.max(0, safeOffset - seg.index - leadingWs)
+          return trimSentenceAtWordBoundaries(trimmed, relOffset, 200)
+        }
+      }
+    } catch {
+      // Fall through to regex fallback
+    }
+  }
+
+  const before = text.slice(0, safeOffset)
+  const after = text.slice(safeOffset)
   const startMatch = Math.max(
     before.lastIndexOf('. '),
     before.lastIndexOf('! '),
@@ -23,8 +79,9 @@ function extractSentenceAt(text: string, charOffset: number): string {
   )
   const start = startMatch === -1 ? 0 : startMatch + 2
   const endRel = after.search(/[.!?](?:\s|$)|\n/)
-  const end = endRel === -1 ? text.length : charOffset + endRel + 1
-  return text.slice(start, end).trim()
+  const end = endRel === -1 ? text.length : safeOffset + endRel + 1
+  const raw = text.slice(start, end).trim()
+  return trimSentenceAtWordBoundaries(raw, Math.max(0, safeOffset - start), 200)
 }
 
 export default function TappableText({

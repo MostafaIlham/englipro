@@ -52,15 +52,31 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
       }
-      const ctxPrompt = `Give the exact contextual meaning of the English word "${word}" as it is used in this sentence:
+      const ctxPrompt = `Analyze the English word "${word}" strictly as it is used in this exact sentence:
 "${sentence}"
-Return strictly valid JSON:
+
+Rules:
+- "lemma": base dictionary headword (e.g. "contain" for "contained").
+- "form": the exact word form as tapped ("${word}").
+- "pos": part of speech in THIS sentence ("noun" | "verb" | "adjective" | "adverb" | "preposition" | "conjunction").
+- "bangla_meaning_for_this_sentence": accurate, natural Bangla meaning for THIS sentence's specific sense ONLY (concise).
+- "bangla_other_senses": 1-3 other common Bangla meanings of the lemma (empty array if none).
+- "english_definition": concise English definition for THIS sentence's sense.
+- "synonyms": max 3 common, exam-relevant English synonyms strictly for THIS sentence's sense. Drop rare/archaic words and unrelated senses.
+- "antonyms": max 2 clear English antonyms strictly for THIS sentence's sense ONLY if genuinely confident; otherwise [].
+- "collocations": array starting with the exact 2-4 word phrase from this sentence containing "${word}" (e.g. "contained a lever"), followed by up to 2 real common collocations of the lemma (e.g. "contain costs").
+
+Return strictly valid JSON matching this schema:
 {
-  "part_of_speech": "noun|verb|adjective|adverb|preposition",
-  "bangla_meaning": "এই বাক্যে শব্দটির সঠিক ও প্রাসঙ্গিক বাংলা অর্থ (সংক্ষিপ্ত)",
-  "english_definition": "Clear contextual English definition",
-  "synonyms": ["syn1", "syn2", "syn3"],
-  "antonyms": ["ant1", "ant2"]
+  "lemma": "...",
+  "form": "...",
+  "pos": "...",
+  "bangla_meaning_for_this_sentence": "...",
+  "bangla_other_senses": ["..."],
+  "english_definition": "...",
+  "synonyms": ["..."],
+  "antonyms": ["..."],
+  "collocations": ["..."]
 }`
       const gRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`,
