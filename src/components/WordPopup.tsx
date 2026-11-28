@@ -314,7 +314,7 @@ export default function WordPopup({
           return
         }
 
-        // Not in Supabase dictionary yet -> run contextual AI + external dictionary + translation in parallel
+        // Not in Supabase dictionary yet -> run contextual AI + external dictionary + translation + Datamuse synonyms in parallel
         const ctxData = await ctxPromise
         const ctxLemma = ctxData?.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
 
@@ -396,15 +396,38 @@ export default function WordPopup({
           return
         }
 
-        // Not in Supabase dictionary yet -> fetch external dictionary + translation fallback
+        // Not in Supabase dictionary yet -> fetch external dictionary + translation + Datamuse synonyms/antonyms
         try {
           const lookupTarget = ctxLemma || cleanWord
           const results = await Promise.allSettled([
             fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lookupTarget)}`, 4000),
             fetchWithTimeout(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lookupTarget)}&langpair=en|bn`, 4000),
+            !ctxSyns
+              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(lookupTarget)}&max=3`, 2500)
+              : Promise.resolve(null),
+            !ctxAnts
+              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(lookupTarget)}&max=2`, 2500)
+              : Promise.resolve(null),
           ])
           const dictRes = results[0]
           const transRes = results[1]
+          const dmSynRes = results[2]
+          const dmAntRes = results[3]
+
+          let dmSyns: string[] = []
+          if (dmSynRes.status === 'fulfilled' && dmSynRes.value && dmSynRes.value.ok) {
+            const arr = await dmSynRes.value.json()
+            if (Array.isArray(arr)) {
+              dmSyns = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 3)
+            }
+          }
+          let dmAnts: string[] = []
+          if (dmAntRes.status === 'fulfilled' && dmAntRes.value && dmAntRes.value.ok) {
+            const arr = await dmAntRes.value.json()
+            if (Array.isArray(arr)) {
+              dmAnts = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 2)
+            }
+          }
 
           let entry: any = null
           if (dictRes.status === 'fulfilled' && dictRes.value.ok) {
@@ -470,16 +493,20 @@ export default function WordPopup({
           if (collectedSenses.length > 0) {
             const primary = collectedSenses[0]
             const lemmaWord = ctxLemma || entry?.word || cleanWord
-            const mergedSynonyms = primary.isContext
-              ? primary.synonyms || null
-              : (primary.synonyms && primary.synonyms.length > 0
+            const mergedSynonyms =
+              (primary.isContext
+                ? primary.synonyms
+                : primary.synonyms && primary.synonyms.length > 0
                   ? primary.synonyms
-                  : collectedSenses.find(s => s.synonyms && s.synonyms.length > 0)?.synonyms || null)
-            const mergedAntonyms = primary.isContext
-              ? primary.antonyms || null
-              : (primary.antonyms && primary.antonyms.length > 0
+                  : collectedSenses.find(s => s.synonyms && s.synonyms.length > 0)?.synonyms) ||
+              (dmSyns.length > 0 ? dmSyns : null)
+            const mergedAntonyms =
+              (primary.isContext
+                ? primary.antonyms
+                : primary.antonyms && primary.antonyms.length > 0
                   ? primary.antonyms
-                  : collectedSenses.find(s => s.antonyms && s.antonyms.length > 0)?.antonyms || null)
+                  : collectedSenses.find(s => s.antonyms && s.antonyms.length > 0)?.antonyms) ||
+              (dmAnts.length > 0 ? dmAnts : null)
 
             const fallbackWord: DictionaryWord = {
               id: `fallback-${lemmaWord}`,

@@ -80,8 +80,8 @@ Return strictly valid JSON matching this schema:
 }`
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 7000)
-      const gRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`,
+      let gRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -92,6 +92,23 @@ Return strictly valid JSON matching this schema:
           }),
         }
       ).finally(() => clearTimeout(timeout))
+
+      if (!gRes.ok) {
+        const c2 = new AbortController()
+        const t2 = setTimeout(() => c2.abort(), 6000)
+        gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: c2.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: ctxPrompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+            }),
+          }
+        ).finally(() => clearTimeout(t2))
+      }
       if (!gRes.ok) {
         return new Response(JSON.stringify({ error: 'Gemini busy' }), {
           status: 502,
@@ -255,7 +272,7 @@ Extract up to 10 high-value BCS/academic vocabulary words from the passage in ex
     }
 
     const geminiResp = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
