@@ -764,11 +764,11 @@ export default function WordPopup({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:p-4 sm:pb-0 bg-[#11231D]/45 backdrop-blur-[2px] animate-fade-in"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#11231D]/45 backdrop-blur-[2px] animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] px-5 pt-3 pb-6 shadow-2xl border border-b-0 border-[#EAE6DC] z-10 animate-slide-up max-h-[60vh] overflow-y-auto overscroll-contain transition-transform"
+        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-[28px] px-5 pt-3 sm:pt-5 pb-6 shadow-2xl border border-b-0 sm:border-b border-[#EAE6DC] z-10 animate-slide-up max-h-[60vh] sm:max-h-[75vh] overflow-y-auto overscroll-contain transition-transform"
         style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
         onClick={e => e.stopPropagation()}
         onTouchStart={e => setDragStartY(e.touches[0].clientY)}
@@ -787,8 +787,8 @@ export default function WordPopup({
           setDragStartY(null)
         }}
       >
-        {/* Drag handle */}
-        <div className="w-11 h-1.5 bg-slate-300 rounded-full mx-auto mb-3 cursor-grab" />
+        {/* Drag handle (mobile bottom sheet only) */}
+        <div className="w-11 h-1.5 bg-slate-300 rounded-full mx-auto mb-3 cursor-grab sm:hidden" />
 
         {/* Close Button: top-right 44x44 touch target on all screens */}
         <button
