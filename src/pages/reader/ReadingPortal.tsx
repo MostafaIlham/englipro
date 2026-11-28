@@ -174,6 +174,56 @@ export default function ReadingPortal() {
     return m
   }, [articles, knownWords])
 
+  // Group multi-chapter books (section === 'story' with shared source) into 1 single Book card
+  const displayItems = useMemo(() => {
+    const bookGroups = new Map<string, Article[]>()
+    for (const art of filteredArticles) {
+      if ((art.section || '').toLowerCase() === 'story' && art.source) {
+        const list = bookGroups.get(art.source) || []
+        list.push(art)
+        bookGroups.set(art.source, list)
+      }
+    }
+
+    const seenBooks = new Set<string>()
+    const items: { article: Article; chapterCount: number; resumeChapterId?: string; resumeIndex?: number }[] = []
+
+    for (const art of filteredArticles) {
+      const sec = (art.section || '').toLowerCase()
+      if (sec === 'story' && art.source) {
+        if (seenBooks.has(art.source)) continue
+        seenBooks.add(art.source)
+
+        const group = bookGroups.get(art.source) || [art]
+        // Sort ascending by published_at so Chapter 1 is first
+        const sorted = [...group].sort((a, b) => a.published_at.localeCompare(b.published_at))
+        let target = sorted[0]
+        let resumeChapterId: string | undefined
+        let resumeIndex: number | undefined
+
+        try {
+          const raw = localStorage.getItem(`englipro_book_resume_${encodeURIComponent(art.source)}`)
+          const parsed = raw ? JSON.parse(raw) : null
+          if (parsed?.chapterId && sorted.some(c => c.id === parsed.chapterId)) {
+            resumeChapterId = parsed.chapterId
+            resumeIndex = parsed.chapterIndex
+          }
+        } catch {}
+
+        items.push({
+          article: target,
+          chapterCount: sorted.length,
+          resumeChapterId,
+          resumeIndex,
+        })
+      } else {
+        items.push({ article: art, chapterCount: 1 })
+      }
+    }
+
+    return items
+  }, [filteredArticles])
+
   return (
     <div className="max-w-2xl mx-auto px-4 pt-5 pb-28 animate-fade-in font-ui space-y-6">
 
@@ -260,7 +310,7 @@ export default function ReadingPortal() {
           </div>
 
           <span className="font-semibold text-slate-600">
-            {filteredArticles.length} টি পঠন উপাদান পাওয়া গেছে
+            {displayItems.length} টি পঠন উপাদান পাওয়া গেছে
           </span>
         </div>
       </div>
@@ -323,8 +373,10 @@ export default function ReadingPortal() {
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredArticles.map(art => {
+          {displayItems.map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
             const sec = art.section?.toLowerCase() || 'newspaper'
+            const isMultiChapterBook = sec === 'story' && chapterCount > 1 && Boolean(art.source)
+            const targetId = resumeChapterId || art.id
             
             // Tag styling per segment
             const tagInfo = {
@@ -338,7 +390,7 @@ export default function ReadingPortal() {
             return (
               <Link
                 key={art.id}
-                to={`/article/${art.id}`}
+                to={`/article/${targetId}`}
                 className="block bg-white rounded-3xl p-5 sm:p-6 border border-[#EAE6DC] hover:border-[#08543F] shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-200 group"
               >
                 <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
@@ -347,25 +399,21 @@ export default function ReadingPortal() {
                       {tagInfo.label}
                     </span>
                     <LevelBadge level={art.level} />
+                    {isMultiChapterBook && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#08543F] text-white">
+                        {chapterCount}টি অধ্যায়
+                      </span>
+                    )}
                     {coverageMap[art.id] && (
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF8D6] text-[#11231D]">
                         {coverageMap[art.id].matchPct}% Match · ~{coverageMap[art.id].newCount} new
                       </span>
                     )}
-                    {sec === 'story' && art.source && (() => {
-                      try {
-                        const raw = localStorage.getItem(`englipro_book_resume_${encodeURIComponent(art.source)}`)
-                        const parsed = raw ? JSON.parse(raw) : null
-                        if (parsed?.chapterId === art.id) {
-                          return (
-                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFD466] text-[#11231D]">
-                              Resume · অধ্যায় {parsed.chapterIndex}/{parsed.totalChapters}
-                            </span>
-                          )
-                        }
-                      } catch {}
-                      return null
-                    })()}
+                    {resumeIndex && isMultiChapterBook && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFD466] text-[#11231D]">
+                        Resume · অধ্যায় {resumeIndex}/{chapterCount}
+                      </span>
+                    )}
                   </div>
                   <span className="text-xs text-slate-400 font-medium flex items-center gap-1">
                     <Calendar size={13} />
@@ -374,7 +422,7 @@ export default function ReadingPortal() {
                 </div>
 
                 <h3 className="font-display text-xl sm:text-2xl font-bold text-[#11231D] group-hover:text-[#08543F] transition-colors leading-snug">
-                  {art.title}
+                  {isMultiChapterBook ? art.source : art.title}
                 </h3>
 
                 {art.cover_image && (

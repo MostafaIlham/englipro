@@ -110,6 +110,7 @@ export default function Home() {
           .from('articles')
           .select('*')
           .eq('is_published', true)
+          .neq('section', 'story')
           .order('published_at', { ascending: false })
           .order('created_at', { ascending: false })
           .limit(1)
