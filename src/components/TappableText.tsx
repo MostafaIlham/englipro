@@ -6,6 +6,7 @@ interface TappableTextProps {
   onWordTap: (word: string, contextSentence?: string, matchedPhrase?: PhraseEntry | null) => void
   className?: string
   isFirstParagraph?: boolean
+  enableDropCap?: boolean
   selectedWord?: string | null
   savedWords?: Set<string>
 }
@@ -31,6 +32,7 @@ export default function TappableText({
   onWordTap,
   className = '',
   isFirstParagraph = false,
+  enableDropCap = false,
   selectedWord,
   savedWords,
 }: TappableTextProps) {
@@ -82,26 +84,28 @@ export default function TappableText({
               : ''
         const phraseClass = hasPhrase ? 'phrase-tagged' : ''
 
-        if (isFirstParagraph && !isFirstWordHandled) {
+        if (isFirstParagraph && enableDropCap && !isFirstWordHandled) {
           isFirstWordHandled = true
           const firstChar = token.charAt(0)
           const restOfWord = token.slice(1)
 
-          return (
-            <span key={index} className="inline">
-              <span className="font-serif float-left text-4xl sm:text-5xl font-bold text-[#08543F] leading-none mr-2 mt-0.5 select-none">
-                {firstChar}
+          if (/^[A-Z]$/.test(firstChar) && restOfWord.length > 0) {
+            return (
+              <span key={index} className="inline">
+                <span className="font-serif float-left text-4xl sm:text-5xl font-bold text-[#08543F] leading-none mr-1.5 mt-0.5 select-none">
+                  {firstChar}
+                </span>
+                <span
+                  data-word={token}
+                  data-offset={tokenOffset}
+                  data-phrase-idx={hasPhrase ? phraseIdx : undefined}
+                  className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline ${underlineClass} ${phraseClass}`}
+                >
+                  {restOfWord}
+                </span>
               </span>
-              <span
-                data-word={token}
-                data-offset={tokenOffset}
-                data-phrase-idx={hasPhrase ? phraseIdx : undefined}
-                className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline px-0.5 ${underlineClass} ${phraseClass}`}
-              >
-                {restOfWord}
-              </span>
-            </span>
-          )
+            )
+          }
         }
 
         return (
@@ -110,7 +114,7 @@ export default function TappableText({
             data-word={token}
             data-offset={tokenOffset}
             data-phrase-idx={hasPhrase ? phraseIdx : undefined}
-            className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline px-0.5 ${underlineClass} ${phraseClass}`}
+            className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline ${underlineClass} ${phraseClass}`}
           >
             {token}
           </span>

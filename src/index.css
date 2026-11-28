@@ -101,8 +101,8 @@
     letter-spacing: 0 !important;
   }
 
-  button, a, span {
-    line-height: max(1.4, 1em);
+  button, a {
+    line-height: 1.45;
   }
 
   /* Primary Button: Uses Official EngliPro Emerald Green */
@@ -149,6 +149,10 @@
     line-height: 1.85;
     max-width: 65ch;
     color: #1A2B24;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-align: left;
+    hyphens: none;
   }
 
   /* Tapped word: crisp lime highlight */

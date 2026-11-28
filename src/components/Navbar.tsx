@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom'
+import { NavLink, useLocation } from 'react-router-dom'
 import { BookOpen, Bookmark, Trophy, BarChart2, MoreHorizontal } from 'lucide-react'
 
 const tabs = [
@@ -10,6 +10,10 @@ const tabs = [
 ]
 
 export default function Navbar() {
+  const { pathname } = useLocation()
+  // Hide main bottom nav inside distraction-free Reader (/article/*)
+  if (pathname.startsWith('/article/')) return null
+
   return (
     <div
       className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-3 pt-1 pointer-events-none"

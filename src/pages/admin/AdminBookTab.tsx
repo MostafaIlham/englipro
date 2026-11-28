@@ -20,6 +20,33 @@ function countWords(text: string): number {
   return (text.trim().match(/\S+/g) || []).length
 }
 
+function cleanBookTitle(raw: string): string {
+  return raw
+    .replace(/^\s*\d+\.\s*/, '')
+    .replace(/\s*\(\d+\)\s*$/g, '')
+    .replace(/\s*(digibook\s*bd|pdfdrive|oceanofpdf|z-lib)\s*/gi, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+function cleanBookText(raw: string): string {
+  let text = raw.replace(/\r\n/g, '\n')
+  // 1. Strip URLs
+  text = text.replace(/https?:\/\/\S+/gi, '')
+  // 2. Strip standalone page numbers (e.g., lines with just "12" or "Page 12")
+  text = text.replace(/^\s*(?:page\s*)?\d{1,4}\s*$/gim, '')
+  // 3. Strip back-matter (Notes / Endnotes / References / Bibliography / Index / Acknowledgments) if in last 35%
+  const backMatterMatch = text.search(/\n\s*(?:notes|endnotes|references|bibliography|index|acknowledgments)\s*\n/i)
+  if (backMatterMatch > text.length * 0.65) {
+    text = text.slice(0, backMatterMatch)
+  }
+  // 4. Remove spaces before punctuation (e.g. "19 , 1987 ," -> "19, 1987,")
+  text = text.replace(/\s+([,.;:!?])/g, '$1')
+  // 5. Collapse excessive blank lines & spaces
+  text = text.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n')
+  return text.trim()
+}
+
 function splitBookIntoChapters(rawText: string, targetWords = 3000): ParsedChapter[] {
   const normalized = rawText.replace(/\r\n/g, '\n').trim()
   if (!normalized) return []
@@ -109,6 +136,7 @@ export default function AdminBookTab() {
 
   const [bookTitle, setBookTitle] = useState('')
   const [author, setAuthor] = useState('')
+  const [section, setSection] = useState<'story' | 'journal' | 'passage'>('story')
   const [level, setLevel] = useState<'easy' | 'bcs' | 'advanced'>('easy')
   const [coverImage, setCoverImage] = useState('')
   const [rawText, setRawText] = useState('')
@@ -125,13 +153,13 @@ export default function AdminBookTab() {
     setResultMsg(null)
 
     if (!bookTitle.trim()) {
-      setBookTitle(file.name.replace(/\.(pdf|txt|md)$/i, '').replace(/[_-]+/g, ' '))
+      setBookTitle(cleanBookTitle(file.name.replace(/\.(pdf|txt|md)$/i, '').replace(/[_-]+/g, ' ')))
     }
 
     const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
     if (!isPdf) {
       const text = await file.text()
-      setRawText(text)
+      setRawText(cleanBookText(text))
       return
     }
 
@@ -171,7 +199,7 @@ export default function AdminBookTab() {
         if (lines.length > 0) pageTexts.push(lines.join('\n'))
       }
 
-      const fullText = pageTexts.join('\n\n').trim()
+      const fullText = cleanBookText(pageTexts.join('\n\n').trim())
       if (!fullText) {
         setResultMsg({
           type: 'err',
@@ -211,8 +239,8 @@ export default function AdminBookTab() {
         title: `${cleanBookTitle} — ${ch.title}`,
         subtitle: ch.title,
         source: cleanBookTitle,
-        author: author.trim() || 'Classic Literature',
-        section: 'story',
+        author: author.trim() || 'EngliPro Library',
+        section,
         level,
         cover_image: coverImage.trim() || null,
         body_md: ch.body,
@@ -281,7 +309,19 @@ export default function AdminBookTab() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="text-xs font-bold text-slate-600 block mb-1">ক্যাটাগরি (Category)</label>
+            <select
+              value={section}
+              onChange={e => setSection(e.target.value as 'story' | 'journal' | 'passage')}
+              className="w-full p-2.5 rounded-xl border border-[#EAE6DC] bg-white text-sm font-semibold focus:outline-none focus:border-[#08543F]"
+            >
+              <option value="story">গল্পের বই (Storybook)</option>
+              <option value="journal">জার্নাল (Journal)</option>
+              <option value="passage">BCS প্যাসেজ (Passage)</option>
+            </select>
+          </div>
           <div>
             <label className="text-xs font-bold text-slate-600 block mb-1">লেভেল (Difficulty)</label>
             <select

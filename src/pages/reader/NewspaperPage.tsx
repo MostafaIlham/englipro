@@ -369,6 +369,7 @@ export default function NewspaperPage() {
   }
 
   const savedInArticleCount = Math.max(recycledWords.length, sessionSavedCount)
+  const enableDropCap = bookChapters.length <= 1 || currentChapterIdx === 0
 
   return (
     <div className="max-w-xl mx-auto px-4 pt-3 pb-28 animate-fade-in">
@@ -555,7 +556,7 @@ export default function NewspaperPage() {
       {/* ── Clean Single-Column Editorial Body ──────────────────────────── */}
       <article className="space-y-6">
         {readingMode === 'paragraph' && (
-          <div className="space-y-6 max-w-[65ch] mx-auto">
+          <div className="space-y-6 max-w-[65ch] mx-auto reader-body">
             {paragraphs.map((para, idx) => (
               <div key={idx} className="space-y-3">
                 <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
@@ -563,6 +564,7 @@ export default function NewspaperPage() {
                     text={para}
                     onWordTap={handleWordTap}
                     isFirstParagraph={idx === 0}
+                    enableDropCap={enableDropCap}
                     selectedWord={selectedWord}
                     savedWords={savedWords}
                   />
@@ -628,13 +630,14 @@ export default function NewspaperPage() {
         )}
 
         {readingMode === 'tap_only' && (
-          <div className="space-y-5 max-w-[65ch] mx-auto">
+          <div className="space-y-5 max-w-[65ch] mx-auto reader-body">
             {paragraphs.map((para, idx) => (
               <p key={idx} className={`${textSizeClass} font-serif text-[#1A2B24]`}>
                 <TappableText
                   text={para}
                   onWordTap={handleWordTap}
                   isFirstParagraph={idx === 0}
+                  enableDropCap={enableDropCap}
                   selectedWord={selectedWord}
                   savedWords={savedWords}
                 />
@@ -747,24 +750,29 @@ export default function NewspaperPage() {
         </div>
       </div>
 
-      {/* ── Floating Audio + Saved Words Pill (above bottom nav) ─────────── */}
-      <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40">
+      {/* ── Single Clean Floating Reader Toolbar ─────────────────────────── */}
+      <div
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40"
+        style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+      >
         <div className="bg-[#11231D] rounded-full p-1.5 shadow-[0_10px_28px_rgba(17,35,29,0.28)] border border-white/10 flex items-center gap-1.5">
           <button
             onClick={toggleArticleAudio}
             className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
               isSpeaking ? 'bg-[#C6F36B] text-[#11231D]' : 'text-white hover:bg-white/10'
             }`}
-            title={isSpeaking ? 'থামান' : 'সম্পূর্ণ আর্টিকেল শুনুন'}
+            title={isSpeaking ? 'থামান' : 'সম্পূর্ণ লেখা শুনুন'}
           >
             {isSpeaking ? <Square size={15} /> : <Volume2 size={18} />}
           </button>
-          <Link
-            to="/words"
-            className="px-4 py-2 rounded-full bg-[#C6F36B] text-[#11231D] text-xs font-extrabold whitespace-nowrap"
-          >
-            {savedInArticleCount}টি শব্দ সেভ
-          </Link>
+          {savedInArticleCount > 0 && (
+            <Link
+              to="/words"
+              className="px-4 py-2 rounded-full bg-[#C6F36B] text-[#11231D] text-xs font-extrabold whitespace-nowrap"
+            >
+              {savedInArticleCount}টি শব্দ সেভ
+            </Link>
+          )}
         </div>
       </div>
 
