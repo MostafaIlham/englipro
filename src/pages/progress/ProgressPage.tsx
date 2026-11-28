@@ -147,7 +147,7 @@ export default function ProgressPage() {
         <>
           {/* 4 Summary Metric Cards */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="bg-[#DCF69A] rounded-[24px] p-4 space-y-1">
+            <div className="bg-[#DCF69A] hover:bg-[#d4f387] rounded-[24px] p-4 space-y-1 transition-all duration-200 hover:-translate-y-1 hover:shadow-md">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#11231D]">
                 <CheckCircle2 size={15} />
                 <span>ভালো করে জানা (Box 5)</span>
@@ -156,7 +156,7 @@ export default function ProgressPage() {
               <p className="text-[11px] text-[#11231D]/75">মোট {learnedCount}টি শব্দ শেখা হয়েছে</p>
             </div>
 
-            <div className="card-plain !p-4 !rounded-[24px] space-y-1">
+            <div className="card-plain !p-4 !rounded-[24px] space-y-1 hover:-translate-y-1">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#08543F]">
                 <BookMarked size={15} />
                 <span>সংরক্ষিত শব্দ</span>
@@ -165,7 +165,7 @@ export default function ProgressPage() {
               <p className="text-[11px] text-slate-500">My Words ফোল্ডার</p>
             </div>
 
-            <div className="bg-[#FFD466] rounded-[24px] p-4 space-y-1">
+            <div className="bg-[#FFD466] hover:bg-[#ffcb47] rounded-[24px] p-4 space-y-1 transition-all duration-200 hover:-translate-y-1 hover:shadow-md">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#11231D]">
                 <Zap size={15} />
                 <span>আজকের রিভিশন</span>
@@ -174,7 +174,7 @@ export default function ProgressPage() {
               <p className="text-[11px] text-[#11231D]/75">সপ্তাহে ১–২ দিন বিরতি মাফ</p>
             </div>
 
-            <div className="card-plain !p-4 !rounded-[24px] space-y-1">
+            <div className="card-plain !p-4 !rounded-[24px] space-y-1 hover:-translate-y-1">
               <div className="flex items-center gap-1.5 text-xs font-bold text-[#08543F]">
                 <Trophy size={15} />
                 <span>কুইজ গড় স্কোর</span>

@@ -102,9 +102,9 @@
   /* Primary Button: Uses Official EngliPro Emerald Green */
   .btn-primary {
     @apply font-semibold px-5 py-3 rounded-btn
-           transition-all duration-150 font-ui text-sm sm:text-base
+           transition-all duration-200 font-ui text-sm sm:text-base
            flex items-center justify-center gap-2 active:scale-[0.98]
-           text-white shadow-sm hover:shadow;
+           text-white shadow-sm hover:shadow-md hover:-translate-y-0.5;
     background-color: var(--ep-brand);
   }
 
@@ -115,8 +115,9 @@
   /* Secondary Button */
   .btn-secondary {
     @apply font-medium px-4 py-2.5 rounded-btn
-           transition-all duration-150 font-ui text-sm sm:text-base active:scale-[0.98]
-           flex items-center justify-center gap-2 border bg-white shadow-sm;
+           transition-all duration-200 font-ui text-sm sm:text-base active:scale-[0.98]
+           flex items-center justify-center gap-2 border bg-white shadow-sm
+           hover:shadow-md hover:-translate-y-0.5;
     color: var(--ep-primary);
     border-color: var(--ep-border);
   }
@@ -160,11 +161,11 @@
     padding: 0 3px;
   }
 
-  /* Plain white card with thin border (replaces colored card variants for most cards) */
+  /* Plain white card with thin border + smooth hover lift */
   .card-plain {
     background-color: #FFFFFF;
-    border: 1.5px solid #E8E3DA;
-    @apply rounded-card p-5 sm:p-6 transition-all shadow-sm;
+    border: 1.5px solid #EAE6DC;
+    @apply rounded-card p-5 sm:p-6 transition-all duration-200 shadow-sm hover:shadow-md hover:border-[#08543F]/30;
   }
 
   /* Level badge variants */
