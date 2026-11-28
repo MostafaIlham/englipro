@@ -462,7 +462,9 @@ export default function NewspaperPage() {
               src={
                 article.cover_image.includes('ichef.bbci.co.uk')
                   ? article.cover_image.replace(/\/(240|320|400|480)\//, '/976/')
-                  : article.cover_image
+                  : article.cover_image.includes('i.guim.co.uk')
+                    ? article.cover_image.replace(/([?&])width=\d+/, '$1width=900')
+                    : article.cover_image
               }
               alt={article.title}
               className="w-full h-full object-cover object-top"

@@ -24,9 +24,11 @@ const TODAY = new Date().toLocaleDateString('en-GB', {
 
 function upgradeCoverUrl(url?: string | null): string | undefined {
   if (!url) return undefined
-  // Upgrade low-res BBC RSS thumbnails (e.g. /240/ or /320/) to crisp HD (/976/)
   if (url.includes('ichef.bbci.co.uk')) {
     return url.replace(/\/(240|320|400|480)\//, '/976/')
+  }
+  if (url.includes('i.guim.co.uk')) {
+    return url.replace(/([?&])width=\d+/, '$1width=900')
   }
   return url
 }

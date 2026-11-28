@@ -15,6 +15,9 @@ function upgradeCoverUrl(url?: string | null): string | undefined {
   if (url.includes('ichef.bbci.co.uk')) {
     return url.replace(/\/(240|320|400|480)\//, '/976/')
   }
+  if (url.includes('i.guim.co.uk')) {
+    return url.replace(/([?&])width=\d+/, '$1width=900')
+  }
   return url
 }
 
