@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, type MouseEvent } from 'react'
 import { findPhrasesInText, type PhraseEntry } from '../lib/phraseTagger'
 
 interface TappableTextProps {
@@ -37,43 +37,50 @@ export default function TappableText({
   const phraseMatches = useMemo(() => findPhrasesInText(text), [text])
   const tokens = useMemo(() => text.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [text], [text])
 
-  let isFirstWordHandled = false
-  let runningOffset = 0
-
-  const getWordClass = (token: string) => {
-    const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
-    if (selectedWord && clean === selectedWord.toLowerCase()) {
-      return 'word-tapped'
-    }
-    if (savedWords && savedWords.has(clean)) {
-      return 'word-saved'
-    }
-    return ''
+  // Single delegated click handler per paragraph (zero per-word closures on long book chapters)
+  const handleContainerClick = (e: MouseEvent<HTMLSpanElement>) => {
+    const target = (e.target as HTMLElement).closest('[data-word]') as HTMLElement | null
+    if (!target) return
+    const tappedWord = target.dataset.word
+    const offsetStr = target.dataset.offset
+    if (!tappedWord) return
+    const charOffset = offsetStr ? parseInt(offsetStr, 10) : 0
+    const sentence = extractSentenceAt(text, isNaN(charOffset) ? 0 : charOffset)
+    const phraseIdx = target.dataset.phraseIdx ? parseInt(target.dataset.phraseIdx, 10) : -1
+    const matchedPhrase = phraseIdx >= 0 ? phraseMatches[phraseIdx]?.entry || null : null
+    onWordTap(tappedWord, sentence, matchedPhrase)
   }
 
+  let isFirstWordHandled = false
+  let runningOffset = 0
+  const selectedLower = selectedWord?.toLowerCase() || ''
+
   return (
-    <span className={`inline ${className}`}>
+    <span className={`inline ${className}`} onClick={handleContainerClick}>
       {tokens.map((token, index) => {
         const tokenOffset = runningOffset
         runningOffset += token.length
 
         const isWord = /^[a-zA-Z0-9'-]+$/.test(token)
-        const phraseMatch = phraseMatches.find(m => tokenOffset >= m.start && tokenOffset < m.end)
+        const phraseIdx = phraseMatches.findIndex(m => tokenOffset >= m.start && tokenOffset < m.end)
+        const hasPhrase = phraseIdx !== -1
 
         if (!isWord) {
           return (
-            <span key={index} className={phraseMatch ? 'phrase-tagged' : undefined}>
+            <span key={index} className={hasPhrase ? 'phrase-tagged' : undefined}>
               {token}
             </span>
           )
         }
 
-        const underlineClass = getWordClass(token)
-        const phraseClass = phraseMatch ? 'phrase-tagged' : ''
-        const handleTap = () => {
-          const sentence = extractSentenceAt(text, tokenOffset)
-          onWordTap(token, sentence, phraseMatch?.entry || null)
-        }
+        const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
+        const underlineClass =
+          selectedLower && clean === selectedLower
+            ? 'word-tapped'
+            : savedWords?.has(clean)
+              ? 'word-saved'
+              : ''
+        const phraseClass = hasPhrase ? 'phrase-tagged' : ''
 
         if (isFirstParagraph && !isFirstWordHandled) {
           isFirstWordHandled = true
@@ -86,7 +93,9 @@ export default function TappableText({
                 {firstChar}
               </span>
               <span
-                onClick={handleTap}
+                data-word={token}
+                data-offset={tokenOffset}
+                data-phrase-idx={hasPhrase ? phraseIdx : undefined}
                 className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline px-0.5 ${underlineClass} ${phraseClass}`}
               >
                 {restOfWord}
@@ -98,7 +107,9 @@ export default function TappableText({
         return (
           <span
             key={index}
-            onClick={handleTap}
+            data-word={token}
+            data-offset={tokenOffset}
+            data-phrase-idx={hasPhrase ? phraseIdx : undefined}
             className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline px-0.5 ${underlineClass} ${phraseClass}`}
           >
             {token}

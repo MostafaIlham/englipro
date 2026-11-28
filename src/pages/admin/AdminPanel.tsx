@@ -2,15 +2,16 @@ import { useState, useEffect, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft, Upload, FileSpreadsheet, Calendar, Sparkles,
-  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText
+  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { DictionaryWord, WordOfTheDay } from '../../types'
 import Logo from '../../components/Logo'
 import AdminArticlesTab from './AdminArticlesTab'
+import AdminBookTab from './AdminBookTab'
 
-type AdminTab = 'csv' | 'wotd' | 'articles'
+type AdminTab = 'csv' | 'wotd' | 'articles' | 'books'
 
 interface ParsedCsvWord {
   word: string
@@ -307,38 +308,50 @@ export default function AdminPanel() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+      <div className="grid grid-cols-4 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
         <button
           onClick={() => setActiveTab('articles')}
-          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
-            activeTab === 'articles' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-all ${
+            activeTab === 'articles' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
-          <FileText size={15} />
-          <span>Articles & AI</span>
+          <FileText size={14} />
+          <span>Articles</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('books')}
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-all ${
+            activeTab === 'books' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <BookOpen size={14} />
+          <span>Books</span>
         </button>
         <button
           onClick={() => setActiveTab('csv')}
-          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
-            activeTab === 'csv' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-all ${
+            activeTab === 'csv' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
-          <FileSpreadsheet size={15} />
-          <span>CSV Words</span>
+          <FileSpreadsheet size={14} />
+          <span>CSV</span>
         </button>
         <button
           onClick={() => setActiveTab('wotd')}
-          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1.5 transition-all ${
-            activeTab === 'wotd' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-all ${
+            activeTab === 'wotd' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
           }`}
         >
-          <Sparkles size={15} />
-          <span>Word of Day</span>
+          <Sparkles size={14} />
+          <span>WOTD</span>
         </button>
       </div>
 
       {/* ── TAB 0: Articles & AI Importer ──────────────────────────────── */}
       {activeTab === 'articles' && <AdminArticlesTab />}
+
+      {/* ── TAB 0B: Books Auto-Chapter Uploader ────────────────────────── */}
+      {activeTab === 'books' && <AdminBookTab />}
 
       {/* ── TAB 1: CSV Import ──────────────────────────────────────────── */}
       {activeTab === 'csv' && (

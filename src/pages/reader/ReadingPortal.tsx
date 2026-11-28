@@ -352,6 +352,20 @@ export default function ReadingPortal() {
                         {coverageMap[art.id].matchPct}% Match · ~{coverageMap[art.id].newCount} new
                       </span>
                     )}
+                    {sec === 'story' && art.source && (() => {
+                      try {
+                        const raw = localStorage.getItem(`englipro_book_resume_${encodeURIComponent(art.source)}`)
+                        const parsed = raw ? JSON.parse(raw) : null
+                        if (parsed?.chapterId === art.id) {
+                          return (
+                            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#FFD466] text-[#11231D]">
+                              Resume · অধ্যায় {parsed.chapterIndex}/{parsed.totalChapters}
+                            </span>
+                          )
+                        }
+                      } catch {}
+                      return null
+                    })()}
                   </div>
                   <span className="text-xs text-slate-400 font-medium flex items-center gap-1">
                     <Calendar size={13} />

@@ -101,6 +101,9 @@ export default function NewspaperPage() {
   const [tapCount, setTapCount] = useState(0)
   const [prevTapCount, setPrevTapCount] = useState<number | null>(null)
 
+  // Book chapters state (for multi-chapter books in section === 'story')
+  const [bookChapters, setBookChapters] = useState<{ id: string; title: string; subtitle: string | null }[]>([])
+
   // Quick comprehension check state
   const [answers, setAnswers] = useState<Record<number, number>>({})
 
@@ -159,6 +162,35 @@ export default function NewspaperPage() {
 
           if (sentData) {
             setSentences(sentData as ArticleSentence[])
+          }
+
+          // Load sibling book chapters if this is a book/story with a book source
+          if (art.section === 'story' && art.source) {
+            const { data: chData } = await supabase
+              .from('articles')
+              .select('id, title, subtitle, published_at')
+              .eq('section', 'story')
+              .eq('source', art.source)
+              .eq('is_published', true)
+              .order('published_at', { ascending: true })
+
+            if (chData && chData.length > 0) {
+              setBookChapters(chData)
+              const idx = chData.findIndex(c => c.id === art.id)
+              localStorage.setItem(
+                `englipro_book_resume_${encodeURIComponent(art.source)}`,
+                JSON.stringify({
+                  chapterId: art.id,
+                  chapterIndex: idx >= 0 ? idx + 1 : 1,
+                  totalChapters: chData.length,
+                  chapterTitle: art.subtitle || art.title,
+                })
+              )
+            } else {
+              setBookChapters([])
+            }
+          } else {
+            setBookChapters([])
           }
         }
       } catch (err) {
@@ -228,6 +260,27 @@ export default function NewspaperPage() {
     }
     return Array.from(matched)
   }, [savedWords, paragraphs])
+
+  // New words count for chapter/article header ("এ অধ্যায়ে নতুন শব্দ: Xটি")
+  const chapterNewWordCount = useMemo(() => {
+    if (paragraphs.length === 0) return 0
+    const tokens = paragraphs.join(' ').toLowerCase().match(/\b[a-z]{5,}\b/g) || []
+    const uniqueUnknown = new Set<string>()
+    for (const t of tokens) {
+      if (!savedWords.has(t)) uniqueUnknown.add(t)
+    }
+    return uniqueUnknown.size
+  }, [paragraphs, savedWords])
+
+  const currentChapterIdx = useMemo(
+    () => (article ? bookChapters.findIndex(c => c.id === article.id) : -1),
+    [bookChapters, article]
+  )
+  const prevChapter = currentChapterIdx > 0 ? bookChapters[currentChapterIdx - 1] : null
+  const nextChapter =
+    currentChapterIdx >= 0 && currentChapterIdx + 1 < bookChapters.length
+      ? bookChapters[currentChapterIdx + 1]
+      : null
 
   const quickQuestions = useMemo(
     () => (article ? buildQuickQuestions(article.title, paragraphs) : []),
@@ -422,7 +475,32 @@ export default function NewspaperPage() {
               আগের বার {prevTapCount}টা ট্যাপ · এবার {tapCount}টা
             </span>
           )}
+
+          {article.section === 'story' && chapterNewWordCount > 0 && (
+            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#EEF8D6] text-[#11231D]">
+              এ অধ্যায়ে নতুন শব্দ: ~{chapterNewWordCount}টি
+            </span>
+          )}
         </div>
+
+        {/* Multi-Chapter Switcher Pills */}
+        {bookChapters.length > 1 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+            {bookChapters.map((ch, idx) => (
+              <Link
+                key={ch.id}
+                to={`/article/${ch.id}`}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold shrink-0 border transition-all ${
+                  ch.id === article.id
+                    ? 'bg-[#08543F] text-white border-[#08543F]'
+                    : 'bg-white text-slate-600 border-[#EAE6DC] hover:border-[#08543F]'
+                }`}
+              >
+                অধ্যায় {idx + 1}
+              </Link>
+            ))}
+          </div>
+        )}
 
         <h1 className="font-serif text-[26px] sm:text-[32px] font-bold text-[#11231D] leading-[1.22] tracking-tight">
           {article.title}
@@ -565,6 +643,33 @@ export default function NewspaperPage() {
           </div>
         )}
       </article>
+
+      {/* ── Next / Previous Chapter Navigation ─────────────────────────── */}
+      {bookChapters.length > 1 && (
+        <div className="mt-8 flex items-center justify-between gap-3">
+          {prevChapter ? (
+            <Link
+              to={`/article/${prevChapter.id}`}
+              className="px-4 py-3 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] text-xs font-extrabold text-[#11231D] inline-flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <ChevronLeft size={15} />
+              <span>আগের অধ্যায়</span>
+            </Link>
+          ) : (
+            <div />
+          )}
+
+          {nextChapter && (
+            <Link
+              to={`/article/${nextChapter.id}`}
+              className="px-5 py-3 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-xs font-extrabold text-[#11231D] inline-flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <span>পরের অধ্যায় (Next Chapter)</span>
+              <ChevronRight size={15} />
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* ── Post-Reading Comprehension Quick Check (2-3 questions) ──────── */}
       {quickQuestions.length > 0 && (
