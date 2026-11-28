@@ -516,8 +516,6 @@ export default function WordPopup({
     }
   }
 
-  if (!isOpen) return null
-
   const sentenceChunks = useMemo(
     () => (contextSentence ? chunkEnglishSentence(contextSentence) : []),
     [contextSentence]
@@ -527,6 +525,9 @@ export default function WordPopup({
     () => (wordData?.id ? getWordStability(wordData.id) : 0),
     [wordData?.id]
   )
+
+  if (!isOpen) return null
+
   const shouldBlurBangla =
     wordStability >= 14 &&
     !revealBlurredBangla &&
