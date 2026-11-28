@@ -147,39 +147,39 @@ export default function ProgressPage() {
         <>
           {/* 4 Summary Metric Cards */}
           <div className="grid grid-cols-2 gap-3">
-            <div className="card-plain !p-4 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0A5C46]">
+            <div className="bg-[#DCF69A] rounded-[24px] p-4 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#11231D]">
                 <CheckCircle2 size={15} />
-                <span>শেখা শব্দ</span>
+                <span>ভালো করে জানা (Box 5)</span>
               </div>
-              <p className="font-display text-3xl font-black text-[#0B2A22]">{learnedCount}</p>
-              <p className="text-[11px] text-slate-500">লক্ষ্য: {profile?.daily_goal || 10}টি/সেট</p>
+              <p className="font-display text-3xl font-extrabold text-[#11231D]">{boxCounts[5] || 0}</p>
+              <p className="text-[11px] text-[#11231D]/75">মোট {learnedCount}টি শব্দ শেখা হয়েছে</p>
             </div>
 
-            <div className="card-plain !p-4 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0A5C46]">
+            <div className="card-plain !p-4 !rounded-[24px] space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#08543F]">
                 <BookMarked size={15} />
                 <span>সংরক্ষিত শব্দ</span>
               </div>
-              <p className="font-display text-3xl font-black text-[#0B2A22]">{savedCount}</p>
+              <p className="font-display text-3xl font-extrabold text-[#11231D]">{savedCount}</p>
               <p className="text-[11px] text-slate-500">My Words ফোল্ডার</p>
             </div>
 
-            <div className="card-plain !p-4 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700">
+            <div className="bg-[#FFD466] rounded-[24px] p-4 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#11231D]">
                 <Zap size={15} />
                 <span>আজকের রিভিশন</span>
               </div>
-              <p className="font-display text-3xl font-black text-[#0B2A22]">{dueTodayCount}</p>
-              <p className="text-[11px] text-slate-500">Leitner রিভিশন বাকি</p>
+              <p className="font-display text-3xl font-extrabold text-[#11231D]">{dueTodayCount}</p>
+              <p className="text-[11px] text-[#11231D]/75">সপ্তাহে ১–২ দিন বিরতি মাফ</p>
             </div>
 
-            <div className="card-plain !p-4 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[#0A5C46]">
+            <div className="card-plain !p-4 !rounded-[24px] space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#08543F]">
                 <Trophy size={15} />
                 <span>কুইজ গড় স্কোর</span>
               </div>
-              <p className="font-display text-3xl font-black text-[#0B2A22]">{avgScore}%</p>
+              <p className="font-display text-3xl font-extrabold text-[#11231D]">{avgScore}%</p>
               <p className="text-[11px] text-slate-500">মোট {sessions.length}টি কুইজ</p>
             </div>
           </div>

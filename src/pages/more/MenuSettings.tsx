@@ -16,6 +16,9 @@ export default function MenuSettings() {
   const [difficulty, setDifficulty] = useState<'basic' | 'bcs' | 'advanced'>('bcs')
   const [saving, setSaving] = useState(false)
   const [savedMsg, setSavedMsg] = useState(false)
+  const [guessFirst, setGuessFirst] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? localStorage.getItem('englipro_guess_first') !== 'false' : true
+  )
 
   // Browser notification state
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -207,6 +210,31 @@ export default function MenuSettings() {
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Guess-First Gloss Toggle */}
+          <div className="flex items-center justify-between gap-3 p-3 rounded-2xl bg-[#FAF9F5] border border-[#EAE6DC]">
+            <div>
+              <p className="text-xs font-bold text-[#11231D]">আগে অনুমান, তারপর অর্থ (Guess-First)</p>
+              <p className="text-[11px] text-slate-500">রিডারে শব্দে ট্যাপ করলে আগে ৩টা বাংলা অপশন দেখাবে</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !guessFirst
+                setGuessFirst(next)
+                localStorage.setItem('englipro_guess_first', String(next))
+              }}
+              className={`w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${
+                guessFirst ? 'bg-[#08543F]' : 'bg-slate-300'
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  guessFirst ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
           </div>
 
           {savedMsg && (

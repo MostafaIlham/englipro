@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import {
   ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
   Sparkles, Lock, Unlock, Loader2, LogIn, Bookmark, BookmarkCheck,
-  BookOpen, Check, RefreshCw
+  BookOpen, Check, X
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -46,6 +46,10 @@ export default function DailyWords() {
   const [flashIndex, setFlashIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
   const [updatingCard, setUpdatingCard] = useState(false)
+  const [dragStartX, setDragStartX] = useState<number | null>(null)
+  const [dragX, setDragX] = useState(0)
+  const [typedAnswer, setTypedAnswer] = useState('')
+  const [typedFeedback, setTypedFeedback] = useState<'idle' | 'correct' | 'hint'>('idle')
 
   // Learned filter
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
@@ -167,10 +171,13 @@ export default function DailyWords() {
     setFlashcardQueue(items)
     setFlashIndex(0)
     setIsFlipped(false)
+    setDragX(0)
+    setTypedAnswer('')
+    setTypedFeedback('idle')
   }
 
   const handleFlashcardResult = async (gotIt: boolean) => {
-    if (!user || !flashcardQueue) return
+    if (!user || !flashcardQueue || updatingCard) return
     const current = flashcardQueue[flashIndex]
     if (!current) return
 
@@ -214,9 +221,13 @@ export default function DailyWords() {
       if (flashIndex + 1 < flashcardQueue.length) {
         setFlashIndex(flashIndex + 1)
         setIsFlipped(false)
+        setDragX(0)
+        setTypedAnswer('')
+        setTypedFeedback('idle')
       } else {
         setFlashcardQueue(null)
         setIsFlipped(false)
+        setDragX(0)
       }
     } catch (err) {
       console.error('Error updating flashcard:', err)
@@ -270,130 +281,231 @@ export default function DailyWords() {
     )
   }
 
-  // ── Active Flashcard Session View ───────────────────────────────────
+  // ── Active Flashcard Session View (Screen 4 Swipeable Deck) ──────────
   if (flashcardQueue && flashcardQueue[flashIndex]?.word) {
     const item = flashcardQueue[flashIndex]
     const w = item.word!
+    const box = item.leitner_box || 1
+    const hasCloze = Boolean(w.example_en && new RegExp(`\\b${w.word}\\b`, 'i').test(w.example_en))
+    const isTypingBox = box === 5
+    const maskedBlank = `${w.word.charAt(0)}${'_'.repeat(Math.max(4, w.word.length - 1))}`
+    const clozeSentence = hasCloze && w.example_en
+      ? w.example_en.replace(new RegExp(`\\b${w.word}\\b`, 'gi'), maskedBlank)
+      : null
+
+    const modeBadge = isTypingBox
+      ? `Box ${box} · টাইপ করে মনে করুন`
+      : clozeSentence
+        ? `Box ${box} · শূন্যস্থান পূরণ`
+        : `Box ${box} · ফ্ল্যাশকার্ড`
+
+    const swipeStamp = dragX > 35 ? 'জানি' : dragX < -35 ? 'আবার' : null
 
     return (
-      <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
-        <div className="flex items-center justify-between pb-2 border-b border-slate-200">
+      <div className="max-w-md mx-auto px-4 pt-4 pb-24 space-y-6 animate-fade-in">
+        {/* Top Close + Progress Bar + Counter */}
+        <div className="flex items-center gap-3">
           <button
             onClick={() => setFlashcardQueue(null)}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]"
+            className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#11231D] shrink-0"
+            aria-label="Close"
           >
-            <ArrowLeft size={16} />
-            <span>তালিকায় ফিরুন</span>
+            <X size={18} />
           </button>
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-[#0A5C46] border border-emerald-200">
-            কার্ড {flashIndex + 1} / {flashcardQueue.length}
+          <div className="flex-1 h-2 rounded-full bg-[#EAE6DC] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#08543F] transition-all duration-300"
+              style={{ width: `${((flashIndex + 1) / flashcardQueue.length) * 100}%` }}
+            />
+          </div>
+          <span className="text-xs font-extrabold text-[#11231D] shrink-0">
+            {flashIndex + 1}/{flashcardQueue.length}
           </span>
         </div>
 
-        {/* Progress Bar */}
-        <div className="progress-track">
+        {/* Stacked Swipeable Card Deck */}
+        <div className="relative pt-2 pb-2">
+          {/* Background stacked card */}
+          {flashIndex + 1 < flashcardQueue.length && (
+            <div className="absolute inset-x-3 top-4 bottom-0 rounded-[28px] bg-white/70 border border-[#EAE6DC] rotate-[2deg] pointer-events-none" />
+          )}
+
           <div
-            className="progress-fill"
-            style={{ width: `${((flashIndex + 1) / flashcardQueue.length) * 100}%` }}
-          />
+            onPointerDown={e => {
+              if ((e.target as HTMLElement).closest('input,button')) return
+              setDragStartX(e.clientX)
+            }}
+            onPointerMove={e => {
+              if (dragStartX === null) return
+              setDragX(e.clientX - dragStartX)
+            }}
+            onPointerUp={() => {
+              if (dragStartX === null) return
+              if (dragX > 80) {
+                handleFlashcardResult(true)
+              } else if (dragX < -80) {
+                handleFlashcardResult(false)
+              } else if (Math.abs(dragX) < 8) {
+                setIsFlipped(f => !f)
+              }
+              setDragStartX(null)
+              setDragX(0)
+            }}
+            onPointerCancel={() => {
+              setDragStartX(null)
+              setDragX(0)
+            }}
+            style={{
+              transform: `translateX(${dragX}px) rotate(${dragX * 0.04}deg)`,
+              transition: dragStartX === null ? 'transform 0.22s ease-out' : 'none',
+            }}
+            className="relative bg-white rounded-[28px] border border-[#EAE6DC] shadow-[0_14px_34px_rgba(17,35,29,0.08)] min-h-[340px] p-6 flex flex-col justify-between select-none touch-pan-y cursor-pointer"
+          >
+            {/* Top Badge + Stamp */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#EEF8D6] text-[#11231D]">
+                {modeBadge}
+              </span>
+              {swipeStamp ? (
+                <span
+                  className={`px-3 py-1 rounded-lg text-xs font-extrabold border-2 ${
+                    swipeStamp === 'জানি'
+                      ? 'border-[#08543F] text-[#08543F] bg-[#E8F5EE]'
+                      : 'border-[#E13838] text-[#E13838] bg-red-50'
+                  }`}
+                >
+                  {swipeStamp}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation()
+                    playAudio(w.word)
+                  }}
+                  className="w-9 h-9 rounded-full bg-[#DCF69A] text-[#11231D] flex items-center justify-center"
+                  title="উচ্চারণ শুনুন"
+                >
+                  <Volume2 size={16} />
+                </button>
+              )}
+            </div>
+
+            {/* Card Center */}
+            <div className="my-5 space-y-4">
+              {!isFlipped ? (
+                isTypingBox ? (
+                  <div className="space-y-4">
+                    <p className="text-xs font-bold text-slate-400">বাংলা অর্থ দেখে ইংরেজি শব্দ লিখুন</p>
+                    <p className="bn text-2xl font-extrabold text-[#11231D]">"{w.bangla_meaning}"</p>
+                    <input
+                      type="text"
+                      value={typedAnswer}
+                      onChange={e => setTypedAnswer(e.target.value)}
+                      onClick={e => e.stopPropagation()}
+                      placeholder="Type English word..."
+                      className="w-full px-4 py-3 rounded-2xl border border-[#EAE6DC] bg-[#FAF9F5] text-base font-bold text-[#11231D] focus:outline-none focus:border-[#08543F]"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation()
+                          if (typedAnswer.trim().toLowerCase() === w.word.toLowerCase()) {
+                            setTypedFeedback('correct')
+                            setIsFlipped(true)
+                          } else {
+                            setTypedFeedback('hint')
+                          }
+                        }}
+                        className="px-4 py-2 rounded-full bg-[#08543F] text-white text-xs font-bold"
+                      >
+                        যাচাই করুন
+                      </button>
+                      {typedFeedback === 'hint' && (
+                        <span className="text-xs font-bold text-amber-700">
+                          ইঙ্গিত: "{w.word.charAt(0).toUpperCase()}..." ({w.word.length} অক্ষর)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : clozeSentence ? (
+                  <div className="space-y-4">
+                    <p className="font-display text-[22px] font-extrabold text-[#11231D] leading-snug">
+                      {clozeSentence}
+                    </p>
+                    {box <= 2 && (
+                      <p className="text-xs text-slate-500 font-medium">
+                        ইঙ্গিত: বাংলা অর্থ "{w.bangla_meaning}"
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-center space-y-2 py-4">
+                    <h2 className="font-display text-4xl font-extrabold text-[#11231D] tracking-tight">
+                      {w.word}
+                    </h2>
+                    {w.phonetic && <p className="text-xs text-slate-400">{w.phonetic}</p>}
+                  </div>
+                )
+              ) : (
+                <div className="space-y-3 animate-fade-in">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="font-display text-3xl font-extrabold text-[#11231D]">{w.word}</h2>
+                    {w.part_of_speech && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#08543F] text-white">
+                        {w.part_of_speech}
+                      </span>
+                    )}
+                  </div>
+                  <div className="p-3.5 rounded-2xl bg-[#EEF8D6]">
+                    <p className="bn text-lg font-extrabold text-[#11231D]">{w.bangla_meaning}</p>
+                  </div>
+                  {w.example_en && (
+                    <p className="text-xs text-slate-600 leading-relaxed italic">"{w.example_en}"</p>
+                  )}
+                  {box >= 4 && w.example_bn && (
+                    <p className="text-xs text-[#08543F] font-semibold">{w.example_bn}</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <p className="text-center text-[11px] font-semibold text-slate-400">
+              {isFlipped ? 'আবার ফ্লিপ করতে ট্যাপ করুন' : 'উল্টাতে ট্যাপ করুন'}
+            </p>
+          </div>
         </div>
 
-        {/* Flashcard */}
-        <div
-          onClick={() => !isFlipped && setIsFlipped(true)}
-          className={`card-plain min-h-[320px] flex flex-col justify-between p-6 sm:p-8 transition-all ${
-            !isFlipped ? 'cursor-pointer hover:border-[#0A5C46]' : ''
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <DifficultyBadge difficulty={w.difficulty} />
-              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                Box {item.leitner_box} · {LEITNER_INTERVAL_DAYS[item.leitner_box]}d
-              </span>
-            </div>
-            {w.part_of_speech && (
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#0A5C46] text-white">
-                {w.part_of_speech}
-              </span>
-            )}
+        {/* Circular Red X ("আবার") and Dark Emerald Check ("জানি") */}
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-center gap-8">
+            <button
+              onClick={() => handleFlashcardResult(false)}
+              disabled={updatingCard}
+              className="flex flex-col items-center gap-1.5 group"
+            >
+              <div className="w-16 h-16 rounded-full bg-[#E13838] hover:bg-[#c82d2d] text-white shadow-lg flex items-center justify-center transition-transform group-active:scale-90">
+                <X size={28} strokeWidth={2.8} />
+              </div>
+              <span className="text-xs font-extrabold text-[#11231D]">আবার</span>
+            </button>
+
+            <button
+              onClick={() => handleFlashcardResult(true)}
+              disabled={updatingCard}
+              className="flex flex-col items-center gap-1.5 group"
+            >
+              <div className="w-16 h-16 rounded-full bg-[#08543F] hover:bg-[#064030] text-white shadow-lg flex items-center justify-center transition-transform group-active:scale-90">
+                <Check size={28} strokeWidth={2.8} />
+              </div>
+              <span className="text-xs font-extrabold text-[#11231D]">জানি</span>
+            </button>
           </div>
 
-          <div className="text-center my-6 space-y-3">
-            <div className="flex items-center justify-center gap-3">
-              <h2 className="font-display text-4xl font-black text-[#0B2A22] tracking-tight">
-                {w.word}
-              </h2>
-              <button
-                type="button"
-                onClick={e => {
-                  e.stopPropagation()
-                  playAudio(w.word)
-                }}
-                className="p-2 rounded-xl bg-emerald-50 text-[#0A5C46] border border-emerald-200 hover:bg-emerald-100"
-              >
-                <Volume2 size={18} />
-              </button>
-            </div>
-            {w.phonetic && <p className="text-sm text-slate-500">{w.phonetic}</p>}
-
-            {!isFlipped ? (
-              <div className="pt-8">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0A5C46] bg-emerald-50 border border-emerald-200 px-4 py-2 rounded-full">
-                  <RotateCcw size={14} />
-                  <span>অর্থ দেখতে কার্ডে ট্যাপ করুন</span>
-                </span>
-              </div>
-            ) : (
-              <div className="pt-4 space-y-4 text-left animate-fade-in">
-                <div className="p-4 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
-                  <p className="text-[11px] font-bold text-[#0A5C46] uppercase mb-0.5">বাংলা অর্থ:</p>
-                  <p className="bn text-xl font-bold text-[#0B2A22]">{w.bangla_meaning}</p>
-                </div>
-
-                {w.example_en && (
-                  <div className="space-y-1">
-                    <p className="font-body text-sm text-slate-700 italic border-l-2 border-[#0A5C46] pl-3">
-                      "{w.example_en}"
-                    </p>
-                    {w.example_bn && <p className="bn-sm text-slate-600 pl-3 !text-xs">{w.example_bn}</p>}
-                  </div>
-                )}
-
-                {w.synonyms && w.synonyms.length > 0 && (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-xs font-bold text-slate-500">Synonyms:</span>
-                    {w.synonyms.map(s => (
-                      <span key={s} className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                        {s}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {isFlipped && (
-            <div className="grid grid-cols-2 gap-3 pt-4 border-t border-slate-100">
-              <button
-                onClick={() => handleFlashcardResult(false)}
-                disabled={updatingCard}
-                className="py-3 px-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-amber-100 transition-colors"
-              >
-                <RefreshCw size={15} />
-                <span>আবার দেখব (Box 1)</span>
-              </button>
-              <button
-                onClick={() => handleFlashcardResult(true)}
-                disabled={updatingCard}
-                className="py-3 px-4 rounded-xl bg-[#0A5C46] text-white font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-[#084837] transition-colors"
-              >
-                <CheckCircle2 size={15} />
-                <span>মনে আছে (Got it!)</span>
-              </button>
-            </div>
-          )}
+          <p className="text-center text-[11px] text-slate-400 font-medium">
+            বাঁয়ে সোয়াইপ = আবার · ডানে সোয়াইপ = জানি
+          </p>
         </div>
       </div>
     )

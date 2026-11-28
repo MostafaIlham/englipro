@@ -1,9 +1,20 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { 
-  ArrowLeft, BookOpen, Layers, EyeOff, 
-  Calendar, User, 
-  ChevronRight, Loader2, Share2, Check
+import {
+  ChevronLeft,
+  BookOpen,
+  Layers,
+  EyeOff,
+  ChevronRight,
+  Loader2,
+  Share2,
+  Check,
+  Volume2,
+  Square,
+  Sparkles,
+  RotateCcw,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -11,41 +22,113 @@ import { cleanArticleText } from '../../lib/cleanArticleText'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
-import Logo from '../../components/Logo'
 
 type ReadingMode = 'paragraph' | 'sentence' | 'tap_only'
 type FontSize = 'sm' | 'base' | 'lg'
 
+interface QuickQuestion {
+  question: string
+  options: string[]
+  correctIndex: number
+}
+
+function buildQuickQuestions(title: string, paragraphs: string[]): QuickQuestion[] {
+  const cleanParas = paragraphs.filter(p => p.trim().length > 40)
+  if (cleanParas.length === 0) return []
+
+  const firstSentence = cleanParas[0].split(/(?<=[.!?])\s+/)[0]?.trim() || title
+  const words = cleanParas.join(' ').match(/\b[a-zA-Z]{6,}\b/g) || []
+  const uniqueLong = Array.from(new Set(words.map(w => w.toLowerCase())))
+    .filter(w => !['about', 'there', 'which', 'their', 'would', 'should', 'could', 'other'].includes(w))
+
+  const questions: QuickQuestion[] = [
+    {
+      question: 'এই আর্টিকেলটির মূল বিষয়বস্তু কোনটি?',
+      options: [
+        title.length > 65 ? title.slice(0, 62) + '...' : title,
+        'Purely fictional entertainment with no real-world context',
+        'A technical manual on computer hardware repair',
+      ],
+      correctIndex: 0,
+    },
+  ]
+
+  if (uniqueLong.length >= 3) {
+    const target = uniqueLong[0]
+    const snippet = firstSentence.length > 80 ? firstSentence.slice(0, 78) + '...' : firstSentence
+    questions.push({
+      question: `নিচের কোন শব্দটি এই লেখার প্রথম অংশে ("${snippet}") ব্যবহৃত হয়েছে?`,
+      options: [
+        uniqueLong[1] || 'nevertheless',
+        target,
+        'photosynthesis',
+      ],
+      correctIndex: 1,
+    })
+  }
+
+  return questions
+}
+
 export default function NewspaperPage() {
   const { id } = useParams<{ id: string }>()
   const { user } = useAuth()
-  
+
   const [article, setArticle] = useState<Article | null>(null)
   const [sentences, setSentences] = useState<ArticleSentence[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Reading preferences (default: clean English-only newspaper view)
+  // Reader controls
   const [readingMode, setReadingMode] = useState<ReadingMode>('tap_only')
   const [fontSize, setFontSize] = useState<FontSize>('base')
+  const [showAaMenu, setShowAaMenu] = useState(false)
+  const [scrollProgress, setScrollProgress] = useState(0)
+
+  // Audio playback for article
+  const [isSpeaking, setIsSpeaking] = useState(false)
 
   // Word Popup state
   const [selectedWord, setSelectedWord] = useState<string | null>(null)
   const [selectedSentence, setSelectedSentence] = useState<string | null>(null)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
-  // Track saved words for green dotted underline
+
+  // Track saved words & session taps (for re-read tracker)
   const [savedWords, setSavedWords] = useState<Set<string>>(new Set())
+  const [sessionSavedCount, setSessionSavedCount] = useState(0)
+  const [tapCount, setTapCount] = useState(0)
+  const [prevTapCount, setPrevTapCount] = useState<number | null>(null)
+
+  // Quick comprehension check state
+  const [answers, setAnswers] = useState<Record<number, number>>({})
+
+  useEffect(() => {
+    const onScroll = () => {
+      const doc = document.documentElement
+      const total = doc.scrollHeight - doc.clientHeight
+      setScrollProgress(total > 0 ? Math.min(100, Math.round((window.scrollY / total) * 100)) : 0)
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+    }
+  }, [])
 
   useEffect(() => {
     async function fetchArticle() {
       setLoading(true)
+      setTapCount(0)
+      setAnswers({})
       try {
         let query = supabase.from('articles').select('*')
 
         if (id && id !== 'today') {
           query = query.eq('id', id)
         } else {
-          // Latest published article
           query = query
             .eq('is_published', true)
             .order('published_at', { ascending: false })
@@ -58,7 +141,14 @@ export default function NewspaperPage() {
         if (art) {
           setArticle(art as Article)
 
-          // Fetch sentences for sentence-by-sentence mode
+          // Re-read tracker from localStorage
+          const key = `englipro_taps_${art.id}`
+          const stored = localStorage.getItem(key)
+          if (stored !== null) {
+            const parsed = parseInt(stored, 10)
+            if (!isNaN(parsed) && parsed > 0) setPrevTapCount(parsed)
+          }
+
           const { data: sentData } = await supabase
             .from('article_sentences')
             .select('*')
@@ -79,7 +169,7 @@ export default function NewspaperPage() {
     fetchArticle()
   }, [id])
 
-  // Load user's saved words for green dotted underline
+  // Load user's saved words for lime highlight + word recycling
   useEffect(() => {
     if (!user) {
       setSavedWords(new Set())
@@ -109,19 +199,78 @@ export default function NewspaperPage() {
     loadSavedWords()
   }, [user])
 
+  const paragraphs = useMemo(
+    () =>
+      article?.body_md
+        ? cleanArticleText(article.body_md).split(/\n\s*\n/).filter(p => p.trim().length > 0)
+        : [],
+    [article?.body_md]
+  )
+
+  const banglaParagraphs = useMemo(
+    () =>
+      article?.bangla_body
+        ? article.bangla_body.split(/\n\s*\n/).filter(p => p.trim().length > 0)
+        : [],
+    [article?.bangla_body]
+  )
+
+  // Word Recycling: find which of the user's saved words appear in this article
+  const recycledWords = useMemo(() => {
+    if (savedWords.size === 0 || paragraphs.length === 0) return []
+    const tokens = paragraphs.join(' ').toLowerCase().match(/\b[a-z]{3,}\b/g) || []
+    const matched = new Set<string>()
+    for (const t of tokens) {
+      if (savedWords.has(t)) matched.add(t)
+      if (matched.size >= 6) break
+    }
+    return Array.from(matched)
+  }, [savedWords, paragraphs])
+
+  const quickQuestions = useMemo(
+    () => (article ? buildQuickQuestions(article.title, paragraphs) : []),
+    [article, paragraphs]
+  )
+
   const handleWordTap = (word: string, contextSentence?: string) => {
     setSelectedWord(word)
     setSelectedSentence(contextSentence || null)
     setIsPopupOpen(true)
+
+    const nextTaps = tapCount + 1
+    setTapCount(nextTaps)
+    if (article?.id) {
+      localStorage.setItem(`englipro_taps_${article.id}`, String(nextTaps))
+    }
+  }
+
+  const toggleArticleAudio = () => {
+    if (!('speechSynthesis' in window)) return
+    if (isSpeaking) {
+      window.speechSynthesis.cancel()
+      setIsSpeaking(false)
+      return
+    }
+    const fullText = [article?.title, ...paragraphs].filter(Boolean).join('. ')
+    window.speechSynthesis.cancel()
+    const utterance = new SpeechSynthesisUtterance(fullText)
+    utterance.lang = 'en-US'
+    utterance.rate = 0.92
+    utterance.onend = () => setIsSpeaking(false)
+    utterance.onerror = () => setIsSpeaking(false)
+    setIsSpeaking(true)
+    window.speechSynthesis.speak(utterance)
   }
 
   const handleShare = () => {
     if (navigator.share && article) {
-      navigator.share({
-        title: article.title,
-        text: 'EngliPro-তে আজকের সম্পাদকীয় পড়ুন এবং নতুন ইংরেজি শব্দ শিখুন!',
-        url: window.location.href,
-      }).catch(() => {})
+      navigator
+        .share({
+          title: article.title,
+          text: 'EngliPro-তে আজকের আর্টিকেলটি পড়ুন এবং নতুন ইংরেজি শব্দ শিখুন!',
+          url: window.location.href,
+        })
+        .catch(() => {})
     } else {
       navigator.clipboard.writeText(window.location.href)
       setCopied(true)
@@ -129,216 +278,204 @@ export default function NewspaperPage() {
     }
   }
 
-  // Split markdown body into paragraphs (cleaning any leaked JS artifacts)
-  const paragraphs = article?.body_md 
-    ? cleanArticleText(article.body_md).split(/\n\s*\n/).filter(p => p.trim().length > 0)
-    : []
-
-  const banglaParagraphs = article?.bangla_body 
-    ? article.bangla_body.split(/\n\s*\n/).filter(p => p.trim().length > 0)
-    : []
-
-  // Dynamic font sizing (anchored at 18px per design spec)
   const textSizeClass = {
-    sm:   'text-[16px] leading-[1.75]',
-    base: 'text-[18px] leading-[1.85]',
-    lg:   'text-[20px] leading-[1.9]',
+    sm: 'text-[17px] leading-[1.78]',
+    base: 'text-[19px] leading-[1.85]',
+    lg: 'text-[21px] leading-[1.9]',
   }[fontSize]
 
   if (loading) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-20 text-center font-ui">
-        <Loader2 size={36} className="animate-spin text-[#0A5C46] mx-auto mb-3" />
-        <p className="text-slate-600 text-sm">পত্রিকার পাতা খোলা হচ্ছে...</p>
+      <div className="max-w-xl mx-auto px-4 py-24 text-center">
+        <Loader2 size={32} className="animate-spin text-[#08543F] mx-auto mb-3" />
+        <p className="text-slate-600 text-sm">আর্টিকেল খোলা হচ্ছে...</p>
       </div>
     )
   }
 
   if (!article) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16 text-center font-ui">
-        <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto mb-4">
-          <BookOpen size={28} />
+      <div className="max-w-md mx-auto px-4 py-16 text-center">
+        <div className="w-14 h-14 rounded-2xl bg-[#DCF69A] text-[#11231D] flex items-center justify-center mx-auto mb-4">
+          <BookOpen size={26} />
         </div>
-        <h2 className="font-display text-2xl font-bold text-[#0B2A22]">
+        <h2 className="font-display text-2xl font-extrabold text-[#11231D]">
           আর্টিকেলটি পাওয়া যায়নি
         </h2>
         <p className="text-sm text-slate-600 mt-2">
-          হয়তো এই পত্রিকাটি এখনও প্রকাশিত হয়নি অথবা লিঙ্কটি সঠিক নয়।
+          হয়তো এই লেখাটি এখনও প্রকাশিত হয়নি অথবা লিঙ্কটি সঠিক নয়।
         </p>
-        <Link to="/" className="btn-primary inline-flex mt-5 text-sm py-2 px-5">
+        <Link to="/" className="btn-primary inline-flex mt-5 text-sm py-2.5 px-6 rounded-full">
           হোম পেজে ফিরুন
         </Link>
       </div>
     )
   }
 
-  return (
-    <div className="max-w-2xl mx-auto px-4 py-5 animate-fade-in font-ui">
+  const savedInArticleCount = Math.max(recycledWords.length, sessionSavedCount)
 
-      {/* ── Top Navigation Bar ──────────────────────────────────────────── */}
-      <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
-        <Link 
-          to="/" 
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46] transition-colors"
+  return (
+    <div className="max-w-xl mx-auto px-4 pt-3 pb-28 animate-fade-in">
+      {/* ── Top Reading Progress Bar ────────────────────────────────────── */}
+      <div className="fixed top-0 left-0 right-0 h-1 bg-[#EAE6DC] z-50">
+        <div
+          className="h-full bg-[#08543F] transition-all duration-150"
+          style={{ width: `${scrollProgress}%` }}
+        />
+      </div>
+
+      {/* ── Minimal Floating Top Controls ───────────────────────────────── */}
+      <div className="flex items-center justify-between py-2 mb-4 relative">
+        <Link
+          to="/"
+          className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#11231D] hover:border-[#08543F] transition-colors"
+          aria-label="Back"
         >
-          <ArrowLeft size={16} />
-          <span>হোম (Home)</span>
+          <ChevronLeft size={20} />
         </Link>
 
         <div className="flex items-center gap-2">
-          {/* Font size switcher */}
-          <div className="flex items-center bg-white border border-slate-200 rounded-lg p-0.5 text-xs font-bold text-slate-600">
-            <button
-              onClick={() => setFontSize('sm')}
-              className={`px-2 py-1 rounded ${fontSize === 'sm' ? 'bg-[#ECFDF5] text-[#0A5C46]' : 'hover:bg-slate-50'}`}
-              title="ছোট টেক্সট"
-            >
-              A-
-            </button>
-            <button
-              onClick={() => setFontSize('base')}
-              className={`px-2 py-1 rounded ${fontSize === 'base' ? 'bg-[#ECFDF5] text-[#0A5C46]' : 'hover:bg-slate-50'}`}
-              title="স্বাভাবিক টেক্সট"
-            >
-              A
-            </button>
-            <button
-              onClick={() => setFontSize('lg')}
-              className={`px-2 py-1 rounded ${fontSize === 'lg' ? 'bg-[#ECFDF5] text-[#0A5C46]' : 'hover:bg-slate-50'}`}
-              title="বড় টেক্সট"
-            >
-              A+
-            </button>
-          </div>
-
-          {/* Share button */}
+          <button
+            onClick={() => setShowAaMenu(v => !v)}
+            className="px-3.5 py-2 rounded-full bg-white border border-[#EAE6DC] shadow-sm text-xs font-extrabold text-[#11231D] hover:border-[#08543F] transition-colors"
+          >
+            Aa
+          </button>
           <button
             onClick={handleShare}
-            className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:text-[#0A5C46] shadow-sm transition-colors"
+            className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-slate-600 hover:text-[#08543F] transition-colors"
             title="শেয়ার করুন"
           >
-            {copied ? <Check size={16} className="text-emerald-600" /> : <Share2 size={16} />}
+            {copied ? <Check size={16} className="text-[#08543F]" /> : <Share2 size={16} />}
           </button>
         </div>
+
+        {/* Aa Popover Menu */}
+        {showAaMenu && (
+          <div className="absolute right-0 top-14 z-40 w-64 bg-white rounded-2xl border border-[#EAE6DC] shadow-xl p-4 space-y-3 animate-fade-in">
+            <div>
+              <p className="text-[11px] font-bold text-slate-400 uppercase mb-1.5">ফন্ট সাইজ</p>
+              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
+                {(['sm', 'base', 'lg'] as FontSize[]).map((sz, i) => (
+                  <button
+                    key={sz}
+                    onClick={() => setFontSize(sz)}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      fontSize === sz
+                        ? 'bg-[#08543F] text-white'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {i === 0 ? 'A-' : i === 1 ? 'A' : 'A+'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[11px] font-bold text-slate-400 uppercase mb-1.5">পড়ার ধরন</p>
+              <div className="space-y-1">
+                {[
+                  { id: 'tap_only' as ReadingMode, label: 'শুধু ইংরেজি (Clean)', icon: EyeOff },
+                  { id: 'paragraph' as ReadingMode, label: 'প্যারা + বাংলা অনুবাদ', icon: Layers },
+                  { id: 'sentence' as ReadingMode, label: 'বাক্যে বাক্যে অনুবাদ', icon: BookOpen },
+                ].map(m => {
+                  const Icon = m.icon
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => {
+                        setReadingMode(m.id)
+                        setShowAaMenu(false)
+                      }}
+                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
+                        readingMode === m.id
+                          ? 'bg-[#E8F5EE] text-[#08543F]'
+                          : 'text-slate-600 hover:bg-[#FAF9F5]'
+                      }`}
+                    >
+                      <Icon size={14} />
+                      <span>{m.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* ── Newspaper Masthead ─────────────────────────────────────────── */}
-      <header className="text-center pt-2 pb-5 border-b-2 border-slate-900/80 mb-5">
-        <div className="flex justify-center mb-2">
-          <Logo className="h-10 w-auto" />
-        </div>
-        <p className="text-[11px] uppercase tracking-widest text-slate-500 font-bold">
-          {article.source || 'The Daily English · BCS & Career Special Edition'}
-        </p>
-
-        <div className="flex items-center justify-center gap-3 text-xs text-slate-600 mt-2 font-medium">
-          <span className="flex items-center gap-1">
-            <Calendar size={13} className="text-[#0A5C46]" />
-            {new Date(article.published_at).toLocaleDateString('en-GB', {
-              weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
-            })}
+      {/* ── Editorial Article Header ────────────────────────────────────── */}
+      <header className="space-y-3 mb-6">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#DCF69A] text-[#11231D] capitalize">
+            {article.section || 'সম্পাদকীয়'}
+            {article.level ? ` · ${article.level.toUpperCase()}` : ''}
           </span>
-          <span>•</span>
-          <span className="text-[#0A5C46] font-bold">ঢাকা সংস্করণ</span>
-        </div>
-      </header>
 
-      {/* ── Article Header ─────────────────────────────────────────────── */}
-      <div className="space-y-3 mb-6">
-        <div className="flex items-center gap-2">
-          <span className="pill-badge bg-[#ECFDF5] text-[#0A5C46] border border-[#A7F3D0] uppercase">
-            {article.section || 'Editorial'}
-          </span>
+          {prevTapCount !== null && (
+            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#FFF5D6] text-[#92580A] inline-flex items-center gap-1">
+              <RotateCcw size={11} />
+              আগের বার {prevTapCount}টা ট্যাপ · এবার {tapCount}টা
+            </span>
+          )}
         </div>
 
-        <h1 className="font-display text-3xl sm:text-4xl font-black text-[#0B2A22] leading-tight tracking-tight">
+        <h1 className="font-serif text-[26px] sm:text-[32px] font-bold text-[#11231D] leading-[1.22] tracking-tight">
           {article.title}
         </h1>
 
         {article.subtitle && (
-          <p className="font-body italic text-base sm:text-lg text-slate-700 leading-snug">
+          <p className="font-serif italic text-base text-slate-600 leading-snug">
             {article.subtitle}
           </p>
         )}
 
-        <div className="flex items-center gap-2 text-xs text-slate-500 pt-2 border-t border-slate-200/80">
-          <User size={13} className="text-[#0A5C46]" />
-          <span className="font-semibold text-slate-700">{article.author || 'Staff Correspondent'}</span>
-        </div>
+        <p className="text-xs text-slate-500 font-medium">
+          {article.author || 'EngliPro Desk'} ·{' '}
+          {new Date(article.published_at).toLocaleDateString('en-GB', {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })}
+        </p>
 
-        {/* Newspaper Cover Image */}
+        {/* Word Recycling Banner */}
+        {recycledWords.length > 0 && (
+          <div className="p-3 rounded-2xl bg-[#E8F5EE] border border-[#BEE3CE] flex items-start gap-2.5">
+            <Sparkles size={16} className="text-[#08543F] shrink-0 mt-0.5" />
+            <div className="text-xs text-[#08543F]">
+              <span className="font-extrabold">এই শব্দগুলো আবার এসেছে:</span>{' '}
+              <span className="font-semibold">
+                {recycledWords.join(', ')}
+              </span>
+            </div>
+          </div>
+        )}
+
         {article.cover_image && (
-          <figure className="mt-4 rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-sm">
+          <figure className="mt-3 rounded-3xl overflow-hidden border border-[#EAE6DC] bg-white shadow-sm aspect-[16/9]">
             <img
-              src={article.cover_image}
+              src={
+                article.cover_image.includes('ichef.bbci.co.uk')
+                  ? article.cover_image.replace(/\/(240|320|400|480)\//, '/976/')
+                  : article.cover_image
+              }
               alt={article.title}
-              className="w-full max-h-72 object-cover"
+              className="w-full h-full object-cover object-top"
               loading="lazy"
             />
-            {article.source && (
-              <figcaption className="px-3.5 py-2 text-[11px] text-slate-500 bg-slate-50 border-t border-slate-100 font-ui">
-                ছবি ও সূত্র: {article.source}
-              </figcaption>
-            )}
           </figure>
         )}
-      </div>
+      </header>
 
-      {/* ── Compact Reading Mode Switcher ──────────────────────────────── */}
-      <div className="flex items-center justify-between gap-2 mb-4">
-        <div className="inline-flex bg-white p-1 rounded-xl border border-[#E8E3DA] shadow-sm text-xs font-semibold">
-          <button
-            onClick={() => setReadingMode('tap_only')}
-            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
-              readingMode === 'tap_only'
-                ? 'bg-[#0A5C46] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <EyeOff size={13} />
-            <span>শুধু ইংরেজি</span>
-          </button>
-
-          <button
-            onClick={() => setReadingMode('paragraph')}
-            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
-              readingMode === 'paragraph'
-                ? 'bg-[#0A5C46] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <Layers size={13} />
-            <span>প্যারা</span>
-          </button>
-
-          <button
-            onClick={() => setReadingMode('sentence')}
-            className={`py-1.5 px-3 rounded-lg flex items-center gap-1.5 transition-all ${
-              readingMode === 'sentence'
-                ? 'bg-[#0A5C46] text-white'
-                : 'text-slate-600 hover:bg-slate-50'
-            }`}
-          >
-            <BookOpen size={13} />
-            <span>বাক্য</span>
-          </button>
-        </div>
-
-        <span className="text-[11px] text-slate-400 font-ui hidden sm:inline">
-          যেকোনো শব্দে ট্যাপ করে অর্থ দেখুন
-        </span>
-      </div>
-
-      {/* ── Article Content Body (According to chosen mode) ─────────────── */}
-      <article className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200 shadow-sm space-y-6">
-
-        {/* ── MODE 1: Full Paragraph Mode ── */}
+      {/* ── Clean Single-Column Editorial Body ──────────────────────────── */}
+      <article className="space-y-6">
         {readingMode === 'paragraph' && (
-          <div className="space-y-6 font-body text-slate-800 max-w-[65ch] mx-auto">
+          <div className="space-y-6 max-w-[65ch] mx-auto">
             {paragraphs.map((para, idx) => (
               <div key={idx} className="space-y-3">
-                <p className={`${textSizeClass} text-slate-800 leading-relaxed font-body`}>
+                <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
                   <TappableText
                     text={para}
                     onWordTap={handleWordTap}
@@ -347,16 +484,12 @@ export default function NewspaperPage() {
                     savedWords={savedWords}
                   />
                 </p>
-
-                {/* Corresponding Bangla translation below paragraph */}
                 {banglaParagraphs[idx] && (
-                  <div className="p-4 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
-                    <span className="text-[10px] font-bold text-[#0A5C46] uppercase tracking-wider font-ui block mb-1">
-                      বাংলা অনুবাদ (Bangla Translation):
+                  <div className="p-4 rounded-2xl bg-white border border-[#EAE6DC]">
+                    <span className="text-[10px] font-bold text-[#08543F] uppercase tracking-wider block mb-1">
+                      বাংলা অনুবাদ
                     </span>
-                    <p className="bn text-slate-800 leading-relaxed">
-                      {banglaParagraphs[idx]}
-                    </p>
+                    <p className="bn text-slate-700 leading-relaxed">{banglaParagraphs[idx]}</p>
                   </div>
                 )}
               </div>
@@ -364,17 +497,16 @@ export default function NewspaperPage() {
           </div>
         )}
 
-        {/* ── MODE 2: Sentence-by-Sentence Mode ── */}
         {readingMode === 'sentence' && (
-          <div className="space-y-5 max-w-[65ch] mx-auto">
+          <div className="space-y-4 max-w-[65ch] mx-auto">
             {sentences.length > 0 ? (
               sentences.map((sent, idx) => (
-                <div key={sent.id || idx} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
+                <div key={sent.id || idx} className="p-4 rounded-2xl bg-white border border-[#EAE6DC] space-y-2">
                   <div className="flex items-start gap-2.5">
-                    <span className="text-[11px] font-bold text-white bg-[#0A5C46] w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-1 font-ui">
+                    <span className="text-[11px] font-bold text-white bg-[#08543F] w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-1">
                       {sent.position || idx + 1}
                     </span>
-                    <p className={`${textSizeClass} text-slate-900 font-body leading-relaxed flex-1`}>
+                    <p className={`${textSizeClass} font-serif text-[#1A2B24] flex-1`}>
                       <TappableText
                         text={sent.english}
                         onWordTap={handleWordTap}
@@ -383,8 +515,7 @@ export default function NewspaperPage() {
                       />
                     </p>
                   </div>
-
-                  <p className="bn text-[16px] text-[#0A5C46] pl-7.5 leading-relaxed font-semibold border-t border-slate-200/60 pt-2">
+                  <p className="bn text-[15px] text-[#08543F] pl-7 font-semibold border-t border-[#F2EFE7] pt-2">
                     {sent.bangla}
                   </p>
                 </div>
@@ -393,7 +524,7 @@ export default function NewspaperPage() {
               <div className="space-y-4">
                 {paragraphs.map((para, idx) => (
                   <div key={idx} className="space-y-2">
-                    <p className={`${textSizeClass} text-slate-800 font-body leading-relaxed`}>
+                    <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
                       <TappableText
                         text={para}
                         onWordTap={handleWordTap}
@@ -402,7 +533,7 @@ export default function NewspaperPage() {
                       />
                     </p>
                     {banglaParagraphs[idx] && (
-                      <p className="bn text-slate-700 bg-emerald-50/70 p-3 rounded-xl border border-emerald-100">
+                      <p className="bn text-slate-700 bg-white p-3.5 rounded-2xl border border-[#EAE6DC]">
                         {banglaParagraphs[idx]}
                       </p>
                     )}
@@ -413,11 +544,10 @@ export default function NewspaperPage() {
           </div>
         )}
 
-        {/* ── MODE 3: Tap-Only (Translations Hidden) ── */}
         {readingMode === 'tap_only' && (
-          <div className="space-y-5 font-body text-slate-800 max-w-[65ch] mx-auto">
+          <div className="space-y-5 max-w-[65ch] mx-auto">
             {paragraphs.map((para, idx) => (
-              <p key={idx} className={`${textSizeClass} text-slate-800 leading-relaxed`}>
+              <p key={idx} className={`${textSizeClass} font-serif text-[#1A2B24]`}>
                 <TappableText
                   text={para}
                   onWordTap={handleWordTap}
@@ -431,26 +561,104 @@ export default function NewspaperPage() {
         )}
       </article>
 
+      {/* ── Post-Reading Comprehension Quick Check (2-3 questions) ──────── */}
+      {quickQuestions.length > 0 && (
+        <section className="mt-10 p-5 rounded-[26px] bg-white border border-[#EAE6DC] shadow-sm space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-base font-extrabold text-[#11231D]">
+              পড়া যাচাই (Quick Check)
+            </h3>
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#DCF69A] text-[#11231D]">
+              {quickQuestions.length}টি প্রশ্ন
+            </span>
+          </div>
+
+          <div className="space-y-4">
+            {quickQuestions.map((q, qIdx) => {
+              const picked = answers[qIdx]
+              return (
+                <div key={qIdx} className="space-y-2">
+                  <p className="text-xs font-bold text-[#11231D]">{qIdx + 1}. {q.question}</p>
+                  <div className="space-y-1.5">
+                    {q.options.map((opt, oIdx) => {
+                      const isPicked = picked === oIdx
+                      const isCorrect = oIdx === q.correctIndex
+                      const showResult = picked !== undefined
+                      return (
+                        <button
+                          key={oIdx}
+                          onClick={() => setAnswers(prev => ({ ...prev, [qIdx]: oIdx }))}
+                          className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-all ${
+                            !showResult
+                              ? 'bg-[#FAF9F5] border-[#EAE6DC] hover:border-[#08543F] text-[#11231D]'
+                              : isCorrect
+                                ? 'bg-[#E8F5EE] border-[#08543F] text-[#08543F]'
+                                : isPicked
+                                  ? 'bg-red-50 border-red-300 text-red-700'
+                                  : 'bg-[#FAF9F5] border-[#EAE6DC] text-slate-400'
+                          }`}
+                        >
+                          <span className="line-clamp-2">{opt}</span>
+                          {showResult && isCorrect && <CheckCircle2 size={15} className="shrink-0 text-[#08543F]" />}
+                          {showResult && isPicked && !isCorrect && <XCircle size={15} className="shrink-0 text-red-500" />}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
       {/* ── Post-Reading Action Bar ─────────────────────────────────────── */}
-      <div className="mt-6 p-6 rounded-3xl bg-white border border-slate-200 shadow-sm text-center space-y-3">
-        <h3 className="font-display text-xl font-bold text-[#0B2A22]">
-          আর্টিকেল পড়া শেষ হয়েছে?
+      <div className="mt-6 p-5 rounded-[26px] bg-[#08543F] text-white text-center space-y-3 shadow-sm">
+        <h3 className="font-display text-lg font-extrabold">
+          আর্টিকেল পড়া শেষ?
         </h3>
-        <p className="text-xs text-slate-600 max-w-sm mx-auto">
-          আজকের নতুন শব্দগুলো কুইজে যাচাই করুন এবং আপনার ধারাবাহিকতা (Streak) বজায় রাখুন!
+        <p className="text-xs text-white/80 max-w-sm mx-auto">
+          ট্যাপ করা ও সেভ করা শব্দগুলো ফ্ল্যাশকার্ড বা কুইজে ঝালাই করে নিন!
         </p>
-        <div className="flex items-center justify-center gap-3 pt-2">
-          <Link to="/" className="btn-secondary text-xs py-2.5 px-4">
-            <span>অন্যান্য সম্পাদকীয়</span>
+        <div className="flex items-center justify-center gap-2.5 pt-1">
+          <Link
+            to="/articles"
+            className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-colors"
+          >
+            আরও লেখা
           </Link>
-          <Link to="/words" className="btn-primary text-xs py-2.5 px-5">
-            <span>সংরক্ষিত শব্দ দেখুন</span>
-            <ChevronRight size={16} />
+          <Link
+            to="/words"
+            className="px-5 py-2.5 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-[#11231D] text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
+          >
+            <span>সংরক্ষিত শব্দ</span>
+            <ChevronRight size={14} />
           </Link>
         </div>
       </div>
 
-      {/* ── Floating Word Card Drawer/Popup ─────────────────────────────── */}
+      {/* ── Floating Audio + Saved Words Pill (above bottom nav) ─────────── */}
+      <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40">
+        <div className="bg-[#11231D] rounded-full p-1.5 shadow-[0_10px_28px_rgba(17,35,29,0.28)] border border-white/10 flex items-center gap-1.5">
+          <button
+            onClick={toggleArticleAudio}
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
+              isSpeaking ? 'bg-[#C6F36B] text-[#11231D]' : 'text-white hover:bg-white/10'
+            }`}
+            title={isSpeaking ? 'থামান' : 'সম্পূর্ণ আর্টিকেল শুনুন'}
+          >
+            {isSpeaking ? <Square size={15} /> : <Volume2 size={18} />}
+          </button>
+          <Link
+            to="/words"
+            className="px-4 py-2 rounded-full bg-[#C6F36B] text-[#11231D] text-xs font-extrabold whitespace-nowrap"
+          >
+            {savedInArticleCount}টি শব্দ সেভ
+          </Link>
+        </div>
+      </div>
+
+      {/* ── Bottom-Sheet Word Popup ─────────────────────────────────────── */}
       <WordPopup
         word={selectedWord}
         contextSentence={selectedSentence}
@@ -460,11 +668,11 @@ export default function NewspaperPage() {
           setSelectedWord(null)
           setSelectedSentence(null)
         }}
-        onWordSaved={(word) => {
-          setSavedWords(prev => new Set([...prev, word.toLowerCase()]))
+        onWordSaved={(w) => {
+          setSavedWords(prev => new Set([...prev, w.toLowerCase()]))
+          setSessionSavedCount(c => c + 1)
         }}
       />
-
     </div>
   )
 }

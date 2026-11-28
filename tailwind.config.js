@@ -5,24 +5,29 @@ export default {
     extend: {
       colors: {
         ep: {
-          brand:         '#0A5C46', // Official EngliPro deep emerald green
-          'brand-hover': '#084837',
-          'brand-subtle':'#ECFDF5', // Soft emerald tint
-          red:           '#F0483E', // Official logo red dot accent
-          ink:           '#0B2A22', // Official deep forest ink
-          bg:            '#F8FAFB', // Soft airy light background
-          surface:       '#FFFFFF', // Crisp white cards
-          border:        '#E2E8F0', // Soft card border
-          primary:       '#0B2A22', // Primary high-contrast text
-          secondary:     '#334155', // Body text
-          muted:         '#64748B', // Supporting captions
+          brand:         '#08543F', // Deep emerald hero green
+          'brand-hover': '#064030',
+          'brand-subtle':'#E8F5EE', // Soft emerald tint
+          lime:          '#C6F36B', // Crisp lime CTA pill
+          'lime-soft':   '#DCF69A', // Soft lime Bento card
+          'dark-pill':   '#11231D', // Floating dark nav pill
+          amber:         '#FFD466', // Warm amber streak card
+          red:           '#F0483E', // Accent red
+          ink:           '#11231D', // Deep forest ink
+          bg:            '#FAF9F5', // Warm paper background
+          surface:       '#FFFFFF', // Pure white cards
+          border:        '#EAE6DC', // Soft paper border
+          primary:       '#11231D',
+          secondary:     '#33413B',
+          muted:         '#64746E',
         },
       },
       fontFamily: {
-        display: ['"Playfair Display"', 'Georgia', 'serif'],
-        bengali: ['"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
-        body:    ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
-        ui:      ['ui-sans-serif', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        display: ['"Plus Jakarta Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
+        serif:   ['"Literata"', 'Georgia', 'serif'],
+        bengali: ['"Noto Sans Bengali"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        body:    ['"Literata"', 'Georgia', 'serif'],
+        ui:      ['"Plus Jakarta Sans"', '"Noto Sans Bengali"', 'system-ui', 'sans-serif'],
       },
       borderRadius: {
         card: '20px',
