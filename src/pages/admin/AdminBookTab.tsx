@@ -1,7 +1,11 @@
 import { useState, useMemo, type ChangeEvent } from 'react'
 import { BookOpen, Upload, Loader2, CheckCircle2, AlertCircle, Layers } from 'lucide-react'
+import * as pdfjsLib from 'pdfjs-dist'
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 interface ParsedChapter {
   index: number
@@ -108,18 +112,88 @@ export default function AdminBookTab() {
   const [level, setLevel] = useState<'easy' | 'bcs' | 'advanced'>('easy')
   const [coverImage, setCoverImage] = useState('')
   const [rawText, setRawText] = useState('')
+  const [extractingPdf, setExtractingPdf] = useState(false)
+  const [pdfProgress, setPdfProgress] = useState('')
   const [publishing, setPublishing] = useState(false)
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
   const chapters = useMemo(() => splitBookIntoChapters(rawText), [rawText])
 
-  const handleTxtUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const text = await file.text()
-    setRawText(text)
+    setResultMsg(null)
+
     if (!bookTitle.trim()) {
-      setBookTitle(file.name.replace(/\.(txt|md)$/i, '').replace(/[_-]+/g, ' '))
+      setBookTitle(file.name.replace(/\.(pdf|txt|md)$/i, '').replace(/[_-]+/g, ' '))
+    }
+
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+    if (!isPdf) {
+      const text = await file.text()
+      setRawText(text)
+      return
+    }
+
+    // Extract text from PDF page-by-page while preserving line breaks for Chapter detection
+    setExtractingPdf(true)
+    setPdfProgress('PDF খোলা হচ্ছে...')
+    try {
+      const arrayBuf = await file.arrayBuffer()
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise
+      const totalPages = pdf.numPages
+      const pageTexts: string[] = []
+
+      for (let p = 1; p <= totalPages; p++) {
+        setPdfProgress(`PDF পড়া হচ্ছে... (${p} / ${totalPages} পৃষ্ঠা)`)
+        const page = await pdf.getPage(p)
+        const content = await page.getTextContent()
+        let currentLine = ''
+        const lines: string[] = []
+        let lastY: number | null = null
+
+        for (const item of content.items as any[]) {
+          if (!('str' in item)) continue
+          const y = Array.isArray(item.transform) ? item.transform[5] : null
+          if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
+            if (currentLine.trim()) lines.push(currentLine.trim())
+            currentLine = item.str
+          } else {
+            currentLine += (currentLine && item.str && !currentLine.endsWith(' ') ? ' ' : '') + item.str
+          }
+          if (item.hasEOL) {
+            if (currentLine.trim()) lines.push(currentLine.trim())
+            currentLine = ''
+          }
+          lastY = y
+        }
+        if (currentLine.trim()) lines.push(currentLine.trim())
+        if (lines.length > 0) pageTexts.push(lines.join('\n'))
+      }
+
+      const fullText = pageTexts.join('\n\n').trim()
+      if (!fullText) {
+        setResultMsg({
+          type: 'err',
+          text: 'এই PDF থেকে কোনো টেক্সট পাওয়া যায়নি (সম্ভবত এটি স্ক্যান করা ছবির PDF)। সিলেক্টেবল টেক্সটওয়ালা PDF ব্যবহার করুন।',
+        })
+      } else {
+        setRawText(fullText)
+        setResultMsg({
+          type: 'ok',
+          text: `PDF থেকে ${totalPages} পৃষ্ঠার লেখা সফলভাবে লোড হয়েছে! নিচে অধ্যায় প্রিভিউ দেখে পাবলিশ করুন।`,
+        })
+      }
+    } catch (err: any) {
+      console.error('PDF extract error:', err)
+      setResultMsg({
+        type: 'err',
+        text: err?.message || 'PDF ফাইলটি পড়া যায়নি।',
+      })
+    } finally {
+      setExtractingPdf(false)
+      setPdfProgress('')
+      e.target.value = ''
     }
   }
 
@@ -232,14 +306,20 @@ export default function AdminBookTab() {
           </div>
         </div>
 
-        {/* .txt Upload + Paste Area */}
+        {/* .pdf / .txt Upload + Paste Area */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-bold text-slate-600">বইয়ের টেক্সট (Paste বা .txt ফাইল)</label>
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EEF8D6] text-[#11231D] text-xs font-bold cursor-pointer hover:bg-[#DCF69A] transition-colors">
-              <Upload size={13} />
-              <span>.txt আপলোড</span>
-              <input type="file" accept=".txt,.md,text/plain" onChange={handleTxtUpload} className="hidden" />
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <label className="text-xs font-bold text-slate-600">বইয়ের ফাইল (.pdf / .txt) বা টেক্সট</label>
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#DCF69A] text-[#11231D] text-xs font-extrabold cursor-pointer hover:bg-[#C6F36B] transition-colors">
+              {extractingPdf ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+              <span>{extractingPdf ? pdfProgress || 'PDF লোড হচ্ছে...' : '.pdf বা .txt আপলোড'}</span>
+              <input
+                type="file"
+                accept=".pdf,.txt,.md,application/pdf,text/plain"
+                onChange={handleFileUpload}
+                disabled={extractingPdf}
+                className="hidden"
+              />
             </label>
           </div>
 
