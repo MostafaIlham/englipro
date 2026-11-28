@@ -843,9 +843,39 @@ export default function WordPopup({
                 >
                   <Volume2 size={17} />
                 </button>
-                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#08543F] text-white lowercase">
-                  {wordData.part_of_speech || 'word'}
-                </span>
+                {senses.length > 1 ? (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {senses.map((s, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          setActiveSenseIdx(idx)
+                          setWordData({
+                            ...wordData,
+                            part_of_speech: s.partOfSpeech,
+                            bangla_meaning: s.banglaMeaning,
+                            synonyms: s.synonyms ? s.synonyms.slice(0, 3) : null,
+                            antonyms: s.antonyms ? s.antonyms.slice(0, 2) : null,
+                            example_en: s.example || null,
+                            example_bn: s.englishDef ? `English: ${s.englishDef}` : null,
+                          })
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all lowercase ${
+                          activeSenseIdx === idx
+                            ? 'bg-[#08543F] text-white'
+                            : 'bg-[#F5F4EE] text-slate-700 border border-[#EAE6DC] hover:border-[#08543F]'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#08543F] text-white lowercase">
+                    {wordData.part_of_speech || 'word'}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                 <p className="text-xs text-slate-600 font-medium">
@@ -1124,14 +1154,20 @@ export default function WordPopup({
                     </Link>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setShowMoreMeanings(v => !v)}
-                    className="px-4 py-3.5 rounded-full bg-[#F5F4EE] hover:bg-[#EAE6DC] text-[#11231D] text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition-colors"
-                  >
-                    <span>আরও অর্থ</span>
-                    {showMoreMeanings ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                  </button>
+                  {(otherSenses.length > 0 ||
+                    collocations.length > 0 ||
+                    Boolean(wordData.example_bn) ||
+                    wordFamily.length > 0 ||
+                    Boolean(user && isSaved)) && (
+                    <button
+                      type="button"
+                      onClick={() => setShowMoreMeanings(v => !v)}
+                      className="px-4 py-3.5 rounded-full bg-[#F5F4EE] hover:bg-[#EAE6DC] text-[#11231D] text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <span>আরও অর্থ</span>
+                      {showMoreMeanings ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </button>
+                  )}
                 </div>
 
                 {/* ── Collapsible "আরও অর্থ" Section ──────────────────── */}
@@ -1181,37 +1217,6 @@ export default function WordPopup({
                             </button>
                           ))}
                         </div>
-                      </div>
-                    )}
-
-                    {/* Sense switcher */}
-                    {senses.length > 1 && (
-                      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
-                        {senses.map((s, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => {
-                              setActiveSenseIdx(idx)
-                              setWordData({
-                                ...wordData,
-                                part_of_speech: s.partOfSpeech,
-                                bangla_meaning: s.banglaMeaning,
-                                synonyms: s.synonyms || null,
-                                antonyms: s.antonyms || null,
-                                example_en: s.example || null,
-                                example_bn: s.englishDef ? `English: ${s.englishDef}` : null,
-                              })
-                            }}
-                            className={`px-3 py-1 rounded-full text-[11px] font-bold border shrink-0 transition-all capitalize ${
-                              activeSenseIdx === idx
-                                ? 'bg-[#08543F] text-white border-[#08543F]'
-                                : 'bg-white text-slate-600 border-[#EAE6DC]'
-                            }`}
-                          >
-                            {s.label}
-                          </button>
-                        ))}
                       </div>
                     )}
 
