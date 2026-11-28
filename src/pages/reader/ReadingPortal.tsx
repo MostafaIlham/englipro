@@ -1,13 +1,47 @@
-import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { useState, useEffect, useMemo } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { 
   Search, BookOpen, Newspaper, BookText, 
   GraduationCap, Calendar, ChevronRight, 
   Sparkles, Filter, Loader2, ArrowRight
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../context/AuthContext'
 import type { Article } from '../../types'
 import Logo from '../../components/Logo'
+
+function upgradeCoverUrl(url?: string | null): string | undefined {
+  if (!url) return undefined
+  if (url.includes('ichef.bbci.co.uk')) {
+    return url.replace(/\/(240|320|400|480)\//, '/976/')
+  }
+  return url
+}
+
+const CORE_STOPWORDS = new Set([
+  'the', 'and', 'for', 'that', 'this', 'with', 'from', 'are', 'was', 'were',
+  'have', 'has', 'had', 'not', 'but', 'what', 'all', 'when', 'who', 'which',
+  'their', 'they', 'will', 'would', 'could', 'should', 'there', 'been', 'into',
+  'more', 'than', 'about', 'after', 'over', 'such', 'only', 'also', 'new',
+  'one', 'two', 'first', 'year', 'years', 'time', 'some', 'many', 'most',
+  'very', 'can', 'out', 'its', 'his', 'her', 'our', 'your', 'may', 'how',
+])
+
+function computeArticleCoverage(bodyMd: string, knownSet: Set<string>) {
+  const words = (bodyMd.toLowerCase().match(/\b[a-z]{3,}\b/g) || [])
+  if (words.length === 0) return { matchPct: 98, newCount: 0 }
+  const unknownUnique = new Set<string>()
+  let knownCount = 0
+  for (const w of words) {
+    if (CORE_STOPWORDS.has(w) || knownSet.has(w) || w.length <= 5) {
+      knownCount++
+    } else {
+      unknownUnique.add(w)
+    }
+  }
+  const matchPct = Math.min(99, Math.max(75, Math.round((knownCount / words.length) * 100)))
+  return { matchPct, newCount: unknownUnique.size }
+}
 
 type CategoryFilter = 'all' | 'newspaper' | 'story' | 'journal' | 'passage'
 
@@ -28,11 +62,46 @@ function LevelBadge({ level }: { level?: string | null }) {
 }
 
 export default function ReadingPortal() {
+  const [searchParams] = useSearchParams()
+  const { user } = useAuth()
+  const initialCat = (searchParams.get('category') as CategoryFilter) || 'all'
+
   const [articles, setArticles] = useState<Article[]>([])
+  const [knownWords, setKnownWords] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
-  const [activeCategory, setActiveCategory] = useState<CategoryFilter>('all')
+  const [activeCategory, setActiveCategory] = useState<CategoryFilter>(
+    ['all', 'newspaper', 'story', 'journal', 'passage'].includes(initialCat) ? initialCat : 'all'
+  )
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedMonth, setSelectedMonth] = useState<string>('all')
+
+  useEffect(() => {
+    const cat = searchParams.get('category') as CategoryFilter
+    if (cat && ['all', 'newspaper', 'story', 'journal', 'passage'].includes(cat)) {
+      setActiveCategory(cat)
+    }
+  }, [searchParams])
+
+  useEffect(() => {
+    if (!user) {
+      setKnownWords(new Set())
+      return
+    }
+    supabase
+      .from('user_words')
+      .select('word:dictionary(word, word_root)')
+      .eq('user_id', user.id)
+      .then(({ data }) => {
+        if (!data) return
+        const s = new Set<string>()
+        data.forEach((row: any) => {
+          const d = Array.isArray(row.word) ? row.word[0] : row.word
+          if (d?.word) s.add(d.word.toLowerCase())
+          if (d?.word_root) s.add(d.word_root.toLowerCase())
+        })
+        setKnownWords(s)
+      })
+  }, [user])
 
   useEffect(() => {
     async function fetchPortalContent() {
@@ -94,8 +163,16 @@ export default function ReadingPortal() {
   // Featured article (first one)
   const featured = articles[0]
 
+  const coverageMap = useMemo(() => {
+    const m: Record<string, { matchPct: number; newCount: number }> = {}
+    articles.forEach(a => {
+      m[a.id] = computeArticleCoverage(a.body_md, knownWords)
+    })
+    return m
+  }, [articles, knownWords])
+
   return (
-    <div className="max-w-2xl mx-auto px-4 py-5 animate-fade-in font-ui space-y-6">
+    <div className="max-w-2xl mx-auto px-4 pt-5 pb-28 animate-fade-in font-ui space-y-6">
 
       {/* ── Top Header ──────────────────────────────────────────────────── */}
       <header className="flex items-center justify-between pb-2 border-b border-slate-200">
@@ -259,14 +336,19 @@ export default function ReadingPortal() {
               <Link
                 key={art.id}
                 to={`/article/${art.id}`}
-                className="block bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 hover:border-[#0A5C46] shadow-sm hover:shadow-md transition-all group"
+                className="block bg-white rounded-3xl p-5 sm:p-6 border border-[#EAE6DC] hover:border-[#08543F] shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-200 group"
               >
-                <div className="flex items-center justify-between gap-2 mb-2.5">
-                  <div className="flex items-center gap-2">
+                <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className={`pill-badge ${tagInfo.bg} ${tagInfo.text} border ${tagInfo.border} text-[11px] font-bold`}>
                       {tagInfo.label}
                     </span>
                     <LevelBadge level={art.level} />
+                    {coverageMap[art.id] && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#EEF8D6] text-[#11231D]">
+                        {coverageMap[art.id].matchPct}% Match · ~{coverageMap[art.id].newCount} new
+                      </span>
+                    )}
                   </div>
                   <span className="text-xs text-slate-400 font-medium flex items-center gap-1">
                     <Calendar size={13} />
@@ -274,16 +356,16 @@ export default function ReadingPortal() {
                   </span>
                 </div>
 
-                <h3 className="font-display text-xl sm:text-2xl font-bold text-[#0B2A22] group-hover:text-[#0A5C46] transition-colors leading-snug">
+                <h3 className="font-display text-xl sm:text-2xl font-bold text-[#11231D] group-hover:text-[#08543F] transition-colors leading-snug">
                   {art.title}
                 </h3>
 
                 {art.cover_image && (
-                  <div className="mt-3 rounded-2xl overflow-hidden border border-slate-100 max-h-44">
+                  <div className="mt-3 rounded-2xl overflow-hidden border border-[#EAE6DC] bg-slate-100 aspect-[16/9]">
                     <img
-                      src={art.cover_image}
+                      src={upgradeCoverUrl(art.cover_image)}
                       alt={art.title}
-                      className="w-full h-44 object-cover group-hover:scale-[1.02] transition-transform duration-300"
+                      className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
                       loading="lazy"
                     />
                   </div>
