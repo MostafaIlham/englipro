@@ -298,6 +298,15 @@ export default function WordPopup({
 
             if (collectedSenses.length > 0) {
               const primary = collectedSenses[0]
+              const mergedSynonyms =
+                primary.synonyms && primary.synonyms.length > 0
+                  ? primary.synonyms
+                  : collectedSenses.find(s => s.synonyms && s.synonyms.length > 0)?.synonyms || null
+              const mergedAntonyms =
+                primary.antonyms && primary.antonyms.length > 0
+                  ? primary.antonyms
+                  : collectedSenses.find(s => s.antonyms && s.antonyms.length > 0)?.antonyms || null
+
               const fallbackWord: DictionaryWord = {
                 id: `fallback-${cleanWord}`,
                 word: entry?.word || cleanWord,
@@ -306,8 +315,8 @@ export default function WordPopup({
                 part_of_speech: primary.partOfSpeech,
                 difficulty: 'bcs',
                 bangla_meaning: primary.banglaMeaning,
-                synonyms: primary.synonyms || null,
-                antonyms: primary.antonyms || null,
+                synonyms: mergedSynonyms,
+                antonyms: mergedAntonyms,
                 example_en: primary.example || null,
                 example_bn: primary.englishDef ? `English: ${primary.englishDef}` : null,
                 topic: 'general',
@@ -318,6 +327,29 @@ export default function WordPopup({
                 setActiveSenseIdx(0)
                 setWordData(fallbackWord)
                 setIsFallback(true)
+              }
+
+              // Auto-cache into Supabase dictionary so future lookups by any user are instant & free
+              if (user) {
+                void (async () => {
+                  try {
+                    const { data: ensuredId, error: rpcErr } = await supabase.rpc('ensure_dictionary_word', {
+                      p_word: fallbackWord.word,
+                      p_phonetic: fallbackWord.phonetic,
+                      p_part_of_speech: fallbackWord.part_of_speech,
+                      p_bangla_meaning: fallbackWord.bangla_meaning,
+                      p_synonyms: fallbackWord.synonyms,
+                      p_antonyms: fallbackWord.antonyms,
+                      p_example_en: fallbackWord.example_en,
+                    })
+                    if (!rpcErr && ensuredId && isMounted) {
+                      setWordData(prev => (prev && prev.id === fallbackWord.id ? { ...prev, id: ensuredId } : prev))
+                      setIsFallback(false)
+                    }
+                  } catch {
+                    // Non-blocking cache write; ignore errors
+                  }
+                })()
               }
               return
             }
@@ -807,6 +839,44 @@ export default function WordPopup({
                   </div>
                 )}
 
+                {/* ── Synonyms & Antonyms (Always Visible on Main Sheet) ── */}
+                {((wordData.synonyms && wordData.synonyms.length > 0) ||
+                  (wordData.antonyms && wordData.antonyms.length > 0)) && (
+                  <div className="space-y-2 pt-0.5">
+                    {wordData.synonyms && wordData.synonyms.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-slate-400 mr-0.5">
+                          সমার্থক (Synonyms):
+                        </span>
+                        {wordData.synonyms.slice(0, 6).map(s => (
+                          <span
+                            key={s}
+                            className="text-xs px-2.5 py-1 rounded-full bg-[#E8F5EE]/70 border border-[#BEE3CE] text-[#08543F] font-semibold"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {wordData.antonyms && wordData.antonyms.length > 0 && (
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] font-bold text-slate-400 mr-0.5">
+                          বিপরীত (Antonyms):
+                        </span>
+                        {wordData.antonyms.slice(0, 6).map(a => (
+                          <span
+                            key={a}
+                            className="text-xs px-2.5 py-1 rounded-full bg-red-50 border border-red-100 text-red-700 font-semibold"
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* ── Primary Action Row: "সেভ করুন" + "আরও অর্থ" ─────── */}
                 {saveError && (
                   <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
@@ -909,35 +979,6 @@ export default function WordPopup({
                             className="text-xs px-2.5 py-0.5 rounded-full bg-[#E8F5EE] text-[#08543F] font-semibold"
                           >
                             {f}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Synonyms & Antonyms */}
-                    {wordData.synonyms && wordData.synonyms.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold text-slate-500">Synonyms:</span>
-                        {wordData.synonyms.map(s => (
-                          <span
-                            key={s}
-                            className="text-xs px-2.5 py-0.5 rounded-full bg-[#FAF9F5] border border-[#EAE6DC] text-slate-700 font-medium"
-                          >
-                            {s}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {wordData.antonyms && wordData.antonyms.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold text-slate-500">Antonyms:</span>
-                        {wordData.antonyms.map(a => (
-                          <span
-                            key={a}
-                            className="text-xs px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 font-medium"
-                          >
-                            {a}
                           </span>
                         ))}
                       </div>
