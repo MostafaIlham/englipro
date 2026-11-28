@@ -1031,34 +1031,6 @@ export default function WordPopup({
                   </div>
                 )}
 
-                {/* ── Collocations (Default Main View) ─────────────────── */}
-                {collocations.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-slate-600">
-                        শব্দের সঙ্গী (Collocation) · ট্যাপ করলে সেভ হবে
-                      </span>
-                      {savedPhraseToast && (
-                        <span className="text-[11px] font-bold text-[#08543F]">
-                          {savedPhraseToast}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {collocations.map(col => (
-                        <button
-                          key={col}
-                          type="button"
-                          onClick={() => handleSavePhrase(col)}
-                          className="px-3 py-1.5 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] hover:bg-[#FAF9F5] text-xs font-semibold text-[#11231D] transition-all active:scale-95"
-                        >
-                          {col}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
                 {/* ── Synonyms & Antonyms (Default Main View) ─────────── */}
                 {((wordData.synonyms && wordData.synonyms.length > 0) ||
                   (wordData.antonyms && wordData.antonyms.length > 0)) && (
@@ -1179,6 +1151,34 @@ export default function WordPopup({
                             >
                               {meaning}
                             </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Collocations (sentence phrase + real lemma collocations) */}
+                    {collocations.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-600">
+                            শব্দের সঙ্গী (Collocation) · ট্যাপ করলে সেভ হবে
+                          </span>
+                          {savedPhraseToast && (
+                            <span className="text-[11px] font-bold text-[#08543F]">
+                              {savedPhraseToast}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {collocations.map(col => (
+                            <button
+                              key={col}
+                              type="button"
+                              onClick={() => handleSavePhrase(col)}
+                              className="px-3 py-1.5 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] hover:bg-[#FAF9F5] text-xs font-semibold text-[#11231D] transition-all active:scale-95"
+                            >
+                              {col}
+                            </button>
                           ))}
                         </div>
                       </div>
