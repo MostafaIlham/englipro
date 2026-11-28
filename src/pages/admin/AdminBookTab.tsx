@@ -1,5 +1,15 @@
 import { useState, useMemo, type ChangeEvent } from 'react'
-import { BookOpen, Upload, Loader2, CheckCircle2, AlertCircle, Layers } from 'lucide-react'
+import {
+  BookOpen,
+  Upload,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Layers,
+  Trash2,
+  Eye,
+  EyeOff,
+} from 'lucide-react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { supabase } from '../../lib/supabase'
@@ -14,7 +24,16 @@ interface ParsedChapter {
   wordCount: number
 }
 
+interface CleanImportResult {
+  frontMatterRemoved: string
+  backMatterRemoved: string
+  contentsTitles: string[]
+  chapters: ParsedChapter[]
+  suspiciousCapsCount: number
+}
+
 const CHAPTER_HEADING_RE = /^(?:chapter|part|act|section)\s+(?:[0-9ivxlc]+|[a-z]+)(?:[:.\s-]+.*)?$/i
+const BACK_MATTER_RE = /\n\s*(?:notes|endnotes|references|bibliography|index|acknowledgments|acknowledgements|about\s+the\s+author)\s*\n/i
 
 function countWords(text: string): number {
   return (text.trim().match(/\S+/g) || []).length
@@ -29,106 +48,208 @@ function cleanBookTitle(raw: string): string {
     .trim()
 }
 
-function cleanBookText(raw: string): string {
-  let text = raw.replace(/\r\n/g, '\n')
-  // 1. Strip URLs
-  text = text.replace(/https?:\/\/\S+/gi, '')
-  // 2. Strip standalone page numbers (e.g., lines with just "12" or "Page 12")
-  text = text.replace(/^\s*(?:page\s*)?\d{1,4}\s*$/gim, '')
-  // 3. Strip back-matter (Notes / Endnotes / References / Bibliography / Index / Acknowledgments) if in last 35%
-  const backMatterMatch = text.search(/\n\s*(?:notes|endnotes|references|bibliography|index|acknowledgments)\s*\n/i)
-  if (backMatterMatch > text.length * 0.65) {
-    text = text.slice(0, backMatterMatch)
+function htmlToStructuredText(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  doc.querySelectorAll('script, style, nav').forEach(el => el.remove())
+  const blocks = doc.body.querySelectorAll('h1, h2, h3, h4, p, div, li, blockquote')
+  if (blocks.length > 0) {
+    const out: string[] = []
+    blocks.forEach(el => {
+      if (el.querySelector('p, h1, h2, h3, h4')) return
+      const t = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (t) out.push(t)
+    })
+    if (out.length > 0) return out.join('\n\n')
   }
-  // 4. Remove spaces before punctuation (e.g. "19 , 1987 ," -> "19, 1987,")
-  text = text.replace(/\s+([,.;:!?])/g, '$1')
-  // 5. Collapse excessive blank lines & spaces
-  text = text.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n')
-  return text.trim()
+  return (doc.body.textContent || '').replace(/\r\n/g, '\n')
 }
 
-function splitBookIntoChapters(rawText: string, targetWords = 3000): ParsedChapter[] {
-  const normalized = rawText.replace(/\r\n/g, '\n').trim()
-  if (!normalized) return []
+function repairSplitDropCapsAndSmallCaps(text: string): { text: string; suspiciousCount: number } {
+  // Repair small-caps splits like "P ENGUIN R ANDOM H OUSE" -> "PENGUIN RANDOM HOUSE"
+  let fixed = text.replace(/\b([A-Z])\s+([A-Z]{2,})\b/g, '$1$2')
+  // Repair single-letter + lowercase split drop caps like "t here" or "O Introduction ... N THE"
+  fixed = fixed.replace(/(^|\n)([A-Z])\s+([a-z]{2,})\b/g, '$1$2$3')
+  // Count any remaining suspicious "X YYY" patterns at line starts
+  const matches = fixed.match(/(?:^|\n)[A-Z]\s+[A-Z]{2,}/g)
+  return { text: fixed, suspiciousCount: matches ? matches.length : 0 }
+}
 
-  const lines = normalized.split('\n')
+function recoverParagraphsAndDialogue(text: string): string {
+  const rawParas = text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+  const out: string[] = []
+
+  for (const para of rawParas) {
+    // Split dialogue blocks like: ...answered.” “What year...
+    const withDialogueBreaks = para.replace(/([.!?]["”’']?)\s+(?=[“"'][A-Z])/g, '$1\n\n')
+    const subParas = withDialogueBreaks.split(/\n\s*\n/).map(s => s.trim()).filter(Boolean)
+
+    for (const sp of subParas) {
+      // Cap very long wall-of-text paragraphs (> 750 chars) at sentence boundaries
+      if (sp.length <= 750) {
+        out.push(sp)
+        continue
+      }
+      const sentences = sp.split(/(?<=[.!?]["”’']?)\s+/)
+      let chunk = ''
+      for (const s of sentences) {
+        if (chunk.length > 0 && chunk.length + s.length > 550) {
+          out.push(chunk.trim())
+          chunk = s
+        } else {
+          chunk += (chunk ? ' ' : '') + s
+        }
+      }
+      if (chunk.trim()) out.push(chunk.trim())
+    }
+  }
+
+  return out.join('\n\n')
+}
+
+function parseContentsTitles(frontText: string): string[] {
+  const lines = frontText.split('\n').map(l => l.trim()).filter(Boolean)
+  const titles: string[] = []
+  for (const line of lines) {
+    // Matches "1 The Surprising Power of Atomic Habits" or "Chapter 1: ..."
+    const m = line.match(/^(?:chapter\s+)?(\d{1,2})[.:]?\s+([A-Z][^\n]{4,80})$/)
+    if (m && !/\b(copyright|penguin|isbn|edition)\b/i.test(m[2])) {
+      titles.push(m[2].replace(/\s+\d{1,3}$/, '').trim())
+    }
+  }
+  return titles.length >= 3 ? titles : []
+}
+
+function processBookInput(
+  rawInput: string,
+  options: { stripFront: boolean; stripBack: boolean }
+): CleanImportResult {
+  let text = rawInput.replace(/\r\n/g, '\n')
+  // Strip URLs and standalone page numbers
+  text = text.replace(/https?:\/\/\S+/gi, '')
+  text = text.replace(/^\s*(?:page\s*)?\d{1,4}\s*$/gim, '')
+  text = text.replace(/\s+([,.;:!?])/g, '$1')
+  text = text.replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+
+  const { text: repaired, suspiciousCount } = repairSplitDropCapsAndSmallCaps(text)
+  text = repaired
+
+  // 1. Back matter removal (BEFORE chapter splitting so Notes never create fake chapters)
+  let backMatterRemoved = ''
+  if (options.stripBack) {
+    const bmIdx = text.search(BACK_MATTER_RE)
+    if (bmIdx > text.length * 0.55) {
+      backMatterRemoved = text.slice(bmIdx).trim()
+      text = text.slice(0, bmIdx).trim()
+    }
+  }
+
+  // 2. Front matter detection (imprint, copyright, Contents)
+  let frontMatterRemoved = ''
+  let contentsTitles: string[] = []
+  const lines = text.split('\n')
+
+  // Look for explicit "Contents" block
+  const contentsIdx = lines.findIndex(l => /^contents$/i.test(l.trim()))
+  if (contentsIdx !== -1 && contentsIdx < 250) {
+    const contentsSlice = lines.slice(contentsIdx, Math.min(lines.length, contentsIdx + 120)).join('\n')
+    contentsTitles = parseContentsTitles(contentsSlice)
+  }
+
+  // Find first real chapter heading in body (skipping the Contents section)
+  let firstChapterLine = -1
+  const searchStart = contentsIdx !== -1 ? contentsIdx + 5 : 0
+  for (let i = searchStart; i < lines.length; i++) {
+    const t = lines[i].trim()
+    if (
+      (t.length > 0 && t.length <= 90 && CHAPTER_HEADING_RE.test(t)) ||
+      (contentsTitles.length > 0 &&
+        contentsTitles[0] &&
+        t.toLowerCase().includes(contentsTitles[0].toLowerCase()) &&
+        i > contentsIdx + contentsTitles.length)
+    ) {
+      firstChapterLine = i
+      break
+    }
+  }
+
+  if (options.stripFront && firstChapterLine > 0 && firstChapterLine < lines.length * 0.4) {
+    frontMatterRemoved = lines.slice(0, firstChapterLine).join('\n').trim()
+    text = lines.slice(firstChapterLine).join('\n').trim()
+  }
+
+  // 3. Chapter splitting
+  const bodyLines = text.split('\n')
   const headingIndices: number[] = []
-
-  lines.forEach((line, idx) => {
-    const trimmed = line.trim()
-    if (trimmed.length > 0 && trimmed.length <= 90 && CHAPTER_HEADING_RE.test(trimmed)) {
+  bodyLines.forEach((line, idx) => {
+    const t = line.trim()
+    if (t.length > 0 && t.length <= 90 && CHAPTER_HEADING_RE.test(t)) {
       headingIndices.push(idx)
     }
   })
 
-  // Case 1: Explicit "Chapter ..." headings found
-  if (headingIndices.length >= 1) {
-    const chapters: ParsedChapter[] = []
-    // Include any preface before first chapter if substantial
-    if (headingIndices[0] > 0) {
-      const preface = lines.slice(0, headingIndices[0]).join('\n').trim()
-      if (countWords(preface) >= 50) {
-        chapters.push({
-          index: 1,
-          title: 'Introduction / Preface',
-          body: preface,
-          wordCount: countWords(preface),
-        })
-      }
-    }
+  let chapters: ParsedChapter[] = []
 
+  if (headingIndices.length >= 1) {
     for (let i = 0; i < headingIndices.length; i++) {
       const start = headingIndices[i]
-      const end = i + 1 < headingIndices.length ? headingIndices[i + 1] : lines.length
-      const title = lines[start].trim()
-      const body = lines.slice(start + 1, end).join('\n').trim()
-      if (body.length > 0) {
+      const end = i + 1 < headingIndices.length ? headingIndices[i + 1] : bodyLines.length
+      let title = bodyLines[start].trim()
+      // Attach matched Contents title if heading is just "CHAPTER 1"
+      if (/^chapter\s+\d+$/i.test(title) && contentsTitles[i]) {
+        title = `${title}: ${contentsTitles[i]}`
+      }
+      const rawBody = bodyLines.slice(start + 1, end).join('\n').trim()
+      const cleanBody = recoverParagraphsAndDialogue(rawBody)
+      if (cleanBody.length > 0) {
         chapters.push({
           index: chapters.length + 1,
           title,
-          body,
-          wordCount: countWords(body),
+          body: cleanBody,
+          wordCount: countWords(cleanBody),
         })
       }
     }
-    if (chapters.length > 0) return chapters
-  }
-
-  // Case 2: No Chapter headings -> split cleanly by ~targetWords at paragraph boundaries
-  const paragraphs = normalized.split(/\n\s*\n/).filter(p => p.trim().length > 0)
-  const chunks: ParsedChapter[] = []
-  let buffer: string[] = []
-  let bufferWords = 0
-
-  for (const para of paragraphs) {
-    const wc = countWords(para)
-    if (buffer.length > 0 && bufferWords + wc > targetWords) {
-      const body = buffer.join('\n\n')
-      chunks.push({
-        index: chunks.length + 1,
-        title: `Chapter ${chunks.length + 1}`,
-        body,
-        wordCount: bufferWords,
+  } else {
+    // Fallback: ~3,000 word chunks at paragraph boundaries
+    const cleanBody = recoverParagraphsAndDialogue(text)
+    const paras = cleanBody.split(/\n\s*\n/).filter(Boolean)
+    let buf: string[] = []
+    let wc = 0
+    for (const p of paras) {
+      const pwc = countWords(p)
+      if (buf.length > 0 && wc + pwc > 3000) {
+        const joined = buf.join('\n\n')
+        chapters.push({
+          index: chapters.length + 1,
+          title: contentsTitles[chapters.length] || `Chapter ${chapters.length + 1}`,
+          body: joined,
+          wordCount: wc,
+        })
+        buf = [p]
+        wc = pwc
+      } else {
+        buf.push(p)
+        wc += pwc
+      }
+    }
+    if (buf.length > 0) {
+      const joined = buf.join('\n\n')
+      chapters.push({
+        index: chapters.length + 1,
+        title: contentsTitles[chapters.length] || `Chapter ${chapters.length + 1}`,
+        body: joined,
+        wordCount: wc,
       })
-      buffer = [para]
-      bufferWords = wc
-    } else {
-      buffer.push(para)
-      bufferWords += wc
     }
   }
 
-  if (buffer.length > 0) {
-    const body = buffer.join('\n\n')
-    chunks.push({
-      index: chunks.length + 1,
-      title: `Chapter ${chunks.length + 1}`,
-      body,
-      wordCount: bufferWords,
-    })
+  return {
+    frontMatterRemoved,
+    backMatterRemoved,
+    contentsTitles,
+    chapters,
+    suspiciousCapsCount: suspiciousCount,
   }
-
-  return chunks
 }
 
 export default function AdminBookTab() {
@@ -140,30 +261,50 @@ export default function AdminBookTab() {
   const [level, setLevel] = useState<'easy' | 'bcs' | 'advanced'>('easy')
   const [coverImage, setCoverImage] = useState('')
   const [rawText, setRawText] = useState('')
+  const [stripFront, setStripFront] = useState(true)
+  const [stripBack, setStripBack] = useState(true)
+  const [showRemoved, setShowRemoved] = useState(false)
+  const [excludedIndices, setExcludedIndices] = useState<Set<number>>(new Set())
+
   const [extractingPdf, setExtractingPdf] = useState(false)
   const [pdfProgress, setPdfProgress] = useState('')
   const [publishing, setPublishing] = useState(false)
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-  const chapters = useMemo(() => splitBookIntoChapters(rawText), [rawText])
+  const parsed = useMemo(
+    () => processBookInput(rawText, { stripFront, stripBack }),
+    [rawText, stripFront, stripBack]
+  )
+
+  const activeChapters = useMemo(
+    () => parsed.chapters.filter(c => !excludedIndices.has(c.index)),
+    [parsed.chapters, excludedIndices]
+  )
 
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setResultMsg(null)
+    setExcludedIndices(new Set())
 
     if (!bookTitle.trim()) {
-      setBookTitle(cleanBookTitle(file.name.replace(/\.(pdf|txt|md)$/i, '').replace(/[_-]+/g, ' ')))
+      setBookTitle(cleanBookTitle(file.name.replace(/\.(pdf|txt|md|html|htm)$/i, '').replace(/[_-]+/g, ' ')))
     }
 
-    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
-    if (!isPdf) {
-      const text = await file.text()
-      setRawText(cleanBookText(text))
+    const lowerName = file.name.toLowerCase()
+    if (lowerName.endsWith('.html') || lowerName.endsWith('.htm')) {
+      const html = await file.text()
+      setRawText(htmlToStructuredText(html))
       return
     }
 
-    // Extract text from PDF page-by-page while preserving line breaks for Chapter detection
+    const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf')
+    if (!isPdf) {
+      const text = await file.text()
+      setRawText(text)
+      return
+    }
+
     setExtractingPdf(true)
     setPdfProgress('PDF খোলা হচ্ছে...')
     try {
@@ -199,17 +340,17 @@ export default function AdminBookTab() {
         if (lines.length > 0) pageTexts.push(lines.join('\n'))
       }
 
-      const fullText = cleanBookText(pageTexts.join('\n\n').trim())
+      const fullText = pageTexts.join('\n\n').trim()
       if (!fullText) {
         setResultMsg({
           type: 'err',
-          text: 'এই PDF থেকে কোনো টেক্সট পাওয়া যায়নি (সম্ভবত এটি স্ক্যান করা ছবির PDF)। সিলেক্টেবল টেক্সটওয়ালা PDF ব্যবহার করুন।',
+          text: 'এই PDF থেকে কোনো টেক্সট পাওয়া যায়নি (সম্ভবত এটি স্ক্যান করা ছবির PDF)।',
         })
       } else {
         setRawText(fullText)
         setResultMsg({
           type: 'ok',
-          text: `PDF থেকে ${totalPages} পৃষ্ঠার লেখা সফলভাবে লোড হয়েছে! নিচে অধ্যায় প্রিভিউ দেখে পাবলিশ করুন।`,
+          text: `PDF থেকে ${totalPages} পৃষ্ঠা লোড ও ক্লিন হয়েছে! নিচে প্রিভিউ দেখে পাবলিশ করুন।`,
         })
       }
     } catch (err: any) {
@@ -226,19 +367,18 @@ export default function AdminBookTab() {
   }
 
   const handlePublishBook = async () => {
-    if (!user || !bookTitle.trim() || chapters.length === 0) return
+    if (!user || !bookTitle.trim() || activeChapters.length === 0) return
     setPublishing(true)
     setResultMsg(null)
 
     try {
       const baseTime = Date.now()
-      const cleanBookTitle = bookTitle.trim()
+      const cleanTitle = cleanBookTitle(bookTitle.trim())
 
-      // Insert chapters with ascending timestamps (1s apart) so ordering is deterministic
-      const rows = chapters.map((ch, idx) => ({
-        title: `${cleanBookTitle} — ${ch.title}`,
+      const rows = activeChapters.map((ch, idx) => ({
+        title: `${cleanTitle} — ${ch.title}`,
         subtitle: ch.title,
-        source: cleanBookTitle,
+        source: cleanTitle,
         author: author.trim() || 'EngliPro Library',
         section,
         level,
@@ -255,12 +395,13 @@ export default function AdminBookTab() {
 
       setResultMsg({
         type: 'ok',
-        text: `"${cleanBookTitle}" বইয়ের ${chapters.length}টি অধ্যায় সফলভাবে প্রকাশিত হয়েছে!`,
+        text: `"${cleanTitle}" বইয়ের ${activeChapters.length}টি অধ্যায় সফলভাবে প্রকাশিত হয়েছে!`,
       })
       setBookTitle('')
       setAuthor('')
       setCoverImage('')
       setRawText('')
+      setExcludedIndices(new Set())
     } catch (err: any) {
       setResultMsg({
         type: 'err',
@@ -274,16 +415,14 @@ export default function AdminBookTab() {
   return (
     <div className="space-y-5">
       <div className="card-plain space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-lg font-extrabold text-[#11231D] flex items-center gap-2">
-              <BookOpen size={18} className="text-[#08543F]" />
-              <span>বই আপলোড (Auto-Chapter Splitter)</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              পুরো বইয়ের লেখা পেস্ট করুন বা `.txt` ফাইল দিন — `"Chapter ..."` লাইন ধরে অটো অধ্যায় ভাগ হয়ে যাবে।
-            </p>
-          </div>
+        <div>
+          <h2 className="font-display text-lg font-extrabold text-[#11231D] flex items-center gap-2">
+            <BookOpen size={18} className="text-[#08543F]" />
+            <span>বই আপলোড ও স্মার্ট ক্লিনার</span>
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            `.pdf`, `.txt`, `.html` (EPUB থেকে কনভার্টেড) ফাইল দিন — Copyright/Notes অংশ অটো বাদ দিয়ে অধ্যায়ে ভাগ করবে।
+          </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -346,16 +485,16 @@ export default function AdminBookTab() {
           </div>
         </div>
 
-        {/* .pdf / .txt Upload + Paste Area */}
+        {/* File Upload + Paste Area */}
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <label className="text-xs font-bold text-slate-600">বইয়ের ফাইল (.pdf / .txt) বা টেক্সট</label>
+            <label className="text-xs font-bold text-slate-600">বইয়ের ফাইল (.pdf / .txt / .html)</label>
             <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#DCF69A] text-[#11231D] text-xs font-extrabold cursor-pointer hover:bg-[#C6F36B] transition-colors">
               {extractingPdf ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-              <span>{extractingPdf ? pdfProgress || 'PDF লোড হচ্ছে...' : '.pdf বা .txt আপলোড'}</span>
+              <span>{extractingPdf ? pdfProgress || 'লোড হচ্ছে...' : '.pdf / .txt / .html আপলোড'}</span>
               <input
                 type="file"
-                accept=".pdf,.txt,.md,application/pdf,text/plain"
+                accept=".pdf,.txt,.md,.html,.htm,application/pdf,text/plain,text/html"
                 onChange={handleFileUpload}
                 disabled={extractingPdf}
                 className="hidden"
@@ -365,33 +504,118 @@ export default function AdminBookTab() {
 
           <textarea
             value={rawText}
-            onChange={e => setRawText(e.target.value)}
-            rows={8}
-            placeholder={'Chapter 1: A New Beginning\nIt was a bright cold day...\n\nChapter 2: The Journey\nThey set out at dawn...'}
+            onChange={e => {
+              setRawText(e.target.value)
+              setExcludedIndices(new Set())
+            }}
+            rows={7}
+            placeholder={'Chapter 1: A New Beginning\nIt was a bright cold day...'}
             className="w-full p-3 rounded-2xl border border-[#EAE6DC] text-xs font-mono text-slate-800 focus:outline-none focus:border-[#08543F] bg-[#FAF9F5]"
           />
         </div>
 
-        {/* Live Chapter Preview */}
-        {chapters.length > 0 && (
+        {/* Cleaner Toggles */}
+        {rawText.trim().length > 0 && (
+          <div className="flex items-center gap-2 flex-wrap text-xs">
+            <button
+              type="button"
+              onClick={() => setStripFront(v => !v)}
+              className={`px-3 py-1.5 rounded-full font-bold border ${
+                stripFront ? 'bg-[#08543F] text-white border-[#08543F]' : 'bg-white text-slate-600 border-[#EAE6DC]'
+              }`}
+            >
+              {stripFront ? '✓ শুরুর Copyright/Contents বাদ' : 'শুরুর অংশ রাখুন'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setStripBack(v => !v)}
+              className={`px-3 py-1.5 rounded-full font-bold border ${
+                stripBack ? 'bg-[#08543F] text-white border-[#08543F]' : 'bg-white text-slate-600 border-[#EAE6DC]'
+              }`}
+            >
+              {stripBack ? '✓ শেষের Notes/Index বাদ' : 'শেষের অংশ রাখুন'}
+            </button>
+            {(parsed.frontMatterRemoved || parsed.backMatterRemoved) && (
+              <button
+                type="button"
+                onClick={() => setShowRemoved(v => !v)}
+                className="px-3 py-1.5 rounded-full font-bold bg-[#FFF5D6] text-[#92580A] inline-flex items-center gap-1"
+              >
+                {showRemoved ? <EyeOff size={13} /> : <Eye size={13} />}
+                <span>{showRemoved ? 'বাদ দেওয়া অংশ লুকান' : 'বাদ দেওয়া অংশ দেখুন'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {showRemoved && (parsed.frontMatterRemoved || parsed.backMatterRemoved) && (
+          <div className="p-3 rounded-2xl bg-[#FFF5D6]/60 border border-amber-200 text-[11px] text-slate-700 space-y-2 max-h-40 overflow-y-auto">
+            {parsed.frontMatterRemoved && (
+              <div>
+                <p className="font-extrabold text-[#92580A]">বাদ দেওয়া শুরুর অংশ (Front Matter):</p>
+                <p className="line-clamp-3">{parsed.frontMatterRemoved}</p>
+              </div>
+            )}
+            {parsed.backMatterRemoved && (
+              <div>
+                <p className="font-extrabold text-[#92580A]">বাদ দেওয়া শেষের অংশ (Notes/Index):</p>
+                <p className="line-clamp-3">{parsed.backMatterRemoved}</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {parsed.suspiciousCapsCount > 0 && (
+          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-800 font-semibold">
+            {parsed.suspiciousCapsCount}টি জায়গায় ছোট/ভাঙা Drop Cap থাকতে পারে — পাবলিশের আগে প্রিভিউ দেখে নিন।
+          </div>
+        )}
+
+        {/* Live Chapter Preview with manual exclude */}
+        {parsed.chapters.length > 0 && (
           <div className="p-4 rounded-2xl bg-[#FAF9F5] border border-[#EAE6DC] space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-[#08543F] flex items-center gap-1.5">
                 <Layers size={14} />
-                <span>অধ্যায় প্রিভিউ ({chapters.length}টি অধ্যায় শনাক্ত হয়েছে)</span>
+                <span>অধ্যায় প্রিভিউ ({activeChapters.length} / {parsed.chapters.length}টি পাবলিশ হবে)</span>
               </span>
             </div>
-            <div className="max-h-48 overflow-y-auto divide-y divide-[#EAE6DC]">
-              {chapters.map(ch => (
-                <div key={ch.index} className="py-2 flex items-center justify-between gap-2 text-xs">
-                  <span className="font-bold text-[#11231D] truncate">
-                    {ch.index}. {ch.title}
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#EAE6DC] text-slate-600 font-semibold shrink-0">
-                    {ch.wordCount.toLocaleString()} words
-                  </span>
-                </div>
-              ))}
+            <div className="max-h-56 overflow-y-auto divide-y divide-[#EAE6DC]">
+              {parsed.chapters.map(ch => {
+                const isExcluded = excludedIndices.has(ch.index)
+                return (
+                  <div
+                    key={ch.index}
+                    className={`py-2 flex items-center justify-between gap-2 text-xs ${
+                      isExcluded ? 'opacity-40 line-through' : ''
+                    }`}
+                  >
+                    <span className="font-bold text-[#11231D] truncate">
+                      {ch.index}. {ch.title}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#EAE6DC] text-slate-600 font-semibold">
+                        {ch.wordCount.toLocaleString()} words
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExcludedIndices(prev => {
+                            const next = new Set(prev)
+                            if (next.has(ch.index)) next.delete(ch.index)
+                            else next.add(ch.index)
+                            return next
+                          })
+                        }
+                        title={isExcluded ? 'আবার যুক্ত করুন' : 'বাদ দিন'}
+                        className="p-1 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}
@@ -412,14 +636,14 @@ export default function AdminBookTab() {
         <button
           type="button"
           onClick={handlePublishBook}
-          disabled={publishing || !bookTitle.trim() || chapters.length === 0}
+          disabled={publishing || !bookTitle.trim() || activeChapters.length === 0}
           className="btn-primary w-full rounded-full py-3 text-sm disabled:opacity-50"
         >
           {publishing ? <Loader2 size={16} className="animate-spin" /> : <BookOpen size={16} />}
           <span>
             {publishing
               ? 'পাবলিশ হচ্ছে...'
-              : `সব অধ্যায় পাবলিশ করুন (${chapters.length}টি)`}
+              : `নির্বাচিত অধ্যায় পাবলিশ করুন (${activeChapters.length}টি)`}
           </span>
         </button>
       </div>
