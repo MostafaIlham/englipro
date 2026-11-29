@@ -134,11 +134,12 @@ export default function AdminIeltsTab() {
       return
     }
 
-    // Process in batches of 25 words (capped at 150 words per run to keep it fast)
+    // Process in batches of 15 words (capped at 150 words per run to keep it fast & reliable)
     const capped = freshCandidates.slice(0, 150)
     const collected: ExtractedIeltsWord[] = []
     const seenWords = new Set<string>(existingSet)
-    const batchSize = 25
+    const batchSize = 15
+    let lastErrorText = ''
 
     for (let i = 0; i < capped.length; i += batchSize) {
       const batch = capped.slice(i, i + batchSize)
@@ -150,6 +151,11 @@ export default function AdminIeltsTab() {
       })
       if (error) {
         console.warn('AI batch error:', error)
+        lastErrorText = error.message || 'Edge function error'
+        continue
+      }
+      if (data?.error) {
+        lastErrorText = String(data.error)
         continue
       }
       const list = Array.isArray(data?.words) ? data.words : []
@@ -180,7 +186,9 @@ export default function AdminIeltsTab() {
           }
         : {
             type: 'err',
-            text: 'AI থেকে শব্দ প্রসেস করা যায়নি। আবার চেষ্টা করুন।',
+            text: lastErrorText
+              ? `AI থেকে শব্দ প্রসেস করা যায়নি (${lastErrorText})`
+              : 'AI থেকে শব্দ প্রসেস করা যায়নি। আবার চেষ্টা করুন।',
           }
     )
     setExtracting(false)

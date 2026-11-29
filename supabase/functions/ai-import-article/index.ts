@@ -176,21 +176,32 @@ INPUT:
 ${rawText}`
 
       const ctrl = new AbortController()
-      const tm = setTimeout(() => ctrl.abort(), 15000)
-      let gRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: ieltsPrompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-          }),
-        }
-      ).finally(() => clearTimeout(tm))
+      const tm = setTimeout(() => ctrl.abort(), 45000)
+      let gRes: Response | null = null
+      try {
+        gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: ieltsPrompt }] }],
+              generationConfig: {
+                responseMimeType: 'application/json',
+                temperature: 0.1,
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+            }),
+          }
+        )
+      } catch {
+        gRes = null
+      } finally {
+        clearTimeout(tm)
+      }
 
-      if (!gRes.ok) {
+      if (!gRes || !gRes.ok) {
         gRes = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
           {
@@ -205,7 +216,8 @@ ${rawText}`
       }
 
       if (!gRes.ok) {
-        return new Response(JSON.stringify({ error: 'Gemini busy' }), {
+        const errBody = await gRes.text().catch(() => '')
+        return new Response(JSON.stringify({ error: `Gemini error (${gRes.status}): ${errBody.slice(0, 140)}` }), {
           status: 502,
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
