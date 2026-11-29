@@ -32,6 +32,11 @@ export interface PdfChapterOutput {
   lastLines: string[]
   flags: string[]
   inlineImages?: InlineChapterImage[]
+  chapterReport?: {
+    placedByReferencePages: number[]
+    placedByPositionPages: number[]
+    removedPages: number[]
+  }
 }
 
 export interface PdfExtractSummary {
@@ -351,6 +356,7 @@ interface RawExtractedPageImage {
   pageWidth: number
   pageHeight: number
   blob: Blob
+  imageHash: string
   width: number
   height: number
   previewUrl: string
@@ -358,6 +364,17 @@ interface RawExtractedPageImage {
   label: string | null
   keep: boolean
   autoRemovedReason?: string
+}
+
+async function computeBlobHash(blob: Blob): Promise<string> {
+  const buf = new Uint8Array(await blob.arrayBuffer())
+  let h = 2166136261
+  const step = Math.max(1, Math.floor(buf.length / 256))
+  for (let i = 0; i < buf.length; i += step) {
+    h ^= buf[i]
+    h = Math.imul(h, 16777619)
+  }
+  return `${buf.length}:${h >>> 0}`
 }
 
 async function extractImagesFromPage(
@@ -517,6 +534,7 @@ async function extractImagesFromPage(
       const rawCrop = await new Promise<Blob | null>(res => cropCanvas.toBlob(b => res(b), 'image/png'))
       if (!rawCrop) continue
       const compressed = await compressImageToWebP(rawCrop, 800, 100 * 1024)
+      const imageHash = await computeBlobHash(compressed.blob)
 
       results.push({
         pageNum,
@@ -526,6 +544,7 @@ async function extractImagesFromPage(
         pageWidth,
         pageHeight,
         blob: compressed.blob,
+        imageHash,
         width: compressed.width,
         height: compressed.height,
         previewUrl: compressed.previewUrl,
@@ -541,23 +560,51 @@ async function extractImagesFromPage(
   return results
 }
 
+/**
+ * Places extracted images inline inside a chapter's paragraph list.
+ * Note: pdf.js y=0 is at the BOTTOM of the page and y=pageHeight is at the TOP.
+ * - Rule 2 (Reference override): if caption label (e.g. "Figure 2.1") is mentioned in a paragraph,
+ *   place right after the FIRST paragraph that mentions it.
+ * - Rule 1 (Position-based): otherwise on page P, find the body line nearest ABOVE the image
+ *   (ln.y >= img.y - 4, smallest ln.y - img.y) and insert after its paragraph. If the image is
+ *   above the first body line on page P, insert before the paragraph containing that first line.
+ */
 function attachImagesToChapter(
   body: string,
   chLines: PdfLine[],
   pageImages: RawExtractedPageImage[],
   report: PdfImportReport
-): InlineChapterImage[] {
-  if (pageImages.length === 0) return []
+): {
+  inlineImages: InlineChapterImage[]
+  chapterReport: {
+    placedByReferencePages: number[]
+    placedByPositionPages: number[]
+    removedPages: number[]
+  }
+} {
+  const chapterReport = {
+    placedByReferencePages: [] as number[],
+    placedByPositionPages: [] as number[],
+    removedPages: [] as number[],
+  }
+  if (pageImages.length === 0) return { inlineImages: [], chapterReport }
   const paras = body.split(/\n\s*\n/).filter(Boolean)
-  if (paras.length === 0) return []
+  if (paras.length === 0) return { inlineImages: [], chapterReport }
 
-  const inline: InlineChapterImage[] = []
+  const findParaIndexForLine = (ln: PdfLine): number => {
+    const clean = ln.text.replace(/\s+/g, ' ').trim().toLowerCase()
+    if (!clean) return -1
+    const snippet = clean.slice(0, 32)
+    return paras.findIndex(p => p.toLowerCase().includes(snippet))
+  }
+
+  const inlineImages: InlineChapterImage[] = []
   for (let i = 0; i < pageImages.length; i++) {
     const img = pageImages[i]
     let afterParagraph = -1
     let placedBy: 'reference' | 'position' = 'position'
 
-    // 1. Anchor by explicit label reference (e.g. "Figure 2.1") or diagram phrase
+    // 1. Reference override: explicit label (e.g. "Figure 2.1") or diagram phrase
     if (img.label) {
       const refIdx = paras.findIndex(p => p.toLowerCase().includes(img.label!.toLowerCase()))
       if (refIdx !== -1) {
@@ -577,36 +624,49 @@ function attachImagesToChapter(
       }
     }
 
-    // 2. Otherwise anchor by nearest paragraph on the same page (never default to top of chapter)
+    // 2. Position-based placement on page P (pdf.js y=0 is bottom, y=pageHeight is top)
     if (afterParagraph === -1) {
-      const samePageLines = chLines.filter(l => l.pageNum === img.pageNum)
-      let nearestLine = samePageLines[0]
-      let minDist = Infinity
-      for (const ln of samePageLines) {
-        const d = Math.abs(ln.y - img.y)
-        if (d < minDist) {
-          minDist = d
-          nearestLine = ln
+      const samePageLines = chLines
+        .filter(l => l.pageNum === img.pageNum && l.text.trim().length > 0)
+        .sort((a, b) => b.y - a.y) // top-to-bottom
+
+      const linesAbove = samePageLines.filter(l => l.y >= img.y - 4)
+      if (linesAbove.length > 0) {
+        // Nearest body line above the image = lowest y among linesAbove
+        const nearestAbove = linesAbove[linesAbove.length - 1]
+        const pIdx = findParaIndexForLine(nearestAbove)
+        if (pIdx !== -1) {
+          afterParagraph = pIdx + 1
+        }
+      } else if (samePageLines.length > 0) {
+        // Image is above the first body line on page P -> insert BEFORE that first line's paragraph
+        const firstLineOnPage = samePageLines[0]
+        const pIdx = findParaIndexForLine(firstLineOnPage)
+        if (pIdx !== -1) {
+          afterParagraph = pIdx
         }
       }
-      if (nearestLine) {
-        const snippet = nearestLine.text.slice(0, 28).toLowerCase()
-        const matchPara = paras.findIndex(p => p.toLowerCase().includes(snippet))
-        afterParagraph = matchPara !== -1 ? matchPara + 1 : Math.max(1, Math.floor(paras.length / 2))
-      } else {
+
+      if (afterParagraph === -1) {
         afterParagraph = Math.max(1, Math.floor(paras.length / 2))
       }
       placedBy = 'position'
     }
 
     if (img.keep) {
-      if (placedBy === 'reference') report.autoPlacedByReference++
-      else report.autoPlacedByPosition++
+      if (placedBy === 'reference') {
+        report.autoPlacedByReference++
+        chapterReport.placedByReferencePages.push(img.pageNum)
+      } else {
+        report.autoPlacedByPosition++
+        chapterReport.placedByPositionPages.push(img.pageNum)
+      }
     } else {
       report.autoRemoved++
+      chapterReport.removedPages.push(img.pageNum)
     }
 
-    inline.push({
+    inlineImages.push({
       id: `pdf-img-${img.pageNum}-${i}-${Math.random().toString(36).slice(2, 6)}`,
       blob: img.blob,
       previewUrl: img.previewUrl,
@@ -614,13 +674,13 @@ function attachImagesToChapter(
       height: img.height,
       caption: img.caption || `Figure (p.${img.pageNum})`,
       label: img.label,
-      afterParagraph: Math.max(1, Math.min(afterParagraph, paras.length)),
+      afterParagraph: Math.max(0, Math.min(afterParagraph, paras.length)),
       keep: img.keep,
       placedBy,
       autoRemovedReason: img.autoRemovedReason,
     })
   }
-  return inline
+  return { inlineImages, chapterReport }
 }
 
 export async function extractPdfBookWithGeometry(
@@ -858,22 +918,22 @@ export async function extractPdfBookWithGeometry(
     return true
   })
 
-  // Auto-remove repeated captionless decorative images (e.g. chapter-opener dotted banners appearing on 3+ pages)
-  const dimFreq = new Map<string, number>()
-  rawImagesByPage.forEach(imgs => {
+  // Auto-remove repeated decorative images ONLY when the SAME image hash appears on 3+ different pages
+  const hashPages = new Map<string, Set<number>>()
+  rawImagesByPage.forEach((imgs, pg) => {
     for (const im of imgs) {
       if (im.caption) continue
-      const key = `${Math.round(im.pdfWidth / 15)}x${Math.round(im.pdfHeight / 15)}`
-      dimFreq.set(key, (dimFreq.get(key) || 0) + 1)
+      if (!hashPages.has(im.imageHash)) hashPages.set(im.imageHash, new Set())
+      hashPages.get(im.imageHash)!.add(pg)
     }
   })
   rawImagesByPage.forEach(imgs => {
     for (const im of imgs) {
       if (!im.caption) {
-        const key = `${Math.round(im.pdfWidth / 15)}x${Math.round(im.pdfHeight / 15)}`
-        if ((dimFreq.get(key) || 0) >= 3) {
+        const pages = hashPages.get(im.imageHash)
+        if (pages && pages.size >= 3) {
           im.keep = false
-          im.autoRemovedReason = 'পুনরাবৃত্তি হওয়া অলংকরণ (Decorative banner)'
+          im.autoRemovedReason = `একই ছবি ${pages.size}টি পৃষ্ঠায় পুনরাবৃত্তি`
         }
       }
     }
@@ -949,7 +1009,7 @@ export async function extractPdfBookWithGeometry(
               }
             }
           }
-          const inlineImages = attachImagesToChapter(body, chLines, chPageImgs, report)
+          const { inlineImages, chapterReport } = attachImagesToChapter(body, chLines, chPageImgs, report)
           const flags = getChapterFlags(body, wc)
           if (flags.length > 0) report.flaggedForReview++
 
@@ -962,6 +1022,7 @@ export async function extractPdfBookWithGeometry(
             lastLines,
             flags,
             inlineImages,
+            chapterReport,
           })
         }
       }
@@ -990,7 +1051,12 @@ export async function extractPdfBookWithGeometry(
   const bodyText = joinLinesToParagraphs(cleanLines, bodyFontSize, detectedHeadings)
   const allImgs: RawExtractedPageImage[] = []
   rawImagesByPage.forEach(arr => allImgs.push(...arr))
-  const fallbackInline = attachImagesToChapter(bodyText, cleanLines, allImgs, report)
+  const { inlineImages: fallbackInline, chapterReport: fallbackReport } = attachImagesToChapter(
+    bodyText,
+    cleanLines,
+    allImgs,
+    report
+  )
   return {
     isScanned: false,
     totalPages,
@@ -1010,6 +1076,7 @@ export async function extractPdfBookWithGeometry(
         ...getPreviewLines(bodyText),
         flags: [],
         inlineImages: fallbackInline,
+        chapterReport: fallbackReport,
       },
     ],
     frontMatterText: '',
