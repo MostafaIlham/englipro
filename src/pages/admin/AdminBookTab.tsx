@@ -9,10 +9,12 @@ import {
   Trash2,
   Eye,
   EyeOff,
+  ImagePlus,
 } from 'lucide-react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { extractPdfBookWithGeometry, type PdfExtractSummary } from '../../lib/pdfBookExtractor'
+import { compressImageToWebP, uploadBookImageToStorage } from '../../lib/bookImageHelper'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 
@@ -333,6 +335,22 @@ export default function AdminBookTab() {
   const [rawText, setRawText] = useState('')
   const [stripFront, setStripFront] = useState(true)
   const [stripBack, setStripBack] = useState(true)
+  const [includeImages, setIncludeImages] = useState(false)
+  const [chapterImages, setChapterImages] = useState<
+    Record<
+      number,
+      {
+        id: string
+        blob: Blob
+        previewUrl: string
+        width: number
+        height: number
+        caption: string
+        afterParagraph: number
+        keep: boolean
+      }[]
+    >
+  >({})
   const [showRemoved, setShowRemoved] = useState(false)
   const [excludedIndices, setExcludedIndices] = useState<Set<number>>(new Set())
 
@@ -457,20 +475,53 @@ export default function AdminBookTab() {
       const baseTime = Date.now()
       const cleanTitle = cleanBookTitle(bookTitle.trim())
 
-      const rows = activeChapters.map((ch, idx) => ({
-        title: `${cleanTitle} — ${ch.title}`,
-        subtitle: ch.title,
-        source: cleanTitle,
-        author: author.trim() || 'EngliPro Library',
-        section,
-        level,
-        cover_image: coverImage.trim() || null,
-        body_md: ch.body,
-        bangla_body: null,
-        is_published: true,
-        published_at: new Date(baseTime + idx * 1000).toISOString(),
-        created_by: user.id,
-      }))
+      const rows = []
+      for (let idx = 0; idx < activeChapters.length; idx++) {
+        const ch = activeChapters[idx]
+        let finalBody = ch.body
+
+        if (includeImages) {
+          const imgs = (chapterImages[ch.index] || []).filter(im => im.keep)
+          if (imgs.length > 0) {
+            const paras = ch.body.split(/\n\s*\n/)
+            const insertions = new Map<number, string[]>()
+
+            for (let j = 0; j < imgs.length; j++) {
+              const im = imgs[j]
+              const url = await uploadBookImageToStorage(im.blob, cleanTitle, ch.index, j + 1)
+              const safeCap = im.caption.replace(/[\[\]]/g, '').trim()
+              const mdImg = `![${safeCap}](${url})`
+              const pos = Math.max(0, Math.min(im.afterParagraph, paras.length))
+              const arr = insertions.get(pos) || []
+              arr.push(mdImg)
+              insertions.set(pos, arr)
+            }
+
+            const rebuilt: string[] = []
+            if (insertions.has(0)) rebuilt.push(...insertions.get(0)!)
+            paras.forEach((p, pIdx) => {
+              rebuilt.push(p)
+              if (insertions.has(pIdx + 1)) rebuilt.push(...insertions.get(pIdx + 1)!)
+            })
+            finalBody = rebuilt.join('\n\n')
+          }
+        }
+
+        rows.push({
+          title: `${cleanTitle} — ${ch.title}`,
+          subtitle: ch.title,
+          source: cleanTitle,
+          author: author.trim() || 'EngliPro Library',
+          section,
+          level,
+          cover_image: coverImage.trim() || null,
+          body_md: finalBody,
+          bangla_body: null,
+          is_published: true,
+          published_at: new Date(baseTime + idx * 1000).toISOString(),
+          created_by: user.id,
+        })
+      }
 
       const { error } = await supabase.from('articles').insert(rows)
       if (error) throw error
@@ -483,6 +534,7 @@ export default function AdminBookTab() {
       setAuthor('')
       setCoverImage('')
       setRawText('')
+      setChapterImages({})
       setExcludedIndices(new Set())
     } catch (err: any) {
       setResultMsg({
@@ -616,6 +668,18 @@ export default function AdminBookTab() {
               }`}
             >
               {stripBack ? '✓ শেষের Notes/Index বাদ' : 'শেষের অংশ রাখুন'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIncludeImages(v => !v)}
+              className={`px-3 py-1.5 rounded-full font-bold border inline-flex items-center gap-1 ${
+                includeImages
+                  ? 'bg-[#DCF69A] text-[#11231D] border-[#C6F36B]'
+                  : 'bg-white text-slate-600 border-[#EAE6DC]'
+              }`}
+            >
+              <ImagePlus size={13} />
+              <span>{includeImages ? '✓ বই + ছবি/ডায়াগ্রাম মোড চালু' : 'ছবি/ডায়াগ্রাম যোগ করুন (ঐচ্ছিক)'}</span>
             </button>
             {(parsed.frontMatterRemoved || parsed.backMatterRemoved) && (
               <button
@@ -764,6 +828,126 @@ export default function AdminBookTab() {
                             ))}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {includeImages && !isExcluded && (
+                      <div className="p-2.5 rounded-xl bg-white border border-dashed border-[#BEE3CE] space-y-2">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-[11px] font-bold text-[#08543F]">
+                            অধ্যায়ের ছবি / ডায়াগ্রাম ({(chapterImages[ch.index] || []).filter(i => i.keep).length}টি)
+                          </span>
+                          <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E8F5EE] hover:bg-[#DCF69A] text-[#08543F] text-[11px] font-bold cursor-pointer">
+                            <ImagePlus size={12} />
+                            <span>+ ছবি যোগ</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              multiple
+                              className="hidden"
+                              onChange={async ev => {
+                                const files = Array.from(ev.target.files || [])
+                                if (files.length === 0) return
+                                const paraCount = ch.body.split(/\n\s*\n/).filter(Boolean).length
+                                const added: (typeof chapterImages)[number] = []
+                                for (const f of files) {
+                                  const comp = await compressImageToWebP(f)
+                                  added.push({
+                                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                                    blob: comp.blob,
+                                    previewUrl: comp.previewUrl,
+                                    width: comp.width,
+                                    height: comp.height,
+                                    caption: f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '),
+                                    afterParagraph: Math.min(1, paraCount),
+                                    keep: true,
+                                  })
+                                }
+                                setChapterImages(prev => ({
+                                  ...prev,
+                                  [ch.index]: [...(prev[ch.index] || []), ...added],
+                                }))
+                                ev.target.value = ''
+                              }}
+                            />
+                          </label>
+                        </div>
+
+                        {(chapterImages[ch.index] || []).map(im => {
+                          const paraCount = ch.body.split(/\n\s*\n/).filter(Boolean).length
+                          return (
+                            <div
+                              key={im.id}
+                              className={`flex items-start gap-2.5 p-2 rounded-lg border text-[11px] ${
+                                im.keep ? 'bg-[#FAF9F5] border-[#EAE6DC]' : 'bg-slate-50 border-slate-200 opacity-50'
+                              }`}
+                            >
+                              <img
+                                src={im.previewUrl}
+                                alt={im.caption}
+                                className="w-14 h-14 object-cover rounded-lg border border-[#EAE6DC] shrink-0"
+                              />
+                              <div className="flex-1 space-y-1 min-w-0">
+                                <input
+                                  type="text"
+                                  value={im.caption}
+                                  onChange={ev => {
+                                    const val = ev.target.value
+                                    setChapterImages(prev => ({
+                                      ...prev,
+                                      [ch.index]: (prev[ch.index] || []).map(x =>
+                                        x.id === im.id ? { ...x, caption: val } : x
+                                      ),
+                                    }))
+                                  }}
+                                  placeholder="Caption (e.g. Figure 3.1: Habit Loop)"
+                                  className="w-full px-2 py-1 rounded border border-[#EAE6DC] bg-white text-[11px]"
+                                />
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <select
+                                    value={im.afterParagraph}
+                                    onChange={ev => {
+                                      const pos = Number(ev.target.value)
+                                      setChapterImages(prev => ({
+                                        ...prev,
+                                        [ch.index]: (prev[ch.index] || []).map(x =>
+                                          x.id === im.id ? { ...x, afterParagraph: pos } : x
+                                        ),
+                                      }))
+                                    }}
+                                    className="px-2 py-0.5 rounded border border-[#EAE6DC] bg-white text-[11px]"
+                                  >
+                                    <option value={0}>শুরুতে</option>
+                                    {Array.from({ length: paraCount }, (_, pIdx) => (
+                                      <option key={pIdx + 1} value={pIdx + 1}>
+                                        প্যারাগ্রাফ {pIdx + 1}-এর পর
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <span className="text-slate-500">
+                                    {im.width}×{im.height} · {Math.round(im.blob.size / 1024)}KB WebP
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setChapterImages(prev => ({
+                                        ...prev,
+                                        [ch.index]: (prev[ch.index] || []).map(x =>
+                                          x.id === im.id ? { ...x, keep: !x.keep } : x
+                                        ),
+                                      }))
+                                    }
+                                    className={`px-2 py-0.5 rounded font-bold ${
+                                      im.keep ? 'bg-red-50 text-red-700' : 'bg-[#E8F5EE] text-[#08543F]'
+                                    }`}
+                                  >
+                                    {im.keep ? 'বাদ দিন' : 'রাখুন'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
                   </div>

@@ -95,6 +95,7 @@ export default function NewspaperPage() {
   const [selectedPhrase, setSelectedPhrase] = useState<PhraseEntry | null>(null)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [zoomedImage, setZoomedImage] = useState<{ url: string; caption: string } | null>(null)
 
   // Track saved words & session taps (for re-read tracker)
   const [savedWords, setSavedWords] = useState<Set<string>>(new Set())
@@ -566,28 +567,70 @@ export default function NewspaperPage() {
       <article className="space-y-6">
         {readingMode === 'paragraph' && (
           <div className="space-y-6 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) => (
-              <div key={idx} className="space-y-3">
-                <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
-                  <TappableText
-                    text={para}
-                    onWordTap={handleWordTap}
-                    isFirstParagraph={idx === 0}
-                    enableDropCap={enableDropCap}
-                    selectedWord={selectedWord}
-                    savedWords={savedWords}
-                  />
-                </p>
-                {banglaParagraphs[idx] && (
-                  <div className="p-4 rounded-2xl bg-white border border-[#EAE6DC]">
-                    <span className="text-[10px] font-bold text-[#08543F] uppercase tracking-wider block mb-1">
-                      বাংলা অনুবাদ
-                    </span>
-                    <p className="bn text-slate-700 leading-relaxed">{banglaParagraphs[idx]}</p>
-                  </div>
-                )}
-              </div>
-            ))}
+            {paragraphs.map((para, idx) => {
+              const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
+              if (imgMatch) {
+                const [, caption, url] = imgMatch
+                return (
+                  <figure key={idx} className="my-4 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setZoomedImage({ url, caption })}
+                      className="block w-full overflow-hidden rounded-2xl border border-[#EAE6DC] bg-white shadow-soft cursor-zoom-in"
+                    >
+                      <img
+                        src={url}
+                        alt={caption || 'Book diagram'}
+                        loading="lazy"
+                        className="w-full h-auto object-contain"
+                      />
+                    </button>
+                    {caption && (
+                      <figcaption className="text-xs text-slate-600 text-center leading-relaxed font-ui px-2">
+                        <TappableText
+                          text={caption}
+                          onWordTap={handleWordTap}
+                          selectedWord={selectedWord}
+                          savedWords={savedWords}
+                        />
+                      </figcaption>
+                    )}
+                  </figure>
+                )
+              }
+              if (para.startsWith('## ')) {
+                return (
+                  <h2
+                    key={idx}
+                    className="font-display text-lg font-extrabold text-[#11231D] tracking-tight pt-3"
+                  >
+                    {para.slice(3)}
+                  </h2>
+                )
+              }
+              return (
+                <div key={idx} className="space-y-3">
+                  <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
+                    <TappableText
+                      text={para}
+                      onWordTap={handleWordTap}
+                      isFirstParagraph={idx === 0}
+                      enableDropCap={enableDropCap}
+                      selectedWord={selectedWord}
+                      savedWords={savedWords}
+                    />
+                  </p>
+                  {banglaParagraphs[idx] && (
+                    <div className="p-4 rounded-2xl bg-white border border-[#EAE6DC]">
+                      <span className="text-[10px] font-bold text-[#08543F] uppercase tracking-wider block mb-1">
+                        বাংলা অনুবাদ
+                      </span>
+                      <p className="bn text-slate-700 leading-relaxed">{banglaParagraphs[idx]}</p>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
           </div>
         )}
 
@@ -640,15 +683,48 @@ export default function NewspaperPage() {
 
         {readingMode === 'tap_only' && (
           <div className="space-y-5 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) =>
-              para.startsWith('## ') ? (
-                <h2
-                  key={idx}
-                  className="font-display text-lg font-extrabold text-[#11231D] tracking-tight pt-3"
-                >
-                  {para.slice(3)}
-                </h2>
-              ) : (
+            {paragraphs.map((para, idx) => {
+              const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
+              if (imgMatch) {
+                const [, caption, url] = imgMatch
+                return (
+                  <figure key={idx} className="my-4 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setZoomedImage({ url, caption })}
+                      className="block w-full overflow-hidden rounded-2xl border border-[#EAE6DC] bg-white shadow-soft cursor-zoom-in"
+                    >
+                      <img
+                        src={url}
+                        alt={caption || 'Book diagram'}
+                        loading="lazy"
+                        className="w-full h-auto object-contain"
+                      />
+                    </button>
+                    {caption && (
+                      <figcaption className="text-xs text-slate-600 text-center leading-relaxed font-ui px-2">
+                        <TappableText
+                          text={caption}
+                          onWordTap={handleWordTap}
+                          selectedWord={selectedWord}
+                          savedWords={savedWords}
+                        />
+                      </figcaption>
+                    )}
+                  </figure>
+                )
+              }
+              if (para.startsWith('## ')) {
+                return (
+                  <h2
+                    key={idx}
+                    className="font-display text-lg font-extrabold text-[#11231D] tracking-tight pt-3"
+                  >
+                    {para.slice(3)}
+                  </h2>
+                )
+              }
+              return (
                 <p key={idx} className={`${textSizeClass} font-serif text-[#1A2B24]`}>
                   <TappableText
                     text={para}
@@ -660,7 +736,7 @@ export default function NewspaperPage() {
                   />
                 </p>
               )
-            )}
+            })}
           </div>
         )}
       </article>
@@ -815,6 +891,34 @@ export default function NewspaperPage() {
           setSessionSavedCount(c => c + 1)
         }}
       />
+
+      {/* ── Full-screen Zoomable Image Lightbox ─────────────────────────── */}
+      {zoomedImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 animate-fade-in"
+          onClick={() => setZoomedImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setZoomedImage(null)}
+            className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-lg font-bold"
+            aria-label="Close image"
+          >
+            ✕
+          </button>
+          <img
+            src={zoomedImage.url}
+            alt={zoomedImage.caption || 'Book figure'}
+            className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+            onClick={e => e.stopPropagation()}
+          />
+          {zoomedImage.caption && (
+            <p className="mt-3 text-xs sm:text-sm text-white/90 text-center max-w-lg px-3">
+              {zoomedImage.caption}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   )
 }
