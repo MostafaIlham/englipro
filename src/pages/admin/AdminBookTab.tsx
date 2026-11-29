@@ -433,7 +433,7 @@ export default function AdminBookTab() {
       const summary = await extractPdfBookWithGeometry(arrayBuf, {
         stripFront,
         stripBack,
-        extractImages: true,
+        extractImages: includeImages,
         onProgress: setPdfProgress,
       })
 

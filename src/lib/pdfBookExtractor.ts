@@ -436,16 +436,23 @@ async function extractImagesFromPage(
 
         const pdfW = Math.hypot(ctm[0], ctm[1])
         const pdfH = Math.hypot(ctm[2], ctm[3])
+        if (pdfW < 40 || pdfH < 40) continue
         const imgY = ctm[5] + pdfH / 2
 
         const imgObj: any = await new Promise(resolve => {
+          const timer = setTimeout(() => resolve(null), 400)
           try {
             if (page.objs.has(imgName)) {
+              clearTimeout(timer)
               resolve(page.objs.get(imgName))
             } else {
-              page.objs.get(imgName, (obj: any) => resolve(obj))
+              page.objs.get(imgName, (obj: any) => {
+                clearTimeout(timer)
+                resolve(obj)
+              })
             }
           } catch {
+            clearTimeout(timer)
             resolve(null)
           }
         })
