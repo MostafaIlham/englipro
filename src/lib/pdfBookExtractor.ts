@@ -410,124 +410,125 @@ async function extractImagesFromPage(
   pageNum: number,
   pageWidth: number,
   pageHeight: number,
-  pageLines: PdfLine[]
+  pageLines: PdfLine[],
+  fullScan: boolean
 ): Promise<RawExtractedPageImage[]> {
   const results: RawExtractedPageImage[] = []
   try {
-    const opList = await page.getOperatorList()
-    const OPS = pdfjsLib.OPS
-    let ctm = [1, 0, 0, 1, 0, 0]
-    const stack: number[][] = []
-    const seenNames = new Set<string>()
+    if (fullScan) {
+      const opList = await page.getOperatorList()
+      const OPS = pdfjsLib.OPS
+      let ctm = [1, 0, 0, 1, 0, 0]
+      const stack: number[][] = []
+      const seenNames = new Set<string>()
 
-    for (let i = 0; i < opList.fnArray.length; i++) {
-      const fn = opList.fnArray[i]
-      const args = opList.argsArray[i]
-      if (fn === OPS.save) {
-        stack.push([...ctm])
-      } else if (fn === OPS.restore) {
-        ctm = stack.pop() || [1, 0, 0, 1, 0, 0]
-      } else if (fn === OPS.transform && Array.isArray(args)) {
-        ctm = mulTransform(ctm, args)
-      } else if (fn === OPS.paintImageXObject && args?.[0]) {
-        const imgName = String(args[0])
-        if (seenNames.has(imgName)) continue
-        seenNames.add(imgName)
+      for (let i = 0; i < opList.fnArray.length; i++) {
+        const fn = opList.fnArray[i]
+        const args = opList.argsArray[i]
+        if (fn === OPS.save) {
+          stack.push([...ctm])
+        } else if (fn === OPS.restore) {
+          ctm = stack.pop() || [1, 0, 0, 1, 0, 0]
+        } else if (fn === OPS.transform && Array.isArray(args)) {
+          ctm = mulTransform(ctm, args)
+        } else if (fn === OPS.paintImageXObject && args?.[0]) {
+          const imgName = String(args[0])
+          if (seenNames.has(imgName)) continue
+          seenNames.add(imgName)
 
-        const pdfW = Math.hypot(ctm[0], ctm[1])
-        const pdfH = Math.hypot(ctm[2], ctm[3])
-        if (pdfW < 40 || pdfH < 40) continue
-        const imgY = ctm[5] + pdfH / 2
+          const pdfW = Math.hypot(ctm[0], ctm[1])
+          const pdfH = Math.hypot(ctm[2], ctm[3])
+          if (pdfW < 40 || pdfH < 40) continue
+          const imgY = ctm[5] + pdfH / 2
 
-        const imgObj: any = await new Promise(resolve => {
-          const timer = setTimeout(() => resolve(null), 400)
-          try {
-            if (page.objs.has(imgName)) {
-              clearTimeout(timer)
-              resolve(page.objs.get(imgName))
-            } else {
-              page.objs.get(imgName, (obj: any) => {
+          const imgObj: any = await new Promise(resolve => {
+            const timer = setTimeout(() => resolve(null), 400)
+            try {
+              if (page.objs.has(imgName)) {
                 clearTimeout(timer)
-                resolve(obj)
-              })
+                resolve(page.objs.get(imgName))
+              } else {
+                page.objs.get(imgName, (obj: any) => {
+                  clearTimeout(timer)
+                  resolve(obj)
+                })
+              }
+            } catch {
+              clearTimeout(timer)
+              resolve(null)
             }
-          } catch {
-            clearTimeout(timer)
-            resolve(null)
-          }
-        })
-        if (!imgObj || !imgObj.width || !imgObj.height) continue
+          })
+          if (!imgObj || !imgObj.width || !imgObj.height) continue
 
-        const compressed = await rawPdfImgToWebP(imgObj)
-        if (!compressed) continue
+          const compressed = await rawPdfImgToWebP(imgObj)
+          if (!compressed) continue
 
-        // Find nearby caption line
-        let caption = ''
-        let label: string | null = null
-        let bestDist = Infinity
-        for (const ln of pageLines) {
-          if (CAPTION_LINE_RE.test(ln.text.trim())) {
-            const dist = Math.abs(ln.y - imgY)
-            if (dist < pdfH + 80 && dist < bestDist) {
-              bestDist = dist
-              caption = ln.text.trim()
-              const lblMatch = caption.match(/^(?:figure|fig\.?|table|chart|exhibit)\s*[\d.]+/i)
-              label = lblMatch ? lblMatch[0] : null
+          let caption = ''
+          let label: string | null = null
+          let bestDist = Infinity
+          for (const ln of pageLines) {
+            if (CAPTION_LINE_RE.test(ln.text.trim())) {
+              const dist = Math.abs(ln.y - imgY)
+              if (dist < pdfH + 80 && dist < bestDist) {
+                bestDist = dist
+                caption = ln.text.trim()
+                const lblMatch = caption.match(/^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.]+/i)
+                label = lblMatch ? lblMatch[0] : null
+              }
             }
           }
+
+          const inEdge = imgY > pageHeight * 0.92 || imgY < pageHeight * 0.08
+          const tooSmall = imgObj.width < 120 || imgObj.height < 120
+          const narrowNoCaption = !caption && pdfW < pageWidth * 0.2
+
+          let keep = true
+          let autoRemovedReason: string | undefined
+          if (tooSmall) {
+            keep = false
+            autoRemovedReason = 'ছোট আইকন (<120px)'
+          } else if (inEdge) {
+            keep = false
+            autoRemovedReason = 'পেজের উপরের/নিচের ৮% মার্জিনে'
+          } else if (narrowNoCaption) {
+            keep = false
+            autoRemovedReason = 'ক্যাপশনহীন ও সরু ছবি'
+          }
+
+          results.push({
+            pageNum,
+            y: imgY,
+            pdfWidth: pdfW,
+            pdfHeight: pdfH,
+            pageWidth,
+            pageHeight,
+            blob: compressed.blob,
+            width: compressed.width,
+            height: compressed.height,
+            previewUrl: compressed.previewUrl,
+            caption,
+            label,
+            keep,
+            autoRemovedReason,
+          })
         }
-
-        const inEdge = imgY > pageHeight * 0.92 || imgY < pageHeight * 0.08
-        const tooSmall = imgObj.width < 120 || imgObj.height < 120
-        const narrowNoCaption = !caption && pdfW < pageWidth * 0.2
-
-        let keep = true
-        let autoRemovedReason: string | undefined
-        if (tooSmall) {
-          keep = false
-          autoRemovedReason = 'ছোট আইকন (<120px)'
-        } else if (inEdge) {
-          keep = false
-          autoRemovedReason = 'পেজের উপরের/নিচের ৮% মার্জিনে'
-        } else if (narrowNoCaption) {
-          keep = false
-          autoRemovedReason = 'ক্যাপশনহীন ও সরু ছবি'
-        }
-
-        results.push({
-          pageNum,
-          y: imgY,
-          pdfWidth: pdfW,
-          pdfHeight: pdfH,
-          pageWidth,
-          pageHeight,
-          blob: compressed.blob,
-          width: compressed.width,
-          height: compressed.height,
-          previewUrl: compressed.previewUrl,
-          caption,
-          label,
-          keep,
-          autoRemovedReason,
-        })
       }
     }
 
-    // Vector diagram fallback: if a page has a "FIGURE 1:" / "TABLE" / "CHART" caption
-    // with a blank/vector region above it (>= 80pt) and no bitmap image nearby, render & crop that region!
+    // Fast diagram/plot capture: whenever a page has a "FIGURE 1:" / "TABLE" / "CHART" caption,
+    // render & crop the diagram region above it (captures both vector plots and bitmap figures)
     const captionLines = pageLines.filter(ln => CAPTION_LINE_RE.test(ln.text.trim()))
     for (const capLn of captionLines) {
       const hasBitmapNearby = results.some(r => Math.abs(r.y - capLn.y) < 160)
       if (hasBitmapNearby) continue
 
-      // Find nearest text line well above the diagram (ignoring tiny axis labels inside the chart)
       const upperLines = pageLines.filter(
         ln => ln.y > capLn.y + 90 && ln.y < pageHeight * 0.92 && countWords(ln.text) >= 5
       )
-      const topPdfY = upperLines.length > 0 ? Math.min(...upperLines.map(u => u.y)) - 12 : pageHeight * 0.9
+      const topPdfY = upperLines.length > 0 ? Math.min(...upperLines.map(u => u.y)) - 12 : pageHeight * 0.92
       const bottomPdfY = capLn.y + 14
       const regionHeightPt = topPdfY - bottomPdfY
-      if (regionHeightPt < 80) continue
+      if (regionHeightPt < 70) continue
 
       const scale = 1.5
       const renderVp = page.getViewport({ scale })
@@ -537,13 +538,15 @@ async function extractImagesFromPage(
       const fCtx = fullCanvas.getContext('2d')
       if (!fCtx) continue
 
-      await page.render({ canvasContext: fCtx, viewport: renderVp, canvas: fullCanvas } as any).promise
+      await Promise.race([
+        page.render({ canvasContext: fCtx, viewport: renderVp, canvas: fullCanvas } as any).promise,
+        new Promise<void>(resolve => setTimeout(resolve, 3000)),
+      ])
 
-      // PDF y is bottom-up, canvas y is top-down
       const cropTopPx = Math.max(0, Math.round((pageHeight - topPdfY) * scale))
       const cropBottomPx = Math.min(fullCanvas.height, Math.round((pageHeight - bottomPdfY) * scale))
       const cropH = cropBottomPx - cropTopPx
-      if (cropH < 80) continue
+      if (cropH < 70) continue
 
       const cropCanvas = document.createElement('canvas')
       cropCanvas.width = fullCanvas.width
@@ -555,7 +558,7 @@ async function extractImagesFromPage(
       const rawCrop = await new Promise<Blob | null>(res => cropCanvas.toBlob(b => res(b), 'image/png'))
       if (!rawCrop) continue
       const compressed = await compressImageToWebP(rawCrop, 800, 100 * 1024)
-      const lblMatch = capLn.text.trim().match(/^(?:figure|fig\.?|table|chart|exhibit)\s*[\d.]+/i)
+      const lblMatch = capLn.text.trim().match(/^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.]+/i)
 
       results.push({
         pageNum,
@@ -809,8 +812,16 @@ export async function extractPdfBookWithGeometry(
       allLines.push(lineObj)
     }
 
-    if (options.extractImages) {
-      const imgs = await extractImagesFromPage(page, p, pageWidth, pageHeight, pageLines)
+    const hasCaptionOnPage = pageLines.some(ln => CAPTION_LINE_RE.test(ln.text.trim()))
+    if (options.extractImages || hasCaptionOnPage) {
+      const imgs = await extractImagesFromPage(
+        page,
+        p,
+        pageWidth,
+        pageHeight,
+        pageLines,
+        Boolean(options.extractImages)
+      )
       if (imgs.length > 0) {
         report.imagesFound += imgs.length
         rawImagesByPage.set(p, imgs)
