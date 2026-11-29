@@ -505,6 +505,67 @@ async function extractImagesFromPage(
         })
       }
     }
+
+    // Vector diagram fallback: if a page has a "FIGURE 1:" / "TABLE" / "CHART" caption
+    // with a blank/vector region above it (>= 80pt) and no bitmap image nearby, render & crop that region!
+    const captionLines = pageLines.filter(ln => CAPTION_LINE_RE.test(ln.text.trim()))
+    for (const capLn of captionLines) {
+      const hasBitmapNearby = results.some(r => Math.abs(r.y - capLn.y) < 160)
+      if (hasBitmapNearby) continue
+
+      // Find nearest text line well above the diagram (ignoring tiny axis labels inside the chart)
+      const upperLines = pageLines.filter(
+        ln => ln.y > capLn.y + 90 && ln.y < pageHeight * 0.92 && countWords(ln.text) >= 5
+      )
+      const topPdfY = upperLines.length > 0 ? Math.min(...upperLines.map(u => u.y)) - 12 : pageHeight * 0.9
+      const bottomPdfY = capLn.y + 14
+      const regionHeightPt = topPdfY - bottomPdfY
+      if (regionHeightPt < 80) continue
+
+      const scale = 1.5
+      const renderVp = page.getViewport({ scale })
+      const fullCanvas = document.createElement('canvas')
+      fullCanvas.width = Math.round(renderVp.width)
+      fullCanvas.height = Math.round(renderVp.height)
+      const fCtx = fullCanvas.getContext('2d')
+      if (!fCtx) continue
+
+      await page.render({ canvasContext: fCtx, viewport: renderVp, canvas: fullCanvas } as any).promise
+
+      // PDF y is bottom-up, canvas y is top-down
+      const cropTopPx = Math.max(0, Math.round((pageHeight - topPdfY) * scale))
+      const cropBottomPx = Math.min(fullCanvas.height, Math.round((pageHeight - bottomPdfY) * scale))
+      const cropH = cropBottomPx - cropTopPx
+      if (cropH < 80) continue
+
+      const cropCanvas = document.createElement('canvas')
+      cropCanvas.width = fullCanvas.width
+      cropCanvas.height = cropH
+      const cCtx = cropCanvas.getContext('2d')
+      if (!cCtx) continue
+      cCtx.drawImage(fullCanvas, 0, cropTopPx, fullCanvas.width, cropH, 0, 0, fullCanvas.width, cropH)
+
+      const rawCrop = await new Promise<Blob | null>(res => cropCanvas.toBlob(b => res(b), 'image/png'))
+      if (!rawCrop) continue
+      const compressed = await compressImageToWebP(rawCrop, 800, 100 * 1024)
+      const lblMatch = capLn.text.trim().match(/^(?:figure|fig\.?|table|chart|exhibit)\s*[\d.]+/i)
+
+      results.push({
+        pageNum,
+        y: (topPdfY + bottomPdfY) / 2,
+        pdfWidth: pageWidth,
+        pdfHeight: regionHeightPt,
+        pageWidth,
+        pageHeight,
+        blob: compressed.blob,
+        width: compressed.width,
+        height: compressed.height,
+        previewUrl: compressed.previewUrl,
+        caption: capLn.text.trim(),
+        label: lblMatch ? lblMatch[0] : null,
+        keep: true,
+      })
+    }
   } catch {
     // Non-fatal image extraction error on page
   }
