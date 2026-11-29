@@ -11,6 +11,7 @@ const NewspaperPage = lazy(() => import('./pages/reader/NewspaperPage'))
 const ReadingPortal = lazy(() => import('./pages/reader/ReadingPortal'))
 const MyWords = lazy(() => import('./pages/words/MyWords'))
 const DailyWords = lazy(() => import('./pages/words/DailyWords'))
+const IeltsVocabPage = lazy(() => import('./pages/words/IeltsVocabPage'))
 const QuizPage = lazy(() => import('./pages/quiz/QuizPage'))
 const ProgressPage = lazy(() => import('./pages/progress/ProgressPage'))
 const MenuSettings = lazy(() => import('./pages/more/MenuSettings'))
@@ -38,6 +39,7 @@ export default function App() {
             <Route path="/register"      element={<Register />} />
             <Route path="/words"         element={<MyWords />} />
             <Route path="/daily-words"   element={<DailyWords />} />
+            <Route path="/ielts"         element={<IeltsVocabPage />} />
             <Route path="/admin"         element={<AdminPanel />} />
             <Route path="/quiz"          element={<QuizPage />} />
             <Route path="/progress"      element={<ProgressPage />} />

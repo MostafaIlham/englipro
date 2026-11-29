@@ -473,6 +473,7 @@ export default function Home() {
           {[
             { label: 'আজকের সম্পাদকীয় পড়ুন', sub: "Read today's article", to: '/article/today' },
             { label: 'নতুন শব্দ শিখুন', sub: `${profile?.daily_goal || 10}টি শব্দ · Daily words`, to: '/daily-words' },
+            { label: 'IELTS ভোকাবুলারি', sub: 'IELTS Academic Word Bank · Daily Target', to: '/ielts' },
             { label: 'কুইজ দিন', sub: "Take today's quiz", to: '/quiz' },
           ].map(task => (
             <Link

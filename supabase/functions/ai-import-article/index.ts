@@ -142,6 +142,88 @@ Return strictly valid JSON matching this schema:
       })
     }
 
+    // ── Mode 0.5: IELTS Vocabulary Extractor (admin-only, batches of words/text) ──
+    if (mode === 'ielts_vocab' && rawText) {
+      if (!geminiKey) {
+        return new Response(JSON.stringify({ error: 'GEMINI_API_KEY not set' }), {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      const ieltsPrompt = `You are an expert IELTS vocabulary curriculum designer for Bangladeshi learners.
+Given the following list of English words or text excerpt from an IELTS PDF, extract the high-value IELTS academic vocabulary words (deduplicated, base lemma form) and return strictly valid JSON:
+{
+  "words": [
+    {
+      "word": "lowercase_lemma",
+      "word_root": "lowercase_lemma",
+      "phonetic": "/ipa/",
+      "part_of_speech": "noun|verb|adjective|adverb",
+      "bangla_meaning": "স্পষ্ট ও সঠিক বাংলা অর্থ",
+      "synonyms": ["syn1", "syn2", "syn3"],
+      "antonyms": ["ant1", "ant2"],
+      "example_en": "Clear academic IELTS-style example sentence.",
+      "example_bn": "উদাহরণ বাক্যের স্বাভাবিক বাংলা অনুবাদ।"
+    }
+  ]
+}
+Rules:
+- Deduplicate repeated words; keep each unique word once.
+- Maximum 3 accurate synonyms, maximum 2 clear antonyms (empty array [] if none).
+- Return up to 30 words from the input.
+
+INPUT:
+${rawText}`
+
+      const ctrl = new AbortController()
+      const tm = setTimeout(() => ctrl.abort(), 15000)
+      let gRes = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: ieltsPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+          }),
+        }
+      ).finally(() => clearTimeout(tm))
+
+      if (!gRes.ok) {
+        gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: ieltsPrompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+            }),
+          }
+        )
+      }
+
+      if (!gRes.ok) {
+        return new Response(JSON.stringify({ error: 'Gemini busy' }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      const gData = await gRes.json()
+      const txt = gData?.candidates?.[0]?.content?.parts?.[0]?.text
+      if (!txt) {
+        return new Response(JSON.stringify({ error: 'Empty response' }), {
+          status: 502,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(txt, {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      })
+    }
+
     // ── Mode 1: Fetch full articles from The Guardian Open API (server-side, no CORS) ──
     if (mode === 'guardian') {
       const params = new URLSearchParams({

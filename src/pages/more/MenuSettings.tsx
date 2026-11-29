@@ -1,7 +1,7 @@
 import { useState, useEffect, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  User, Bell, ShieldCheck, BookOpen, BookMarked, Zap,
+  User, Bell, ShieldCheck, BookOpen, BookMarked, Zap, GraduationCap,
   LogOut, LogIn, CheckCircle2, ChevronRight, Save, Loader2
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
@@ -12,6 +12,14 @@ import {
   getDesiredRetention,
   setDesiredRetention,
 } from '../../lib/fsrsScheduler'
+import {
+  getIeltsDailyTarget,
+  setIeltsDailyTarget,
+  getIeltsNotifEnabled,
+  setIeltsNotifEnabled,
+  getIeltsNotifTime,
+  setIeltsNotifTime,
+} from '../../lib/ieltsSettings'
 import Logo from '../../components/Logo'
 
 export default function MenuSettings() {
@@ -27,6 +35,9 @@ export default function MenuSettings() {
   )
   const [examDateVal, setExamDateVal] = useState<string>(() => getExamDate())
   const [retentionVal, setRetentionVal] = useState<number>(() => getDesiredRetention())
+  const [ieltsTarget, setIeltsTargetState] = useState<number>(() => getIeltsDailyTarget())
+  const [ieltsNotifOn, setIeltsNotifOnState] = useState<boolean>(() => getIeltsNotifEnabled())
+  const [ieltsNotifTime, setIeltsNotifTimeState] = useState<string>(() => getIeltsNotifTime())
 
   // Browser notification state
   const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() =>
@@ -341,14 +352,77 @@ export default function MenuSettings() {
             টেস্ট নোটিফিকেশন পাঠান
           </button>
         )}
+
+        {/* IELTS Daily Word Target & Notification Time */}
+        <div className="pt-3 border-t border-[#EAE6DC] space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-extrabold text-[#11231D]">IELTS দৈনিক টার্গেট ও সময়</span>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!ieltsNotifOn && 'Notification' in window && Notification.permission !== 'granted') {
+                  const res = await Notification.requestPermission()
+                  setNotifPermission(res)
+                  if (res !== 'granted') return
+                }
+                const next = !ieltsNotifOn
+                setIeltsNotifOnState(next)
+                setIeltsNotifEnabled(next)
+              }}
+              className={`w-11 h-6 rounded-full p-0.5 transition-colors ${
+                ieltsNotifOn ? 'bg-[#08543F]' : 'bg-slate-300'
+              }`}
+            >
+              <div
+                className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  ieltsNotifOn ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-5 gap-1.5">
+            {[5, 10, 15, 20, 30].map(n => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => {
+                  setIeltsTargetState(n)
+                  setIeltsDailyTarget(n)
+                }}
+                className={`py-1.5 rounded-xl text-xs font-extrabold border ${
+                  ieltsTarget === n
+                    ? 'bg-[#08543F] text-white border-[#08543F]'
+                    : 'bg-[#FAF9F5] text-[#11231D] border-[#EAE6DC]'
+                }`}
+              >
+                {n}টি
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <label className="text-xs font-bold text-slate-600">রিমাইন্ডার সময়:</label>
+            <input
+              type="time"
+              value={ieltsNotifTime}
+              onChange={e => {
+                setIeltsNotifTimeState(e.target.value)
+                setIeltsNotifTime(e.target.value)
+              }}
+              className="px-3 py-1.5 rounded-xl border border-[#EAE6DC] bg-white text-xs font-bold text-[#11231D]"
+            />
+          </div>
+        </div>
       </div>
 
       {/* Quick Navigation Links */}
       <div className="card-plain !p-0 divide-y divide-slate-100 overflow-hidden">
         {[
-          { to: '/articles',    icon: BookOpen,   label: 'পাঠাগার পোর্টাল (Newspaper, Stories, Journals)' },
-          { to: '/daily-words', icon: Zap,        label: 'দৈনিক শব্দ ও ফ্ল্যাশকার্ড (Daily Words)' },
-          { to: '/words',       icon: BookMarked, label: 'আমার সংরক্ষিত শব্দ (My Words)' },
+          { to: '/ielts',       icon: GraduationCap, label: 'IELTS ভোকাবুলারি সেগমেন্ট (Daily Target)' },
+          { to: '/articles',    icon: BookOpen,      label: 'পাঠাগার পোর্টাল (Newspaper, Stories, Journals)' },
+          { to: '/daily-words', icon: Zap,           label: 'দৈনিক শব্দ ও ফ্ল্যাশকার্ড (Daily Words)' },
+          { to: '/words',       icon: BookMarked,    label: 'আমার সংরক্ষিত শব্দ (My Words)' },
         ].map(item => {
           const Icon = item.icon
           return (
