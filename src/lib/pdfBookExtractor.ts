@@ -343,51 +343,6 @@ function mulTransform(m1: number[], m2: number[]): number[] {
   ]
 }
 
-async function rawPdfImgToWebP(imgData: any): Promise<{ blob: Blob; width: number; height: number; previewUrl: string } | null> {
-  if (!imgData || !imgData.width || !imgData.height) return null
-  const canvas = document.createElement('canvas')
-  canvas.width = imgData.width
-  canvas.height = imgData.height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-
-  if (imgData.bitmap) {
-    ctx.drawImage(imgData.bitmap, 0, 0)
-  } else if (imgData.data) {
-    const { width: w, height: h, data, kind } = imgData
-    const rgba = new Uint8ClampedArray(w * h * 4)
-    if (kind === 1 || data.length === w * h) {
-      // Grayscale
-      for (let i = 0; i < w * h; i++) {
-        const v = data[i]
-        rgba[i * 4] = v
-        rgba[i * 4 + 1] = v
-        rgba[i * 4 + 2] = v
-        rgba[i * 4 + 3] = 255
-      }
-    } else if (kind === 2 || data.length === w * h * 3) {
-      // RGB
-      for (let i = 0; i < w * h; i++) {
-        rgba[i * 4] = data[i * 3]
-        rgba[i * 4 + 1] = data[i * 3 + 1]
-        rgba[i * 4 + 2] = data[i * 3 + 2]
-        rgba[i * 4 + 3] = 255
-      }
-    } else if (data.length === w * h * 4) {
-      rgba.set(data)
-    } else {
-      return null
-    }
-    ctx.putImageData(new ImageData(rgba, w, h), 0, 0)
-  } else {
-    return null
-  }
-
-  const rawBlob = await new Promise<Blob | null>(res => canvas.toBlob(b => res(b), 'image/png'))
-  if (!rawBlob) return null
-  return compressImageToWebP(rawBlob, 800, 100 * 1024)
-}
-
 interface RawExtractedPageImage {
   pageNum: number
   y: number
@@ -415,165 +370,169 @@ async function extractImagesFromPage(
 ): Promise<RawExtractedPageImage[]> {
   const results: RawExtractedPageImage[] = []
   try {
+    interface BboxCandidate {
+      left: number
+      bottom: number
+      right: number
+      top: number
+      caption: string
+      label: string | null
+      keep: boolean
+      autoRemovedReason?: string
+    }
+    const candidates: BboxCandidate[] = []
+
     if (fullScan) {
-      const opList = await page.getOperatorList()
-      const OPS = pdfjsLib.OPS
-      let ctm = [1, 0, 0, 1, 0, 0]
-      const stack: number[][] = []
-      const seenNames = new Set<string>()
+      const opList = await Promise.race([
+        page.getOperatorList(),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 1500)),
+      ])
+      if (opList) {
+        const OPS = pdfjsLib.OPS
+        let ctm = [1, 0, 0, 1, 0, 0]
+        const stack: number[][] = []
+        const seenBoxes = new Set<string>()
 
-      for (let i = 0; i < opList.fnArray.length; i++) {
-        const fn = opList.fnArray[i]
-        const args = opList.argsArray[i]
-        if (fn === OPS.save) {
-          stack.push([...ctm])
-        } else if (fn === OPS.restore) {
-          ctm = stack.pop() || [1, 0, 0, 1, 0, 0]
-        } else if (fn === OPS.transform && Array.isArray(args)) {
-          ctm = mulTransform(ctm, args)
-        } else if (fn === OPS.paintImageXObject && args?.[0]) {
-          const imgName = String(args[0])
-          if (seenNames.has(imgName)) continue
-          seenNames.add(imgName)
+        for (let i = 0; i < opList.fnArray.length; i++) {
+          const fn = opList.fnArray[i]
+          const args = opList.argsArray[i]
+          if (fn === OPS.save) {
+            stack.push([...ctm])
+          } else if (fn === OPS.restore) {
+            ctm = stack.pop() || [1, 0, 0, 1, 0, 0]
+          } else if (fn === OPS.transform && Array.isArray(args)) {
+            ctm = mulTransform(ctm, args)
+          } else if (fn === OPS.paintImageXObject && args?.[0]) {
+            const pdfW = Math.abs(ctm[0]) || Math.hypot(ctm[0], ctm[1])
+            const pdfH = Math.abs(ctm[3]) || Math.hypot(ctm[2], ctm[3])
+            if (pdfW < 70 || pdfH < 70) continue
 
-          const pdfW = Math.hypot(ctm[0], ctm[1])
-          const pdfH = Math.hypot(ctm[2], ctm[3])
-          if (pdfW < 40 || pdfH < 40) continue
-          const imgY = ctm[5] + pdfH / 2
+            const left = Math.max(0, Math.min(ctm[4], ctm[4] + ctm[0]))
+            const bottom = Math.max(0, Math.min(ctm[5], ctm[5] + ctm[3]))
+            const right = Math.min(pageWidth, left + pdfW)
+            const top = Math.min(pageHeight, bottom + pdfH)
+            const imgY = (bottom + top) / 2
 
-          const imgObj: any = await new Promise(resolve => {
-            const timer = setTimeout(() => resolve(null), 400)
-            try {
-              if (page.objs.has(imgName)) {
-                clearTimeout(timer)
-                resolve(page.objs.get(imgName))
-              } else {
-                page.objs.get(imgName, (obj: any) => {
-                  clearTimeout(timer)
-                  resolve(obj)
-                })
-              }
-            } catch {
-              clearTimeout(timer)
-              resolve(null)
-            }
-          })
-          if (!imgObj || !imgObj.width || !imgObj.height) continue
+            // Skip full-page background scans or tiny edge logos
+            if (pdfW > pageWidth * 0.96 && pdfH > pageHeight * 0.92) continue
+            const boxKey = `${Math.round(left / 10)}:${Math.round(bottom / 10)}:${Math.round(pdfW / 10)}`
+            if (seenBoxes.has(boxKey)) continue
+            seenBoxes.add(boxKey)
 
-          const compressed = await rawPdfImgToWebP(imgObj)
-          if (!compressed) continue
-
-          let caption = ''
-          let label: string | null = null
-          let bestDist = Infinity
-          for (const ln of pageLines) {
-            if (CAPTION_LINE_RE.test(ln.text.trim())) {
-              const dist = Math.abs(ln.y - imgY)
-              if (dist < pdfH + 80 && dist < bestDist) {
-                bestDist = dist
-                caption = ln.text.trim()
-                const lblMatch = caption.match(/^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.]+/i)
-                label = lblMatch ? lblMatch[0] : null
+            let caption = ''
+            let label: string | null = null
+            let bestDist = Infinity
+            for (const ln of pageLines) {
+              if (CAPTION_LINE_RE.test(ln.text.trim())) {
+                const dist = Math.abs(ln.y - imgY)
+                if (dist < pdfH + 90 && dist < bestDist) {
+                  bestDist = dist
+                  caption = ln.text.trim()
+                  const lblMatch = caption.match(/^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.]+/i)
+                  label = lblMatch ? lblMatch[0] : null
+                }
               }
             }
+
+            const inEdge = imgY > pageHeight * 0.92 || imgY < pageHeight * 0.08
+            const tooSmall = pdfW < 100 || pdfH < 100
+            const narrowNoCaption = !caption && pdfW < pageWidth * 0.2
+
+            let keep = true
+            let autoRemovedReason: string | undefined
+            if (tooSmall) {
+              keep = false
+              autoRemovedReason = 'ছোট আইকন (<100pt)'
+            } else if (inEdge) {
+              keep = false
+              autoRemovedReason = 'পেজের উপরের/নিচের ৮% মার্জিনে'
+            } else if (narrowNoCaption) {
+              keep = false
+              autoRemovedReason = 'ক্যাপশনহীন ও সরু ছবি'
+            }
+
+            candidates.push({ left, bottom, right, top, caption, label, keep, autoRemovedReason })
           }
-
-          const inEdge = imgY > pageHeight * 0.92 || imgY < pageHeight * 0.08
-          const tooSmall = imgObj.width < 120 || imgObj.height < 120
-          const narrowNoCaption = !caption && pdfW < pageWidth * 0.2
-
-          let keep = true
-          let autoRemovedReason: string | undefined
-          if (tooSmall) {
-            keep = false
-            autoRemovedReason = 'ছোট আইকন (<120px)'
-          } else if (inEdge) {
-            keep = false
-            autoRemovedReason = 'পেজের উপরের/নিচের ৮% মার্জিনে'
-          } else if (narrowNoCaption) {
-            keep = false
-            autoRemovedReason = 'ক্যাপশনহীন ও সরু ছবি'
-          }
-
-          results.push({
-            pageNum,
-            y: imgY,
-            pdfWidth: pdfW,
-            pdfHeight: pdfH,
-            pageWidth,
-            pageHeight,
-            blob: compressed.blob,
-            width: compressed.width,
-            height: compressed.height,
-            previewUrl: compressed.previewUrl,
-            caption,
-            label,
-            keep,
-            autoRemovedReason,
-          })
         }
       }
     }
 
-    // Fast diagram/plot capture: whenever a page has a "FIGURE 1:" / "TABLE" / "CHART" caption,
-    // render & crop the diagram region above it (captures both vector plots and bitmap figures)
+    // Also add vector-diagram candidates above any "FIGURE 1:" / "TABLE" / "CHART" caption
     const captionLines = pageLines.filter(ln => CAPTION_LINE_RE.test(ln.text.trim()))
     for (const capLn of captionLines) {
-      const hasBitmapNearby = results.some(r => Math.abs(r.y - capLn.y) < 160)
-      if (hasBitmapNearby) continue
+      const hasNearby = candidates.some(c => Math.abs((c.bottom + c.top) / 2 - capLn.y) < 160)
+      if (hasNearby) continue
 
       const upperLines = pageLines.filter(
         ln => ln.y > capLn.y + 90 && ln.y < pageHeight * 0.92 && countWords(ln.text) >= 5
       )
       const topPdfY = upperLines.length > 0 ? Math.min(...upperLines.map(u => u.y)) - 12 : pageHeight * 0.92
       const bottomPdfY = capLn.y + 14
-      const regionHeightPt = topPdfY - bottomPdfY
-      if (regionHeightPt < 70) continue
+      if (topPdfY - bottomPdfY < 70) continue
 
-      const scale = 1.5
-      const renderVp = page.getViewport({ scale })
-      const fullCanvas = document.createElement('canvas')
-      fullCanvas.width = Math.round(renderVp.width)
-      fullCanvas.height = Math.round(renderVp.height)
-      const fCtx = fullCanvas.getContext('2d')
-      if (!fCtx) continue
+      const lblMatch = capLn.text.trim().match(/^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.]+/i)
+      candidates.push({
+        left: 0,
+        bottom: bottomPdfY,
+        right: pageWidth,
+        top: topPdfY,
+        caption: capLn.text.trim(),
+        label: lblMatch ? lblMatch[0] : null,
+        keep: true,
+      })
+    }
 
-      await Promise.race([
-        page.render({ canvasContext: fCtx, viewport: renderVp, canvas: fullCanvas } as any).promise,
-        new Promise<void>(resolve => setTimeout(resolve, 3000)),
-      ])
+    if (candidates.length === 0) return results
 
-      const cropTopPx = Math.max(0, Math.round((pageHeight - topPdfY) * scale))
-      const cropBottomPx = Math.min(fullCanvas.height, Math.round((pageHeight - bottomPdfY) * scale))
+    // Render page ONCE via safe page.render (never hangs on page.objs.get!) and crop each candidate bbox
+    const scale = 1.5
+    const renderVp = page.getViewport({ scale })
+    const fullCanvas = document.createElement('canvas')
+    fullCanvas.width = Math.round(renderVp.width)
+    fullCanvas.height = Math.round(renderVp.height)
+    const fCtx = fullCanvas.getContext('2d')
+    if (!fCtx) return results
+
+    await Promise.race([
+      page.render({ canvasContext: fCtx, viewport: renderVp, canvas: fullCanvas } as any).promise,
+      new Promise<void>(resolve => setTimeout(resolve, 3500)),
+    ])
+
+    for (const cand of candidates) {
+      const cropLeftPx = Math.max(0, Math.round(cand.left * scale))
+      const cropRightPx = Math.min(fullCanvas.width, Math.round(cand.right * scale))
+      const cropTopPx = Math.max(0, Math.round((pageHeight - cand.top) * scale))
+      const cropBottomPx = Math.min(fullCanvas.height, Math.round((pageHeight - cand.bottom) * scale))
+      const cropW = cropRightPx - cropLeftPx
       const cropH = cropBottomPx - cropTopPx
-      if (cropH < 70) continue
+      if (cropW < 60 || cropH < 60) continue
 
       const cropCanvas = document.createElement('canvas')
-      cropCanvas.width = fullCanvas.width
+      cropCanvas.width = cropW
       cropCanvas.height = cropH
       const cCtx = cropCanvas.getContext('2d')
       if (!cCtx) continue
-      cCtx.drawImage(fullCanvas, 0, cropTopPx, fullCanvas.width, cropH, 0, 0, fullCanvas.width, cropH)
+      cCtx.drawImage(fullCanvas, cropLeftPx, cropTopPx, cropW, cropH, 0, 0, cropW, cropH)
 
       const rawCrop = await new Promise<Blob | null>(res => cropCanvas.toBlob(b => res(b), 'image/png'))
       if (!rawCrop) continue
       const compressed = await compressImageToWebP(rawCrop, 800, 100 * 1024)
-      const lblMatch = capLn.text.trim().match(/^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.]+/i)
 
       results.push({
         pageNum,
-        y: (topPdfY + bottomPdfY) / 2,
-        pdfWidth: pageWidth,
-        pdfHeight: regionHeightPt,
+        y: (cand.bottom + cand.top) / 2,
+        pdfWidth: cand.right - cand.left,
+        pdfHeight: cand.top - cand.bottom,
         pageWidth,
         pageHeight,
         blob: compressed.blob,
         width: compressed.width,
         height: compressed.height,
         previewUrl: compressed.previewUrl,
-        caption: capLn.text.trim(),
-        label: lblMatch ? lblMatch[0] : null,
-        keep: true,
+        caption: cand.caption,
+        label: cand.label,
+        keep: cand.keep,
+        autoRemovedReason: cand.autoRemovedReason,
       })
     }
   } catch {
