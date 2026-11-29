@@ -11,8 +11,16 @@ export interface InlineChapterImage {
   label: string | null
   afterParagraph: number
   keep: boolean
-  placedBy: 'reference' | 'position' | 'manual'
+  placedBy: 'reference' | 'position' | 'fallback' | 'manual'
   autoRemovedReason?: string
+  debugInfo?: {
+    page: number
+    y: number
+    imgTop: number
+    nearestLineText: string
+    paragraphIndex: number
+    method: 'reference' | 'position' | 'fallback'
+  }
 }
 
 export interface PdfImportReport {
@@ -164,12 +172,18 @@ function normalizeHeaderKey(text: string): string {
   return text.replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
+interface ParaSourceLine {
+  pageNum: number
+  y: number
+  text: string
+}
+
 function joinLinesToParagraphs(
   lines: PdfLine[],
   bodyFontSize: number,
   detectedHeadings: string[]
-): string {
-  if (lines.length === 0) return ''
+): { body: string; paraSources: ParaSourceLine[][] } {
+  if (lines.length === 0) return { body: '', paraSources: [] }
 
   // Estimate normal line gap and left margin
   const gaps: number[] = []
@@ -195,8 +209,9 @@ function joinLinesToParagraphs(
     }
   })
 
-  const blocks: string[] = []
+  const blocks: { text: string; sources: ParaSourceLine[] }[] = []
   let curPara = ''
+  let curSources: ParaSourceLine[] = []
 
   const flushPara = () => {
     const cleaned = curPara
@@ -204,8 +219,9 @@ function joinLinesToParagraphs(
       .replace(/\s+([,.;:!?])/g, '$1')
       .replace(/\s{2,}/g, ' ')
       .trim()
-    if (cleaned) blocks.push(cleaned)
+    if (cleaned) blocks.push({ text: cleaned, sources: curSources })
     curPara = ''
+    curSources = []
   }
 
   for (let i = 0; i < lines.length; i++) {
@@ -234,6 +250,7 @@ function joinLinesToParagraphs(
 
     if (isLargeOrCapsOrBold) {
       let mergedText = t
+      const mergedSources: ParaSourceLine[] = [{ pageNum: line.pageNum, y: line.y, text: t }]
       let j = i + 1
       while (j < lines.length) {
         const nextL = lines[j]
@@ -243,6 +260,7 @@ function joinLinesToParagraphs(
         const nextTrim = nextL.text.trim()
         if (samePageNext && sameSize && gapNext <= medianGap * 1.8 && nextTrim) {
           mergedText += ' ' + nextTrim
+          mergedSources.push({ pageNum: nextL.pageNum, y: nextL.y, text: nextTrim })
           j++
         } else {
           break
@@ -259,12 +277,11 @@ function joinLinesToParagraphs(
       if (mWords <= 12 && !looksLikeQuote) {
         flushPara()
         if (!detectedHeadings.includes(mergedText)) detectedHeadings.push(mergedText)
-        blocks.push(`## ${mergedText}`)
+        blocks.push({ text: `## ${mergedText}`, sources: mergedSources })
         continue
       } else {
-        // Multi-line pull quote / epigraph -> keep as a single normal paragraph, NOT separate headings
         flushPara()
-        blocks.push(mergedText)
+        blocks.push({ text: mergedText, sources: mergedSources })
         continue
       }
     }
@@ -276,10 +293,8 @@ function joinLinesToParagraphs(
     const prevEndedSentence = /[.!?]["”’']?$/.test(curPara.trim())
     const startsLower = /^[a-z]/.test(t)
 
-    // Decide whether to start a new paragraph
     if (curPara) {
       if (!samePage) {
-        // Across page boundaries: only break if previous ended a sentence AND next doesn't start lowercase
         if (prevEndedSentence && !startsLower && isIndent) {
           flushPara()
         }
@@ -288,7 +303,6 @@ function joinLinesToParagraphs(
       }
     }
 
-    // Join hyphenated line-endings or normal spaces
     if (!curPara) {
       curPara = t
     } else if (/[a-zA-Z]-$/.test(curPara) && /^[a-z]/.test(t)) {
@@ -296,22 +310,26 @@ function joinLinesToParagraphs(
     } else {
       curPara += ' ' + t
     }
+    curSources.push({ pageNum: line.pageNum, y: line.y, text: t })
   }
   flushPara()
 
-  // Rebuild very long paragraphs (> 120 words) + dialogue breaks
+  // Rebuild very long paragraphs (> 120 words) + dialogue breaks while preserving source mapping
   const finalParas: string[] = []
+  const paraSources: ParaSourceLine[][] = []
   for (const b of blocks) {
-    if (b.startsWith('## ')) {
-      finalParas.push(b)
+    if (b.text.startsWith('## ')) {
+      finalParas.push(b.text)
+      paraSources.push(b.sources)
       continue
     }
-    const withDialogue = b.replace(/([.!?]["”’']?)\s+(?=[“"'][A-Z])/g, '$1\n\n')
+    const withDialogue = b.text.replace(/([.!?]["”’']?)\s+(?=[“"'][A-Z])/g, '$1\n\n')
     for (const sp of withDialogue.split(/\n\s*\n/)) {
       const sTrim = sp.trim()
       if (!sTrim) continue
       if (countWords(sTrim) <= 120) {
         finalParas.push(sTrim)
+        paraSources.push(b.sources)
         continue
       }
       const sentences = sTrim.split(/(?<=[.!?]["”’']?)\s+/)
@@ -321,6 +339,7 @@ function joinLinesToParagraphs(
         const sw = countWords(s)
         if (chunkWc >= 60 && chunkWc + sw > 120) {
           finalParas.push(chunk.trim())
+          paraSources.push(b.sources)
           chunk = s
           chunkWc = sw
         } else {
@@ -328,11 +347,14 @@ function joinLinesToParagraphs(
           chunkWc += sw
         }
       }
-      if (chunk.trim()) finalParas.push(chunk.trim())
+      if (chunk.trim()) {
+        finalParas.push(chunk.trim())
+        paraSources.push(b.sources)
+      }
     }
   }
 
-  return finalParas.join('\n\n')
+  return { body: finalParas.join('\n\n'), paraSources }
 }
 
 const CAPTION_LINE_RE = /^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.:a-zA-Z-]*/i
@@ -351,6 +373,8 @@ function mulTransform(m1: number[], m2: number[]): number[] {
 interface RawExtractedPageImage {
   pageNum: number
   y: number
+  imgBottom: number
+  imgTop: number
   pdfWidth: number
   pdfHeight: number
   pageWidth: number
@@ -539,6 +563,8 @@ async function extractImagesFromPage(
       results.push({
         pageNum,
         y: (cand.bottom + cand.top) / 2,
+        imgBottom: cand.bottom,
+        imgTop: cand.top,
         pdfWidth: cand.right - cand.left,
         pdfHeight: cand.top - cand.bottom,
         pageWidth,
@@ -560,18 +586,23 @@ async function extractImagesFromPage(
   return results
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /**
  * Places extracted images inline inside a chapter's paragraph list.
- * Note: pdf.js y=0 is at the BOTTOM of the page and y=pageHeight is at the TOP.
- * - Rule 2 (Reference override): if caption label (e.g. "Figure 2.1") is mentioned in a paragraph,
- *   place right after the FIRST paragraph that mentions it.
- * - Rule 1 (Position-based): otherwise on page P, find the body line nearest ABOVE the image
- *   (ln.y >= img.y - 4, smallest ln.y - img.y) and insert after its paragraph. If the image is
- *   above the first body line on page P, insert before the paragraph containing that first line.
+ * Coordinate system: pdf.js y=0 is at the BOTTOM of the page, y=pageHeight is at the TOP.
+ * Each RawExtractedPageImage stores img.y (vertical center), imgBottom = cand.bottom, imgTop = cand.top.
+ * - Rule 1 (Reference override): exact whole-label match (e.g. "Figure 2.1" does not match "Figure 2.10").
+ * - Rule 2 (Position-based): find body lines on the same page with y >= imgTop - 4, take the lowest
+ *   (nearest above) and insert after its paragraph. If none, insert before the first paragraph that
+ *   STARTS on that page. If that page has no body text, insert after the last paragraph of the nearest
+ *   earlier page with text. Never fall back to the middle; if nothing matches, append at end as fallback.
  */
 function attachImagesToChapter(
   body: string,
-  chLines: PdfLine[],
+  paraSources: ParaSourceLine[][],
   pageImages: RawExtractedPageImage[],
   report: PdfImportReport
 ): {
@@ -581,80 +612,100 @@ function attachImagesToChapter(
     placedByPositionPages: number[]
     removedPages: number[]
   }
+  fallbackCount: number
 } {
   const chapterReport = {
     placedByReferencePages: [] as number[],
     placedByPositionPages: [] as number[],
     removedPages: [] as number[],
   }
-  if (pageImages.length === 0) return { inlineImages: [], chapterReport }
+  if (pageImages.length === 0) return { inlineImages: [], chapterReport, fallbackCount: 0 }
   const paras = body.split(/\n\s*\n/).filter(Boolean)
-  if (paras.length === 0) return { inlineImages: [], chapterReport }
+  if (paras.length === 0) return { inlineImages: [], chapterReport, fallbackCount: 0 }
 
-  const findParaIndexForLine = (ln: PdfLine): number => {
-    const clean = ln.text.replace(/\s+/g, ' ').trim().toLowerCase()
-    if (!clean) return -1
-    const snippet = clean.slice(0, 32)
-    return paras.findIndex(p => p.toLowerCase().includes(snippet))
-  }
+  let fallbackCount = 0
+  const tempItems: { item: InlineChapterImage; imgTop: number; pageNum: number }[] = []
 
-  const inlineImages: InlineChapterImage[] = []
   for (let i = 0; i < pageImages.length; i++) {
     const img = pageImages[i]
     let afterParagraph = -1
-    let placedBy: 'reference' | 'position' = 'position'
+    let method: 'reference' | 'position' | 'fallback' = 'position'
+    let nearestLineText = ''
 
-    // 1. Reference override: explicit label (e.g. "Figure 2.1") or diagram phrase
+    // 1. Exact whole-label reference override (no generic "see the diagram" regex)
     if (img.label) {
-      const refIdx = paras.findIndex(p => p.toLowerCase().includes(img.label!.toLowerCase()))
+      const labelRe = new RegExp(`\\b${escapeRegExp(img.label)}(?!\\d|\\.)`, 'i')
+      const refIdx = paras.findIndex(p => labelRe.test(p))
       if (refIdx !== -1) {
         afterParagraph = refIdx + 1
-        placedBy = 'reference'
+        method = 'reference'
+        nearestLineText = paras[refIdx].slice(0, 60)
       }
     }
+
+    // 2. Position-based placement using paraSources (no text search)
     if (afterParagraph === -1) {
-      const diagIdx = paras.findIndex(p =>
-        /\b(?:see\s+(?:the\s+)?(?:diagram|figure|chart|table)|shown\s+(?:below|above)|following\s+(?:diagram|figure|chart))\b/i.test(
-          p
+      let bestAboveY = Infinity
+      let bestAboveParaIdx = -1
+      let bestAboveText = ''
+
+      for (let pIdx = 0; pIdx < paraSources.length; pIdx++) {
+        for (const src of paraSources[pIdx]) {
+          if (src.pageNum === img.pageNum && src.y >= img.imgTop - 4) {
+            if (src.y < bestAboveY) {
+              bestAboveY = src.y
+              bestAboveParaIdx = pIdx
+              bestAboveText = src.text
+            }
+          }
+        }
+      }
+
+      if (bestAboveParaIdx !== -1) {
+        afterParagraph = bestAboveParaIdx + 1
+        nearestLineText = bestAboveText.slice(0, 60)
+        method = 'position'
+      } else {
+        // Image is above all body text on page P -> insert before the first paragraph that STARTS on page P
+        const firstParaStartingOnPage = paraSources.findIndex(
+          srcs => srcs.length > 0 && srcs[0].pageNum === img.pageNum
         )
-      )
-      if (diagIdx !== -1) {
-        afterParagraph = diagIdx + 1
-        placedBy = 'reference'
+        if (firstParaStartingOnPage !== -1) {
+          afterParagraph = firstParaStartingOnPage
+          nearestLineText = paraSources[firstParaStartingOnPage][0]?.text.slice(0, 60) || ''
+          method = 'position'
+        } else {
+          // Page has no body text -> find last paragraph of nearest earlier page with text
+          let bestEarlierPage = -1
+          let bestEarlierParaIdx = -1
+          for (let pIdx = 0; pIdx < paraSources.length; pIdx++) {
+            for (const src of paraSources[pIdx]) {
+              if (src.pageNum < img.pageNum && src.pageNum >= bestEarlierPage) {
+                bestEarlierPage = src.pageNum
+                bestEarlierParaIdx = pIdx
+                nearestLineText = src.text.slice(0, 60)
+              }
+            }
+          }
+          if (bestEarlierParaIdx !== -1) {
+            afterParagraph = bestEarlierParaIdx + 1
+            method = 'position'
+          }
+        }
       }
     }
 
-    // 2. Position-based placement on page P (pdf.js y=0 is bottom, y=pageHeight is top)
+    // 3. Last-resort fallback: end of chapter, flagged in red
     if (afterParagraph === -1) {
-      const samePageLines = chLines
-        .filter(l => l.pageNum === img.pageNum && l.text.trim().length > 0)
-        .sort((a, b) => b.y - a.y) // top-to-bottom
-
-      const linesAbove = samePageLines.filter(l => l.y >= img.y - 4)
-      if (linesAbove.length > 0) {
-        // Nearest body line above the image = lowest y among linesAbove
-        const nearestAbove = linesAbove[linesAbove.length - 1]
-        const pIdx = findParaIndexForLine(nearestAbove)
-        if (pIdx !== -1) {
-          afterParagraph = pIdx + 1
-        }
-      } else if (samePageLines.length > 0) {
-        // Image is above the first body line on page P -> insert BEFORE that first line's paragraph
-        const firstLineOnPage = samePageLines[0]
-        const pIdx = findParaIndexForLine(firstLineOnPage)
-        if (pIdx !== -1) {
-          afterParagraph = pIdx
-        }
-      }
-
-      if (afterParagraph === -1) {
-        afterParagraph = Math.max(1, Math.floor(paras.length / 2))
-      }
-      placedBy = 'position'
+      afterParagraph = paras.length
+      method = 'fallback'
+      fallbackCount++
     }
+
+    const clampedAfter = Math.max(0, Math.min(afterParagraph, paras.length))
 
     if (img.keep) {
-      if (placedBy === 'reference') {
+      if (method === 'reference') {
         report.autoPlacedByReference++
         chapterReport.placedByReferencePages.push(img.pageNum)
       } else {
@@ -666,21 +717,49 @@ function attachImagesToChapter(
       chapterReport.removedPages.push(img.pageNum)
     }
 
-    inlineImages.push({
-      id: `pdf-img-${img.pageNum}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-      blob: img.blob,
-      previewUrl: img.previewUrl,
-      width: img.width,
-      height: img.height,
-      caption: img.caption || `Figure (p.${img.pageNum})`,
-      label: img.label,
-      afterParagraph: Math.max(0, Math.min(afterParagraph, paras.length)),
-      keep: img.keep,
-      placedBy,
-      autoRemovedReason: img.autoRemovedReason,
+    const debugInfo = {
+      page: img.pageNum,
+      y: Math.round(img.y),
+      imgTop: Math.round(img.imgTop),
+      nearestLineText,
+      paragraphIndex: clampedAfter,
+      method,
+    }
+    console.debug('[PDF Image Place]', debugInfo)
+
+    tempItems.push({
+      pageNum: img.pageNum,
+      imgTop: img.imgTop,
+      item: {
+        id: `pdf-img-${img.pageNum}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        blob: img.blob,
+        previewUrl: img.previewUrl,
+        width: img.width,
+        height: img.height,
+        caption: img.caption || '',
+        label: img.label,
+        afterParagraph: clampedAfter,
+        keep: img.keep,
+        placedBy: method,
+        autoRemovedReason: img.autoRemovedReason,
+        debugInfo,
+      },
     })
   }
-  return { inlineImages, chapterReport }
+
+  // Stable order: afterParagraph ASC, then pageNum ASC, then imgTop DESC (top-to-bottom on page)
+  tempItems.sort(
+    (a, b) =>
+      a.item.afterParagraph - b.item.afterParagraph ||
+      a.pageNum - b.pageNum ||
+      b.imgTop - a.imgTop
+  )
+
+  return {
+    inlineImages: tempItems.map(t => t.item),
+    chapterReport,
+    fallbackCount,
+  }
 }
 
 export async function extractPdfBookWithGeometry(
@@ -939,6 +1018,18 @@ export async function extractPdfBookWithGeometry(
     }
   })
 
+  const filterLinesOutsideImages = (lines: PdfLine[], imgs: RawExtractedPageImage[]): PdfLine[] => {
+    if (imgs.length === 0) return lines
+    return lines.filter(ln => {
+      for (const im of imgs) {
+        if (im.pageNum !== ln.pageNum || !im.keep) continue
+        if (ln.y >= im.imgBottom - 4 && ln.y <= im.imgTop + 4) return false
+        if (im.caption && ln.text.trim() === im.caption.trim()) return false
+      }
+      return true
+    })
+  }
+
   // Determine front/back matter page boundaries from bookmarks if available
   const detectedHeadings: string[] = []
   let frontEndPage = 0
@@ -981,6 +1072,8 @@ export async function extractPdfBookWithGeometry(
 
     if (bodyOutline.length >= 1) {
       const chapters: PdfChapterOutput[] = []
+      const assignedImagePages = new Set<number>()
+
       for (let i = 0; i < bodyOutline.length; i++) {
         const startPage = bodyOutline[i].pageNum
         const endPage =
@@ -989,28 +1082,43 @@ export async function extractPdfBookWithGeometry(
             : options.stripBack
               ? backStartPage - 1
               : totalPages
-        const chLines = cleanLines.filter(l => l.pageNum >= startPage && l.pageNum <= Math.max(startPage, endPage))
-        const body = joinLinesToParagraphs(chLines, bodyFontSize, detectedHeadings)
+        const effectiveEnd = Math.max(startPage, endPage)
+
+        const chPageImgs: RawExtractedPageImage[] = []
+        for (let pg = startPage; pg <= effectiveEnd; pg++) {
+          if (assignedImagePages.has(pg)) continue
+          assignedImagePages.add(pg)
+          const imgs = rawImagesByPage.get(pg)
+          if (imgs) {
+            for (const im of imgs) {
+              // pdf.js y=0 is bottom, y=pageHeight is top -> y > 0.55*pageHeight is top 45%
+              if (pg === startPage && !im.caption && im.y > im.pageHeight * 0.55) {
+                im.keep = false
+                im.autoRemovedReason = 'অধ্যায়ের শুরুর অলংকরণ'
+              }
+              chPageImgs.push(im)
+            }
+          }
+        }
+
+        const rawChLines = cleanLines.filter(l => l.pageNum >= startPage && l.pageNum <= effectiveEnd)
+        const chLines = filterLinesOutsideImages(rawChLines, chPageImgs)
+        const { body, paraSources } = joinLinesToParagraphs(chLines, bodyFontSize, detectedHeadings)
         const wc = countWords(body)
+
         // Skip tiny Part-divider stub pages (e.g. "THE 1ST LAW" with < 120 words)
         if (wc >= 120) {
           const { firstLines, lastLines } = getPreviewLines(body)
-          const chPageImgs: RawExtractedPageImage[] = []
-          for (let pg = startPage; pg <= Math.max(startPage, endPage); pg++) {
-            const imgs = rawImagesByPage.get(pg)
-            if (imgs) {
-              for (const im of imgs) {
-                // Skip captionless decorative banners sitting at the top of a chapter's opening page
-                if (pg === startPage && !im.caption && im.y > im.pageHeight * 0.55) {
-                  im.keep = false
-                  im.autoRemovedReason = 'অধ্যায়ের শুরুর অলংকরণ'
-                }
-                chPageImgs.push(im)
-              }
-            }
-          }
-          const { inlineImages, chapterReport } = attachImagesToChapter(body, chLines, chPageImgs, report)
+          const { inlineImages, chapterReport, fallbackCount } = attachImagesToChapter(
+            body,
+            paraSources,
+            chPageImgs,
+            report
+          )
           const flags = getChapterFlags(body, wc)
+          if (fallbackCount > 0) {
+            flags.push(`${fallbackCount}টি ছবি Fallback পজিশনে শেষে বসানো হয়েছে — যাচাই করুন`)
+          }
           if (flags.length > 0) report.flaggedForReview++
 
           chapters.push({
@@ -1048,15 +1156,17 @@ export async function extractPdfBookWithGeometry(
   }
 
   // No usable bookmarks -> return structured text joined cleanly by geometry for AdminBookTab's fallback splitter
-  const bodyText = joinLinesToParagraphs(cleanLines, bodyFontSize, detectedHeadings)
   const allImgs: RawExtractedPageImage[] = []
   rawImagesByPage.forEach(arr => allImgs.push(...arr))
-  const { inlineImages: fallbackInline, chapterReport: fallbackReport } = attachImagesToChapter(
-    bodyText,
-    cleanLines,
-    allImgs,
-    report
+  const filteredFallbackLines = filterLinesOutsideImages(cleanLines, allImgs)
+  const { body: bodyText, paraSources: fallbackSources } = joinLinesToParagraphs(
+    filteredFallbackLines,
+    bodyFontSize,
+    detectedHeadings
   )
+  const { inlineImages: fallbackInline, chapterReport: fallbackReport, fallbackCount: fbCount } =
+    attachImagesToChapter(bodyText, fallbackSources, allImgs, report)
+  const fallbackFlags = fbCount > 0 ? [`${fbCount}টি ছবি Fallback পজিশনে শেষে বসানো হয়েছে — যাচাই করুন`] : []
   return {
     isScanned: false,
     totalPages,
@@ -1074,7 +1184,7 @@ export async function extractPdfBookWithGeometry(
         body: bodyText,
         wordCount: countWords(bodyText),
         ...getPreviewLines(bodyText),
-        flags: [],
+        flags: fallbackFlags,
         inlineImages: fallbackInline,
         chapterReport: fallbackReport,
       },

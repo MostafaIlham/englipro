@@ -350,6 +350,8 @@ export default function AdminBookTab() {
         caption: string
         afterParagraph: number
         keep: boolean
+        placedBy?: 'reference' | 'position' | 'fallback' | 'manual'
+        autoRemovedReason?: string
       }[]
     >
   >({})
@@ -460,6 +462,8 @@ export default function AdminBookTab() {
                 caption: im.caption,
                 afterParagraph: im.afterParagraph,
                 keep: im.keep,
+                placedBy: im.placedBy,
+                autoRemovedReason: im.autoRemovedReason,
               }
             })
           }
@@ -806,7 +810,11 @@ export default function AdminBookTab() {
                   <div
                     key={im.id}
                     className={`flex items-start gap-2.5 p-2 rounded-lg border text-[11px] my-1.5 ${
-                      im.keep ? 'bg-[#E8F5EE]/50 border-[#BEE3CE]' : 'bg-slate-50 border-slate-200 opacity-55'
+                      im.placedBy === 'fallback'
+                        ? 'bg-red-50 border-red-300'
+                        : im.keep
+                          ? 'bg-[#E8F5EE]/50 border-[#BEE3CE]'
+                          : 'bg-slate-50 border-slate-200 opacity-55'
                     }`}
                   >
                     <img
