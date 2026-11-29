@@ -17,6 +17,7 @@ import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { extractPdfBookWithGeometry, type PdfExtractSummary } from '../../lib/pdfBookExtractor'
 import { compressImageToWebP, uploadBookImageToStorage } from '../../lib/bookImageHelper'
+import { serializeBoxBlock } from '../../lib/bookCallouts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 
@@ -363,6 +364,7 @@ export default function AdminBookTab() {
   const [pdfSummary, setPdfSummary] = useState<PdfExtractSummary | null>(null)
   const [expandedPreviewIdx, setExpandedPreviewIdx] = useState<number | null>(null)
   const [placingImage, setPlacingImage] = useState<{ chapterIndex: number; imageId: string } | null>(null)
+  const [boxParagraphs, setBoxParagraphs] = useState<Record<string, { enabled: boolean; title: string }>>({})
   const [publishing, setPublishing] = useState(false)
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
@@ -508,12 +510,15 @@ export default function AdminBookTab() {
       const rows = []
       for (let idx = 0; idx < activeChapters.length; idx++) {
         const ch = activeChapters[idx]
-        let finalBody = ch.body
+        const baseParas = ch.body.split(/\n\s*\n/).map((p, pIdx) => {
+          const boxCfg = boxParagraphs[`${ch.index}:${pIdx}`]
+          return boxCfg?.enabled ? serializeBoxBlock(p, boxCfg.title) : p
+        })
+        let finalBody = baseParas.join('\n\n')
 
         if (includeImages) {
           const imgs = (chapterImages[ch.index] || []).filter(im => im.keep)
           if (imgs.length > 0) {
-            const paras = ch.body.split(/\n\s*\n/)
             const insertions = new Map<number, string[]>()
 
             for (let j = 0; j < imgs.length; j++) {
@@ -521,7 +526,7 @@ export default function AdminBookTab() {
               const url = await uploadBookImageToStorage(im.blob, cleanTitle, ch.index, j + 1)
               const safeCap = im.caption.replace(/[\[\]]/g, '').trim()
               const mdImg = `![${safeCap}](${url})`
-              const pos = Math.max(0, Math.min(im.afterParagraph, paras.length))
+              const pos = Math.max(0, Math.min(im.afterParagraph, baseParas.length))
               const arr = insertions.get(pos) || []
               arr.push(mdImg)
               insertions.set(pos, arr)
@@ -529,7 +534,7 @@ export default function AdminBookTab() {
 
             const rebuilt: string[] = []
             if (insertions.has(0)) rebuilt.push(...insertions.get(0)!)
-            paras.forEach((p, pIdx) => {
+            baseParas.forEach((p, pIdx) => {
               rebuilt.push(p)
               if (insertions.has(pIdx + 1)) rebuilt.push(...insertions.get(pIdx + 1)!)
             })
@@ -981,31 +986,64 @@ export default function AdminBookTab() {
                             const paraNum = pIdx + 1
                             const attachedHere = chImgs.filter(im => im.afterParagraph === paraNum)
                             const isPlacingHere = placingImage?.chapterIndex === ch.index
+                            const boxKey = `${ch.index}:${pIdx}`
+                            const boxCfg = boxParagraphs[boxKey]
+                            const isBoxed = Boolean(boxCfg?.enabled)
+                            const toggleBox = () =>
+                              setBoxParagraphs(prev => ({
+                                ...prev,
+                                [boxKey]: {
+                                  enabled: !prev[boxKey]?.enabled,
+                                  title: prev[boxKey]?.title || '',
+                                },
+                              }))
                             return (
                               <div key={pIdx} className="space-y-1">
                                 <div
                                   onClick={() => {
-                                    if (!isPlacingHere || !placingImage) return
-                                    setChapterImages(prev => ({
-                                      ...prev,
-                                      [ch.index]: (prev[ch.index] || []).map(x =>
-                                        x.id === placingImage.imageId
-                                          ? { ...x, afterParagraph: paraNum }
-                                          : x
-                                      ),
-                                    }))
-                                    setPlacingImage(null)
+                                    if (isPlacingHere && placingImage) {
+                                      setChapterImages(prev => ({
+                                        ...prev,
+                                        [ch.index]: (prev[ch.index] || []).map(x =>
+                                          x.id === placingImage.imageId
+                                            ? { ...x, afterParagraph: paraNum }
+                                            : x
+                                        ),
+                                      }))
+                                      setPlacingImage(null)
+                                      return
+                                    }
+                                    if (!p.startsWith('## ')) toggleBox()
                                   }}
-                                  className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg border ${
+                                  className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg border cursor-pointer ${
                                     isPlacingHere
-                                      ? 'border-[#08543F] bg-[#E8F5EE]/40 cursor-pointer hover:bg-[#DCF69A]/50'
-                                      : 'border-transparent hover:bg-[#FAF9F5]'
+                                      ? 'border-[#08543F] bg-[#E8F5EE]/40 hover:bg-[#DCF69A]/50'
+                                      : isBoxed
+                                        ? 'border-[#0A5C46] bg-[#EEF8D3]'
+                                        : 'border-transparent hover:bg-[#FAF9F5]'
                                   }`}
                                 >
                                   <p className="truncate text-slate-700 flex-1">
                                     <span className="font-bold text-slate-400 mr-1.5">P{paraNum}.</span>
                                     {p.replace(/^##\s+/, '📌 ')}
                                   </p>
+                                  {!p.startsWith('## ') && (
+                                    <button
+                                      type="button"
+                                      onClick={ev => {
+                                        ev.stopPropagation()
+                                        toggleBox()
+                                      }}
+                                      className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors ${
+                                        isBoxed
+                                          ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
+                                          : 'bg-white text-[#0A5C46] border-[#0A5C46]/40 hover:bg-[#EEF8D3]'
+                                      }`}
+                                      title="বক্স হিসেবে মার্ক করুন"
+                                    >
+                                      {isBoxed ? '✓ Box' : 'Box'}
+                                    </button>
+                                  )}
                                   {includeImages && (
                                     <label
                                       onClick={ev => ev.stopPropagation()}
@@ -1044,6 +1082,25 @@ export default function AdminBookTab() {
                                     </label>
                                   )}
                                 </div>
+                                {isBoxed && (
+                                  <div className="pl-5 pr-2 pb-1">
+                                    <input
+                                      type="text"
+                                      value={boxCfg?.title || ''}
+                                      onChange={ev =>
+                                        setBoxParagraphs(prev => ({
+                                          ...prev,
+                                          [boxKey]: {
+                                            enabled: true,
+                                            title: ev.target.value,
+                                          },
+                                        }))
+                                      }
+                                      placeholder="Optional box title..."
+                                      className="w-full px-2.5 py-1 rounded-lg border border-[#0A5C46]/40 bg-[#FAF9F5] text-[11px] text-[#11231D] focus:outline-none focus:border-[#0A5C46]"
+                                    />
+                                  </div>
+                                )}
                                 {attachedHere.map(renderInlineImgCard)}
                               </div>
                             )

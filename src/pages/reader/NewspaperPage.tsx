@@ -12,7 +12,6 @@ import {
   Volume2,
   Square,
   Sparkles,
-  RotateCcw,
   CheckCircle2,
   XCircle,
   List,
@@ -21,7 +20,6 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
-import { countUncommonWords } from '../../lib/commonWords'
 import { parseBookCallout } from '../../lib/bookCallouts'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { Article, ArticleSentence } from '../../types'
@@ -117,7 +115,6 @@ export default function NewspaperPage() {
   const [savedWords, setSavedWords] = useState<Set<string>>(new Set())
   const [sessionSavedCount, setSessionSavedCount] = useState(0)
   const [tapCount, setTapCount] = useState(0)
-  const [prevTapCount, setPrevTapCount] = useState<number | null>(null)
 
   // Book chapters state (for multi-chapter books in section === 'story')
   const [bookChapters, setBookChapters] = useState<{ id: string; title: string; subtitle: string | null }[]>([])
@@ -213,14 +210,6 @@ export default function NewspaperPage() {
 
         if (art) {
           setArticle(art as Article)
-
-          // Re-read tracker from localStorage
-          const key = `englipro_taps_${art.id}`
-          const stored = localStorage.getItem(key)
-          if (stored !== null) {
-            const parsed = parseInt(stored, 10)
-            if (!isNaN(parsed) && parsed > 0) setPrevTapCount(parsed)
-          }
 
           const { data: sentData } = await supabase
             .from('article_sentences')
@@ -347,18 +336,6 @@ export default function NewspaperPage() {
     }
     return Array.from(matched)
   }, [savedWords, paragraphs])
-
-  // Uncommon words count ("~Nটি কঠিন শব্দ") & estimated read time (words / 200 wpm)
-  const chapterNewWordCount = useMemo(() => {
-    if (paragraphs.length === 0) return 0
-    return countUncommonWords(paragraphs.join(' '), savedWords)
-  }, [paragraphs, savedWords])
-
-  const readMinutes = useMemo(() => {
-    if (paragraphs.length === 0) return 1
-    const totalWords = (paragraphs.join(' ').match(/\S+/g) || []).length
-    return Math.max(1, Math.round(totalWords / 200))
-  }, [paragraphs])
 
   const currentChapterIdx = useMemo(
     () => (article ? bookChapters.findIndex(c => c.id === article.id) : -1),
@@ -494,7 +471,6 @@ export default function NewspaperPage() {
         <BookCalloutBox
           key={idx}
           callout={callout}
-          theme={readerTheme}
           textSizeClass={textSizeClass}
           onWordTap={handleWordTap}
           selectedWord={selectedWord}
@@ -707,29 +683,6 @@ export default function NewspaperPage() {
                 ? 'Non-fiction'
                 : article.section || 'সম্পাদকীয়'}
           </span>
-
-          {article.level && (
-            <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F5F4EE] border border-[#EAE6DC] text-[#11231D] uppercase">
-              {article.level}
-            </span>
-          )}
-
-          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F5F4EE] text-slate-700">
-            ~{readMinutes} মিনিট
-          </span>
-
-          {chapterNewWordCount > 0 && (
-            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#EEF8D6] text-[#11231D]">
-              ~{chapterNewWordCount}টি কঠিন শব্দ
-            </span>
-          )}
-
-          {prevTapCount !== null && (
-            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#FFF5D6] text-[#92580A] inline-flex items-center gap-1">
-              <RotateCcw size={11} />
-              আগের বার {prevTapCount}টা ট্যাপ · এবার {tapCount}টা
-            </span>
-          )}
         </div>
 
         {/* Chapter List Bottom-Sheet Trigger (replaces horizontal tabs) */}

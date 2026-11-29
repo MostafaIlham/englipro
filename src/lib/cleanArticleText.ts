@@ -32,6 +32,47 @@ function stripBalancedJsCall(text: string, markerRegex: RegExp): string {
   return out
 }
 
+function toSentenceCaseOpening(lead: string): string {
+  const words = lead.toLowerCase().split(/\s+/)
+  return words
+    .map((w, idx) => {
+      if (idx === 0) return w.charAt(0).toUpperCase() + w.slice(1)
+      if (w === 'i') return 'I'
+      return w
+    })
+    .join(' ')
+}
+
+function normalizeMergedCapsOpening(text: string): string {
+  return text
+    .split(/\n\s*\n/)
+    .map(para => {
+      const trimmed = para.trim()
+      if (!trimmed || /^(?:##\s|!\[|\[BOX|>)/i.test(trimmed)) return para
+
+      // 1. Merged multi-word ALL-CAPS + TitleCase word (e.g. "THE FATE OFBritish Cycling" -> "The fate of British Cycling")
+      let fixed = trimmed.replace(
+        /^([A-Z]{2,}(?:[\s,]+[A-Z0-9'’"-]+)+)([A-Z][a-z]{2,}\b)/,
+        (_, lead: string, nextWord: string) => `${toSentenceCaseOpening(lead)} ${nextWord}`
+      )
+
+      // 2. Merged multi-word ALL-CAPS + lowercase word (e.g. "IN 2001, RESEARCHERSin" -> "In 2001, researchers in")
+      fixed = fixed.replace(
+        /^([A-Z]{2,}(?:[\s,]+\d{4})?[\s,]+[A-Z]{2,})([a-z]{2,}\b)/,
+        (_, lead: string, tail: string) => `${toSentenceCaseOpening(lead)} ${tail}`
+      )
+
+      // 3. Multi-word ALL-CAPS opening before normal text (e.g. "IN HIS AWARD-WINNING BOOK, Guns")
+      fixed = fixed.replace(
+        /^([A-Z]{2,}(?:[\s,]+[A-Z0-9'’"-]+){1,8})(?=\s+[A-Za-z])/,
+        (_, lead: string) => toSentenceCaseOpening(lead)
+      )
+
+      return fixed
+    })
+    .join('\n\n')
+}
+
 export function cleanArticleText(raw: string): string {
   if (!raw) return ''
 
@@ -42,7 +83,7 @@ export function cleanArticleText(raw: string): string {
 
   cleaned = stripBalancedJsCall(cleaned, /\b(?:document|window)\.addEventListener\s*\(/i)
 
-  return cleaned
+  const decoded = cleaned
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
@@ -51,4 +92,6 @@ export function cleanArticleText(raw: string): string {
     .replace(/&mdash;|&ndash;/g, '—')
     .replace(/[ \t]+/g, ' ')
     .trim()
+
+  return normalizeMergedCapsOpening(decoded)
 }
