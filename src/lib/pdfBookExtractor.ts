@@ -881,8 +881,10 @@ export async function extractPdfBookWithGeometry(
 
       let lineText = ''
       let prevEnd = -1
-      for (const g of filtered) {
+      for (let idxG = 0; idxG < filtered.length; idxG++) {
+        const g = filtered[idxG]
         const clean = g.str
+        const isDropCapSpan = g.x < -500
         if (!lineText) {
           lineText = clean
         } else if (
@@ -895,7 +897,19 @@ export async function extractPdfBookWithGeometry(
         } else {
           lineText += clean
         }
-        prevEnd = g.x < -500 ? -1 : g.x + g.width
+        // Only merge drop-cap without a space if the next span starts with UPPERCASE (e.g. "O" + "N THE FINAL").
+        // If drop-cap is "A" or "I" followed by lowercase (e.g. "A" + "psychologist"), keep a space!
+        if (isDropCapSpan) {
+          const nextSpan = filtered[idxG + 1]
+          const nextStartsLower = nextSpan && /^[a-z]/.test(nextSpan.str.trim())
+          if ((clean.trim() === 'A' || clean.trim() === 'I') && nextStartsLower) {
+            prevEnd = g.x
+          } else {
+            prevEnd = -1
+          }
+        } else {
+          prevEnd = g.x + g.width
+        }
       }
 
       const avgSize =
@@ -1103,7 +1117,43 @@ export async function extractPdfBookWithGeometry(
 
         const rawChLines = cleanLines.filter(l => l.pageNum >= startPage && l.pageNum <= effectiveEnd)
         const chLines = filterLinesOutsideImages(rawChLines, chPageImgs)
-        const { body, paraSources } = joinLinesToParagraphs(chLines, bodyFontSize, detectedHeadings)
+        const { body: rawBody, paraSources: rawSources } = joinLinesToParagraphs(
+          chLines,
+          bodyFontSize,
+          detectedHeadings
+        )
+
+        // Strip leading chapter-number line and duplicate chapter-title heading, and normalize ALL-CAPS lead-in
+        const chTitleNorm = bodyOutline[i].title.replace(/^\d+[:.\s-]*/, '').trim().toLowerCase()
+        const bodyParas = rawBody.split(/\n\s*\n/).filter(Boolean)
+        const alignedSources = [...rawSources]
+        while (bodyParas.length > 0) {
+          const headClean = bodyParas[0].replace(/^##\s+/, '').trim()
+          const isOnlyNum = /^(?:chapter\s+)?\d{1,3}$/i.test(headClean)
+          const isDupTitle =
+            chTitleNorm.length > 3 &&
+            (headClean.toLowerCase() === chTitleNorm ||
+              bodyOutline[i].title.toLowerCase().includes(headClean.toLowerCase()))
+          if (isOnlyNum || isDupTitle) {
+            bodyParas.shift()
+            alignedSources.shift()
+          } else {
+            break
+          }
+        }
+        // Normalize ALL-CAPS first-line lead-in (e.g. "IN 1898, A psychologist..." -> "In 1898, a psychologist...")
+        const firstBodyIdx = bodyParas.findIndex(p => !p.startsWith('## '))
+        if (firstBodyIdx !== -1) {
+          bodyParas[firstBodyIdx] = bodyParas[firstBodyIdx].replace(
+            /^([A-Z0-9][A-Z0-9,\s'’"-]{3,}?)(?=\s+[a-z])/,
+            (_m, lead: string) => {
+              const lower = lead.toLowerCase().replace(/\bi\b/g, 'I')
+              return lower.charAt(0).toUpperCase() + lower.slice(1)
+            }
+          )
+        }
+        const body = bodyParas.join('\n\n')
+        const paraSources = alignedSources
         const wc = countWords(body)
 
         // Skip tiny Part-divider stub pages (e.g. "THE 1ST LAW" with < 120 words)

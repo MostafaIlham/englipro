@@ -15,10 +15,13 @@ import {
   RotateCcw,
   CheckCircle2,
   XCircle,
+  List,
+  X,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
+import { countUncommonWords } from '../../lib/commonWords'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
@@ -26,6 +29,8 @@ import WordPopup from '../../components/WordPopup'
 
 type ReadingMode = 'paragraph' | 'sentence' | 'tap_only'
 type FontSize = 'sm' | 'base' | 'lg'
+type LineHeightMode = 'compact' | 'normal' | 'relaxed'
+type ReaderTheme = 'light' | 'sepia' | 'dark'
 
 interface QuickQuestion {
   question: string
@@ -79,10 +84,19 @@ export default function NewspaperPage() {
   const [sentences, setSentences] = useState<ArticleSentence[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Reader controls
+  // Reader controls (persisted in localStorage)
   const [readingMode, setReadingMode] = useState<ReadingMode>('tap_only')
-  const [fontSize, setFontSize] = useState<FontSize>('base')
+  const [fontSize, setFontSize] = useState<FontSize>(
+    () => (localStorage.getItem('englipro_font_size') as FontSize) || 'base'
+  )
+  const [lineHeightMode, setLineHeightMode] = useState<LineHeightMode>(
+    () => (localStorage.getItem('englipro_line_height') as LineHeightMode) || 'normal'
+  )
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(
+    () => (localStorage.getItem('englipro_reader_theme') as ReaderTheme) || 'light'
+  )
   const [showAaMenu, setShowAaMenu] = useState(false)
+  const [showChapterSheet, setShowChapterSheet] = useState(false)
   const [scrollProgress, setScrollProgress] = useState(0)
   const [showSpeakerFab, setShowSpeakerFab] = useState(true)
 
@@ -110,7 +124,18 @@ export default function NewspaperPage() {
   const [answers, setAnswers] = useState<Record<number, number>>({})
 
   useEffect(() => {
+    localStorage.setItem('englipro_font_size', fontSize)
+  }, [fontSize])
+  useEffect(() => {
+    localStorage.setItem('englipro_line_height', lineHeightMode)
+  }, [lineHeightMode])
+  useEffect(() => {
+    localStorage.setItem('englipro_reader_theme', readerTheme)
+  }, [readerTheme])
+
+  useEffect(() => {
     let lastY = window.scrollY
+    let saveTimer: ReturnType<typeof setTimeout> | null = null
     const onScroll = () => {
       const doc = document.documentElement
       const total = doc.scrollHeight - doc.clientHeight
@@ -122,10 +147,41 @@ export default function NewspaperPage() {
         setShowSpeakerFab(false)
       }
       lastY = currentY
+
+      if (article?.id) {
+        if (saveTimer) clearTimeout(saveTimer)
+        saveTimer = setTimeout(() => {
+          const bookKey = article.source || article.id
+          localStorage.setItem(
+            `englipro_resume_${bookKey}`,
+            JSON.stringify({ articleId: article.id, scrollY: Math.round(currentY) })
+          )
+        }, 350)
+      }
     }
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      if (saveTimer) clearTimeout(saveTimer)
+    }
+  }, [article?.id, article?.source])
+
+  // Restore saved scroll position when reopening a chapter
+  useEffect(() => {
+    if (loading || !article?.id) return
+    const bookKey = article.source || article.id
+    try {
+      const raw = localStorage.getItem(`englipro_resume_${bookKey}`)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed?.articleId === article.id && typeof parsed.scrollY === 'number' && parsed.scrollY > 120) {
+          requestAnimationFrame(() => window.scrollTo({ top: parsed.scrollY, behavior: 'auto' }))
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [loading, article?.id, article?.source])
 
   useEffect(() => {
     return () => {
@@ -243,13 +299,32 @@ export default function NewspaperPage() {
     loadSavedWords()
   }, [user])
 
-  const paragraphs = useMemo(
-    () =>
-      article?.body_md
-        ? cleanArticleText(article.body_md).split(/\n\s*\n/).filter(p => p.trim().length > 0)
-        : [],
-    [article?.body_md]
-  )
+  const paragraphs = useMemo(() => {
+    if (!article?.body_md) return []
+    const list = cleanArticleText(article.body_md)
+      .split(/\n\s*\n/)
+      .filter(p => p.trim().length > 0)
+
+    // Strip redundant leading chapter number or duplicate title heading in book chapters
+    const chTitleNorm = (article.subtitle || article.title || '')
+      .replace(/^\d+[:.\s-]*/, '')
+      .trim()
+      .toLowerCase()
+    while (list.length > 1) {
+      const firstClean = list[0].replace(/^##\s+/, '').trim()
+      const isOnlyNum = /^(?:chapter\s+)?\d{1,3}$/i.test(firstClean)
+      const isDupTitle =
+        chTitleNorm.length > 3 &&
+        (firstClean.toLowerCase() === chTitleNorm ||
+          Boolean(article.subtitle && article.subtitle.toLowerCase().includes(firstClean.toLowerCase())))
+      if (isOnlyNum || isDupTitle) {
+        list.shift()
+      } else {
+        break
+      }
+    }
+    return list
+  }, [article?.body_md, article?.subtitle, article?.title])
 
   const banglaParagraphs = useMemo(
     () =>
@@ -271,16 +346,17 @@ export default function NewspaperPage() {
     return Array.from(matched)
   }, [savedWords, paragraphs])
 
-  // New words count for chapter/article header ("এ অধ্যায়ে নতুন শব্দ: Xটি")
+  // Uncommon words count ("~Nটি কঠিন শব্দ") & estimated read time (words / 200 wpm)
   const chapterNewWordCount = useMemo(() => {
     if (paragraphs.length === 0) return 0
-    const tokens = paragraphs.join(' ').toLowerCase().match(/\b[a-z]{5,}\b/g) || []
-    const uniqueUnknown = new Set<string>()
-    for (const t of tokens) {
-      if (!savedWords.has(t)) uniqueUnknown.add(t)
-    }
-    return uniqueUnknown.size
+    return countUncommonWords(paragraphs.join(' '), savedWords)
   }, [paragraphs, savedWords])
+
+  const readMinutes = useMemo(() => {
+    if (paragraphs.length === 0) return 1
+    const totalWords = (paragraphs.join(' ').match(/\S+/g) || []).length
+    return Math.max(1, Math.round(totalWords / 200))
+  }, [paragraphs])
 
   const currentChapterIdx = useMemo(
     () => (article ? bookChapters.findIndex(c => c.id === article.id) : -1),
@@ -344,11 +420,26 @@ export default function NewspaperPage() {
     }
   }
 
-  const textSizeClass = {
-    sm: 'text-[17px] leading-[1.68]',
-    base: 'text-[19px] leading-[1.7]',
-    lg: 'text-[21px] leading-[1.74]',
-  }[fontSize]
+  const sizeMap: Record<FontSize, string> = {
+    sm: 'text-[17px]',
+    base: 'text-[19px]',
+    lg: 'text-[21px]',
+  }
+  const lhMap: Record<LineHeightMode, string> = {
+    compact: 'leading-[1.55]',
+    normal: 'leading-[1.7]',
+    relaxed: 'leading-[1.88]',
+  }
+  const textSizeClass = `${sizeMap[fontSize]} ${lhMap[lineHeightMode]} ${
+    readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'
+  }`
+
+  const themeBgClass =
+    readerTheme === 'dark'
+      ? 'bg-[#141A17] text-slate-100'
+      : readerTheme === 'sepia'
+        ? 'bg-[#F4ECD8] text-[#2B2118]'
+        : 'bg-[#FAF9F5] text-[#11231D]'
 
   if (loading) {
     return (
@@ -382,6 +473,7 @@ export default function NewspaperPage() {
   const enableDropCap = bookChapters.length <= 1 || currentChapterIdx === 0
 
   return (
+    <div className={`min-h-screen transition-colors ${themeBgClass}`}>
     <div className="max-w-xl mx-auto px-4 pt-3 pb-28 animate-fade-in">
       {/* ── Top Reading Progress Bar ────────────────────────────────────── */}
       <div className="fixed top-0 left-0 right-0 h-1 bg-[#EAE6DC] z-50">
@@ -419,9 +511,9 @@ export default function NewspaperPage() {
 
         {/* Aa Popover Menu */}
         {showAaMenu && (
-          <div className="absolute right-0 top-14 z-40 w-64 bg-white rounded-2xl border border-[#EAE6DC] shadow-xl p-4 space-y-3 animate-fade-in">
+          <div className="absolute right-0 top-14 z-40 w-68 bg-white rounded-2xl border border-[#EAE6DC] shadow-xl p-4 space-y-3 animate-fade-in text-[#11231D]">
             <div>
-              <p className="text-[11px] font-bold text-slate-400 uppercase mb-1.5">ফন্ট সাইজ</p>
+              <p className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">ফন্ট সাইজ</p>
               <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
                 {(['sm', 'base', 'lg'] as FontSize[]).map((sz, i) => (
                   <button
@@ -434,6 +526,52 @@ export default function NewspaperPage() {
                     }`}
                   >
                     {i === 0 ? 'A-' : i === 1 ? 'A' : 'A+'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">লাইনের ফাঁকা (Line Height)</p>
+              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
+                {[
+                  { id: 'compact' as LineHeightMode, label: 'কম' },
+                  { id: 'normal' as LineHeightMode, label: 'মাঝারি' },
+                  { id: 'relaxed' as LineHeightMode, label: 'বেশি' },
+                ].map(lh => (
+                  <button
+                    key={lh.id}
+                    onClick={() => setLineHeightMode(lh.id)}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      lineHeightMode === lh.id
+                        ? 'bg-[#08543F] text-white'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {lh.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">থিম (Theme)</p>
+              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
+                {[
+                  { id: 'light' as ReaderTheme, label: 'Light' },
+                  { id: 'sepia' as ReaderTheme, label: 'Sepia' },
+                  { id: 'dark' as ReaderTheme, label: 'Dark' },
+                ].map(th => (
+                  <button
+                    key={th.id}
+                    onClick={() => setReaderTheme(th.id)}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
+                      readerTheme === th.id
+                        ? 'bg-[#08543F] text-white'
+                        : 'text-slate-600 hover:bg-white'
+                    }`}
+                  >
+                    {th.label}
                   </button>
                 ))}
               </div>
@@ -475,10 +613,29 @@ export default function NewspaperPage() {
       {/* ── Editorial Article Header ────────────────────────────────────── */}
       <header className="space-y-3 mb-6">
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#DCF69A] text-[#11231D] capitalize">
-            {article.section || 'সম্পাদকীয়'}
-            {article.level ? ` · ${article.level.toUpperCase()}` : ''}
+          <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#DCF69A] text-[#11231D]">
+            {bookChapters.length > 1 || article.section === 'story'
+              ? 'Book'
+              : article.section === 'journal'
+                ? 'Non-fiction'
+                : article.section || 'সম্পাদকীয়'}
           </span>
+
+          {article.level && (
+            <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F5F4EE] border border-[#EAE6DC] text-[#11231D] uppercase">
+              {article.level}
+            </span>
+          )}
+
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F5F4EE] text-slate-700">
+            ~{readMinutes} মিনিট
+          </span>
+
+          {chapterNewWordCount > 0 && (
+            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#EEF8D6] text-[#11231D]">
+              ~{chapterNewWordCount}টি কঠিন শব্দ
+            </span>
+          )}
 
           {prevTapCount !== null && (
             <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#FFF5D6] text-[#92580A] inline-flex items-center gap-1">
@@ -486,41 +643,48 @@ export default function NewspaperPage() {
               আগের বার {prevTapCount}টা ট্যাপ · এবার {tapCount}টা
             </span>
           )}
-
-          {article.section === 'story' && chapterNewWordCount > 0 && (
-            <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-[#EEF8D6] text-[#11231D]">
-              এ অধ্যায়ে নতুন শব্দ: ~{chapterNewWordCount}টি
-            </span>
-          )}
         </div>
 
-        {/* Multi-Chapter Switcher Pills */}
+        {/* Chapter List Bottom-Sheet Trigger (replaces horizontal tabs) */}
         {bookChapters.length > 1 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-            {bookChapters.map((ch, idx) => (
-              <Link
-                key={ch.id}
-                to={`/article/${ch.id}`}
-                className={`px-3 py-1.5 rounded-full text-[11px] font-bold shrink-0 border transition-all ${
-                  ch.id === article.id
-                    ? 'bg-[#08543F] text-white border-[#08543F]'
-                    : 'bg-white text-slate-600 border-[#EAE6DC] hover:border-[#08543F]'
-                }`}
-              >
-                অধ্যায় {idx + 1}
-              </Link>
-            ))}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowChapterSheet(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] text-xs font-extrabold text-[#11231D] shadow-sm transition-all"
+            >
+              <List size={14} className="text-[#08543F]" />
+              <span>অধ্যায় তালিকা</span>
+              <span className="px-2 py-0.5 rounded-full bg-[#E8F5EE] text-[#08543F] text-[11px]">
+                {currentChapterIdx >= 0 ? `${currentChapterIdx + 1}/${bookChapters.length}` : bookChapters.length}
+              </span>
+            </button>
           </div>
         )}
 
-        <h1 className="font-serif text-[26px] sm:text-[32px] font-bold text-[#11231D] leading-[1.22] tracking-tight">
-          {article.title}
-        </h1>
-
-        {article.subtitle && (
-          <p className="font-serif italic text-base text-slate-600 leading-snug">
-            {article.subtitle}
-          </p>
+        {/* Book title small & muted, then chapter title once (no redundant subtitle) */}
+        {bookChapters.length > 1 || article.section === 'story' ? (
+          <div className="space-y-1">
+            {article.source && (
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                {article.source}
+              </p>
+            )}
+            <h1 className="font-serif text-[26px] sm:text-[32px] font-bold leading-[1.22] tracking-tight">
+              {article.subtitle || article.title}
+            </h1>
+          </div>
+        ) : (
+          <>
+            <h1 className="font-serif text-[26px] sm:text-[32px] font-bold leading-[1.22] tracking-tight">
+              {article.title}
+            </h1>
+            {article.subtitle && (
+              <p className="font-serif italic text-base opacity-80 leading-snug">
+                {article.subtitle}
+              </p>
+            )}
+          </>
         )}
 
         <p className="text-xs text-slate-500 font-medium">
@@ -919,6 +1083,57 @@ export default function NewspaperPage() {
           )}
         </div>
       )}
+
+      {/* ── Chapter List Bottom Sheet ────────────────────────────────────── */}
+      {showChapterSheet && bookChapters.length > 1 && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#11231D]/45 backdrop-blur-[2px] animate-fade-in"
+          onClick={() => setShowChapterSheet(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white text-[#11231D] rounded-t-[28px] sm:rounded-[28px] p-5 shadow-2xl border border-[#EAE6DC] max-h-[70vh] flex flex-col animate-slide-up"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#EAE6DC]">
+              <div>
+                <p className="text-[11px] font-bold text-slate-500 uppercase">{article.source || 'অধ্যায়'}</p>
+                <h3 className="font-display text-base font-extrabold text-[#11231D]">
+                  অধ্যায় তালিকা ({bookChapters.length}টি)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChapterSheet(false)}
+                className="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="overflow-y-auto divide-y divide-[#F2EFE7] mt-2">
+              {bookChapters.map(ch => {
+                const isCurrent = ch.id === article.id
+                const label = ch.subtitle || ch.title
+                return (
+                  <Link
+                    key={ch.id}
+                    to={`/article/${ch.id}`}
+                    onClick={() => setShowChapterSheet(false)}
+                    className={`block px-3 py-3 rounded-xl text-sm font-bold transition-colors ${
+                      isCurrent
+                        ? 'bg-[#08543F] text-white'
+                        : 'text-[#11231D] hover:bg-[#FAF9F5]'
+                    }`}
+                  >
+                    {label}
+                  </Link>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
     </div>
   )
 }
