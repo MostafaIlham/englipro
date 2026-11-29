@@ -1,4 +1,27 @@
 import * as pdfjsLib from 'pdfjs-dist'
+import { compressImageToWebP } from './bookImageHelper'
+
+export interface InlineChapterImage {
+  id: string
+  blob: Blob
+  previewUrl: string
+  width: number
+  height: number
+  caption: string
+  label: string | null
+  afterParagraph: number
+  keep: boolean
+  placedBy: 'reference' | 'position' | 'manual'
+  autoRemovedReason?: string
+}
+
+export interface PdfImportReport {
+  imagesFound: number
+  autoPlacedByReference: number
+  autoPlacedByPosition: number
+  autoRemoved: number
+  flaggedForReview: number
+}
 
 export interface PdfChapterOutput {
   index: number
@@ -8,6 +31,7 @@ export interface PdfChapterOutput {
   firstLines: string[]
   lastLines: string[]
   flags: string[]
+  inlineImages?: InlineChapterImage[]
 }
 
 export interface PdfExtractSummary {
@@ -23,12 +47,14 @@ export interface PdfExtractSummary {
   chapters: PdfChapterOutput[]
   frontMatterText: string
   backMatterText: string
+  importReport: PdfImportReport
 }
 
 interface RawSpan {
   str: string
   x: number
   y: number
+  width: number
   fontSize: number
   isBold: boolean
 }
@@ -49,7 +75,7 @@ interface TocEntry {
 }
 
 const FRONT_MATTER_TITLE_RE =
-  /^(?:cover|title\s*page|copyright|dedication|epigraph|contents|table\s+of\s+contents|front\s*matter|halftitle|half\s*title)$/i
+  /^(?:cover|title\s*page|copyright|dedication|epigraph|praise|endorsements?|contents|table\s+of\s+contents|front\s*matter|halftitle|half\s*title)$/i
 const BACK_MATTER_TITLE_RE =
   /^(?:notes|endnotes|references|bibliography|index|acknowledgments|acknowledgements|about\s+the\s+author|appendix|glossary)$/i
 const WATERMARK_RE = /(?:digibook\s*bd|oceanofpdf|pdfdrive|z-?lib\.?org)/i
@@ -195,19 +221,47 @@ function joinLinesToParagraphs(
       continue
     }
 
-    // Detect subheading by font size or short bold line
-    const wc = countWords(t)
-    const isHeadingBySize = line.fontSize >= bodyFontSize * 1.22 && wc <= 12 && !/[.!?]$/.test(t)
-    const isHeadingByCaps =
-      /^[A-Z][A-Z0-9\s'’\-:]{3,60}$/.test(t) && wc >= 2 && wc <= 10 && !/^(?:CHAPTER|PART)\b/i.test(t)
-    const isHeadingByBold = line.isBold && wc <= 9 && !/[.,;!?]$/.test(t) && t.length <= 70
+    // Detect large-font or bold blocks: merge consecutive lines of the same size BEFORE deciding if heading
+    const isLargeOrCapsOrBold =
+      line.fontSize >= bodyFontSize * 1.22 ||
+      (/^[A-Z][A-Z0-9\s'’\-:]{3,60}$/.test(t) && countWords(t) >= 2 && countWords(t) <= 10 && !/^(?:CHAPTER|PART)\b/i.test(t)) ||
+      (line.isBold && countWords(t) <= 9 && !/[.,;!?]$/.test(t) && t.length <= 70)
 
-    if (isHeadingBySize || isHeadingByCaps || isHeadingByBold) {
-      flushPara()
-      const cleanHeading = t.replace(/\s{2,}/g, ' ').trim()
-      if (!detectedHeadings.includes(cleanHeading)) detectedHeadings.push(cleanHeading)
-      blocks.push(`## ${cleanHeading}`)
-      continue
+    if (isLargeOrCapsOrBold) {
+      let mergedText = t
+      let j = i + 1
+      while (j < lines.length) {
+        const nextL = lines[j]
+        const samePageNext = nextL.pageNum === line.pageNum
+        const gapNext = samePageNext ? lines[j - 1].y - nextL.y : 0
+        const sameSize = Math.abs(nextL.fontSize - line.fontSize) <= 0.8
+        const nextTrim = nextL.text.trim()
+        if (samePageNext && sameSize && gapNext <= medianGap * 1.8 && nextTrim) {
+          mergedText += ' ' + nextTrim
+          j++
+        } else {
+          break
+        }
+      }
+      i = j - 1
+      mergedText = mergedText.replace(/\s{2,}/g, ' ').trim()
+      const mWords = countWords(mergedText)
+      const looksLikeQuote =
+        /^[“"']/.test(mergedText) ||
+        /[”"']$/.test(mergedText) ||
+        /[.,;]$/.test(mergedText)
+
+      if (mWords <= 12 && !looksLikeQuote) {
+        flushPara()
+        if (!detectedHeadings.includes(mergedText)) detectedHeadings.push(mergedText)
+        blocks.push(`## ${mergedText}`)
+        continue
+      } else {
+        // Multi-line pull quote / epigraph -> keep as a single normal paragraph, NOT separate headings
+        flushPara()
+        blocks.push(mergedText)
+        continue
+      }
     }
 
     const prev = i > 0 ? lines[i - 1] : null
@@ -276,11 +330,275 @@ function joinLinesToParagraphs(
   return finalParas.join('\n\n')
 }
 
+const CAPTION_LINE_RE = /^(?:figure|fig\.?|table|chart|exhibit|diagram)\s*[\d.:a-zA-Z-]*/i
+
+function mulTransform(m1: number[], m2: number[]): number[] {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ]
+}
+
+async function rawPdfImgToWebP(imgData: any): Promise<{ blob: Blob; width: number; height: number; previewUrl: string } | null> {
+  if (!imgData || !imgData.width || !imgData.height) return null
+  const canvas = document.createElement('canvas')
+  canvas.width = imgData.width
+  canvas.height = imgData.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  if (imgData.bitmap) {
+    ctx.drawImage(imgData.bitmap, 0, 0)
+  } else if (imgData.data) {
+    const { width: w, height: h, data, kind } = imgData
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    if (kind === 1 || data.length === w * h) {
+      // Grayscale
+      for (let i = 0; i < w * h; i++) {
+        const v = data[i]
+        rgba[i * 4] = v
+        rgba[i * 4 + 1] = v
+        rgba[i * 4 + 2] = v
+        rgba[i * 4 + 3] = 255
+      }
+    } else if (kind === 2 || data.length === w * h * 3) {
+      // RGB
+      for (let i = 0; i < w * h; i++) {
+        rgba[i * 4] = data[i * 3]
+        rgba[i * 4 + 1] = data[i * 3 + 1]
+        rgba[i * 4 + 2] = data[i * 3 + 2]
+        rgba[i * 4 + 3] = 255
+      }
+    } else if (data.length === w * h * 4) {
+      rgba.set(data)
+    } else {
+      return null
+    }
+    ctx.putImageData(new ImageData(rgba, w, h), 0, 0)
+  } else {
+    return null
+  }
+
+  const rawBlob = await new Promise<Blob | null>(res => canvas.toBlob(b => res(b), 'image/png'))
+  if (!rawBlob) return null
+  return compressImageToWebP(rawBlob, 800, 100 * 1024)
+}
+
+interface RawExtractedPageImage {
+  pageNum: number
+  y: number
+  pdfWidth: number
+  pdfHeight: number
+  pageWidth: number
+  pageHeight: number
+  blob: Blob
+  width: number
+  height: number
+  previewUrl: string
+  caption: string
+  label: string | null
+  keep: boolean
+  autoRemovedReason?: string
+}
+
+async function extractImagesFromPage(
+  page: pdfjsLib.PDFPageProxy,
+  pageNum: number,
+  pageWidth: number,
+  pageHeight: number,
+  pageLines: PdfLine[]
+): Promise<RawExtractedPageImage[]> {
+  const results: RawExtractedPageImage[] = []
+  try {
+    const opList = await page.getOperatorList()
+    const OPS = pdfjsLib.OPS
+    let ctm = [1, 0, 0, 1, 0, 0]
+    const stack: number[][] = []
+    const seenNames = new Set<string>()
+
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i]
+      const args = opList.argsArray[i]
+      if (fn === OPS.save) {
+        stack.push([...ctm])
+      } else if (fn === OPS.restore) {
+        ctm = stack.pop() || [1, 0, 0, 1, 0, 0]
+      } else if (fn === OPS.transform && Array.isArray(args)) {
+        ctm = mulTransform(ctm, args)
+      } else if (fn === OPS.paintImageXObject && args?.[0]) {
+        const imgName = String(args[0])
+        if (seenNames.has(imgName)) continue
+        seenNames.add(imgName)
+
+        const pdfW = Math.hypot(ctm[0], ctm[1])
+        const pdfH = Math.hypot(ctm[2], ctm[3])
+        const imgY = ctm[5] + pdfH / 2
+
+        const imgObj: any = await new Promise(resolve => {
+          try {
+            if (page.objs.has(imgName)) {
+              resolve(page.objs.get(imgName))
+            } else {
+              page.objs.get(imgName, (obj: any) => resolve(obj))
+            }
+          } catch {
+            resolve(null)
+          }
+        })
+        if (!imgObj || !imgObj.width || !imgObj.height) continue
+
+        const compressed = await rawPdfImgToWebP(imgObj)
+        if (!compressed) continue
+
+        // Find nearby caption line
+        let caption = ''
+        let label: string | null = null
+        let bestDist = Infinity
+        for (const ln of pageLines) {
+          if (CAPTION_LINE_RE.test(ln.text.trim())) {
+            const dist = Math.abs(ln.y - imgY)
+            if (dist < pdfH + 80 && dist < bestDist) {
+              bestDist = dist
+              caption = ln.text.trim()
+              const lblMatch = caption.match(/^(?:figure|fig\.?|table|chart|exhibit)\s*[\d.]+/i)
+              label = lblMatch ? lblMatch[0] : null
+            }
+          }
+        }
+
+        const inEdge = imgY > pageHeight * 0.92 || imgY < pageHeight * 0.08
+        const tooSmall = imgObj.width < 120 || imgObj.height < 120
+        const narrowNoCaption = !caption && pdfW < pageWidth * 0.2
+
+        let keep = true
+        let autoRemovedReason: string | undefined
+        if (tooSmall) {
+          keep = false
+          autoRemovedReason = 'ছোট আইকন (<120px)'
+        } else if (inEdge) {
+          keep = false
+          autoRemovedReason = 'পেজের উপরের/নিচের ৮% মার্জিনে'
+        } else if (narrowNoCaption) {
+          keep = false
+          autoRemovedReason = 'ক্যাপশনহীন ও সরু ছবি'
+        }
+
+        results.push({
+          pageNum,
+          y: imgY,
+          pdfWidth: pdfW,
+          pdfHeight: pdfH,
+          pageWidth,
+          pageHeight,
+          blob: compressed.blob,
+          width: compressed.width,
+          height: compressed.height,
+          previewUrl: compressed.previewUrl,
+          caption,
+          label,
+          keep,
+          autoRemovedReason,
+        })
+      }
+    }
+  } catch {
+    // Non-fatal image extraction error on page
+  }
+  return results
+}
+
+function attachImagesToChapter(
+  body: string,
+  chLines: PdfLine[],
+  pageImages: RawExtractedPageImage[],
+  report: PdfImportReport
+): InlineChapterImage[] {
+  if (pageImages.length === 0) return []
+  const paras = body.split(/\n\s*\n/).filter(Boolean)
+  if (paras.length === 0) return []
+
+  const inline: InlineChapterImage[] = []
+  for (let i = 0; i < pageImages.length; i++) {
+    const img = pageImages[i]
+    let afterParagraph = -1
+    let placedBy: 'reference' | 'position' = 'position'
+
+    // 1. Anchor by explicit label reference (e.g. "Figure 2.1") or diagram phrase
+    if (img.label) {
+      const refIdx = paras.findIndex(p => p.toLowerCase().includes(img.label!.toLowerCase()))
+      if (refIdx !== -1) {
+        afterParagraph = refIdx + 1
+        placedBy = 'reference'
+      }
+    }
+    if (afterParagraph === -1) {
+      const diagIdx = paras.findIndex(p =>
+        /\b(?:see\s+(?:the\s+)?(?:diagram|figure|chart|table)|shown\s+(?:below|above)|following\s+(?:diagram|figure|chart))\b/i.test(
+          p
+        )
+      )
+      if (diagIdx !== -1) {
+        afterParagraph = diagIdx + 1
+        placedBy = 'reference'
+      }
+    }
+
+    // 2. Otherwise anchor by nearest paragraph on the same page (never default to top of chapter)
+    if (afterParagraph === -1) {
+      const samePageLines = chLines.filter(l => l.pageNum === img.pageNum)
+      let nearestLine = samePageLines[0]
+      let minDist = Infinity
+      for (const ln of samePageLines) {
+        const d = Math.abs(ln.y - img.y)
+        if (d < minDist) {
+          minDist = d
+          nearestLine = ln
+        }
+      }
+      if (nearestLine) {
+        const snippet = nearestLine.text.slice(0, 28).toLowerCase()
+        const matchPara = paras.findIndex(p => p.toLowerCase().includes(snippet))
+        afterParagraph = matchPara !== -1 ? matchPara + 1 : Math.max(1, Math.floor(paras.length / 2))
+      } else {
+        afterParagraph = Math.max(1, Math.floor(paras.length / 2))
+      }
+      placedBy = 'position'
+    }
+
+    if (img.keep) {
+      if (placedBy === 'reference') report.autoPlacedByReference++
+      else report.autoPlacedByPosition++
+    } else {
+      report.autoRemoved++
+    }
+
+    inline.push({
+      id: `pdf-img-${img.pageNum}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      blob: img.blob,
+      previewUrl: img.previewUrl,
+      width: img.width,
+      height: img.height,
+      caption: img.caption || `Figure (p.${img.pageNum})`,
+      label: img.label,
+      afterParagraph: Math.max(1, Math.min(afterParagraph, paras.length)),
+      keep: img.keep,
+      placedBy,
+      autoRemovedReason: img.autoRemovedReason,
+    })
+  }
+  return inline
+}
+
 export async function extractPdfBookWithGeometry(
   arrayBuffer: ArrayBuffer,
   options: {
     stripFront: boolean
     stripBack: boolean
+    extractImages?: boolean
     onProgress?: (msg: string) => void
   }
 ): Promise<PdfExtractSummary> {
@@ -289,13 +607,22 @@ export async function extractPdfBookWithGeometry(
   const outlineEntries = await resolveOutlineEntries(pdf)
 
   const allLines: PdfLine[] = []
+  const rawImagesByPage = new Map<number, RawExtractedPageImage[]>()
   const sizeCounts = new Map<number, number>()
   let totalSelectableChars = 0
+  const report: PdfImportReport = {
+    imagesFound: 0,
+    autoPlacedByReference: 0,
+    autoPlacedByPosition: 0,
+    autoRemoved: 0,
+    flaggedForReview: 0,
+  }
 
   for (let p = 1; p <= totalPages; p++) {
     options.onProgress?.(`PDF বিশ্লেষণ চলছে... (${p} / ${totalPages} পৃষ্ঠা)`)
     const page = await pdf.getPage(p)
     const viewport = page.getViewport({ scale: 1 })
+    const pageWidth = viewport.width
     const pageHeight = viewport.height
     const content = await page.getTextContent()
     const styles = (content as any).styles || {}
@@ -311,12 +638,23 @@ export async function extractPdfBookWithGeometry(
       const x = Number(t[4] || 0)
       const y = Number(t[5] || 0)
       const fontSize = Math.round((Number(item.height) || Math.hypot(t[0], t[1]) || 12) * 10) / 10
+      const width = Number(item.width) || str.length * (fontSize * 0.48)
       const fontMeta = styles[item.fontName]?.fontFamily || item.fontName || ''
       const isBold = /bold|black|heavy|semibold/i.test(String(fontMeta))
 
-      spans.push({ str, x, y, fontSize, isBold })
+      // Deduplicate overprinted/shadow duplicate spans at the same bbox with the same text
+      const trimStr = str.trim()
+      const isDuplicate = spans.some(
+        prev =>
+          prev.str.trim() === trimStr &&
+          Math.abs(prev.x - x) < 12 &&
+          Math.abs(prev.y - y) < 5
+      )
+      if (isDuplicate) continue
+
+      spans.push({ str, x, y, width, fontSize, isBold })
       const roundedSize = Math.round(fontSize)
-      sizeCounts.set(roundedSize, (sizeCounts.get(roundedSize) || 0) + str.trim().length)
+      sizeCounts.set(roundedSize, (sizeCounts.get(roundedSize) || 0) + trimStr.length)
     }
 
     // Separate large single-letter drop-cap spans (whose baseline sits 1-2 lines below the top line in PDF coords)
@@ -357,6 +695,7 @@ export async function extractPdfBookWithGeometry(
     }
     pageGroups.sort((a, b) => b[0].y - a[0].y)
 
+    const pageLines: PdfLine[] = []
     for (const grp of pageGroups) {
       grp.sort((a, b) => a.x - b.x)
       // Drop tiny raised footnote markers
@@ -377,19 +716,19 @@ export async function extractPdfBookWithGeometry(
         const clean = g.str
         if (!lineText) {
           lineText = clean
-        } else if (prevEnd !== -1 && g.x - prevEnd > g.fontSize * 0.2 && !lineText.endsWith(' ')) {
+        } else if (prevEnd !== -1 && g.x - prevEnd > g.fontSize * 0.22 && !lineText.endsWith(' ')) {
           lineText += ' ' + clean
         } else {
           lineText += clean
         }
-        prevEnd = g.x < -500 ? -1 : g.x + clean.length * (g.fontSize * 0.48)
+        prevEnd = g.x < -500 ? -1 : g.x + g.width
       }
 
       const avgSize =
         filtered.reduce((acc, g) => acc + g.fontSize * g.str.length, 0) /
         Math.max(1, filtered.reduce((acc, g) => acc + g.str.length, 0))
 
-      allLines.push({
+      const lineObj: PdfLine = {
         pageNum: p,
         pageHeight,
         y: baseY,
@@ -397,7 +736,17 @@ export async function extractPdfBookWithGeometry(
         fontSize: Math.round(avgSize * 10) / 10,
         isBold: filtered.every(g => g.isBold),
         text: lineText.replace(/\s{2,}/g, ' ').trim(),
-      })
+      }
+      pageLines.push(lineObj)
+      allLines.push(lineObj)
+    }
+
+    if (options.extractImages) {
+      const imgs = await extractImagesFromPage(page, p, pageWidth, pageHeight, pageLines)
+      if (imgs.length > 0) {
+        report.imagesFound += imgs.length
+        rawImagesByPage.set(p, imgs)
+      }
     }
   }
 
@@ -415,6 +764,7 @@ export async function extractPdfBookWithGeometry(
       chapters: [],
       frontMatterText: '',
       backMatterText: '',
+      importReport: report,
     }
   }
 
@@ -520,6 +870,15 @@ export async function extractPdfBookWithGeometry(
         const wc = countWords(body)
         if (wc > 0) {
           const { firstLines, lastLines } = getPreviewLines(body)
+          const chPageImgs: RawExtractedPageImage[] = []
+          for (let pg = startPage; pg <= Math.max(startPage, endPage); pg++) {
+            const imgs = rawImagesByPage.get(pg)
+            if (imgs) chPageImgs.push(...imgs)
+          }
+          const inlineImages = attachImagesToChapter(body, chLines, chPageImgs, report)
+          const flags = getChapterFlags(body, wc)
+          if (flags.length > 0) report.flaggedForReview++
+
           chapters.push({
             index: chapters.length + 1,
             title: bodyOutline[i].title,
@@ -527,7 +886,8 @@ export async function extractPdfBookWithGeometry(
             wordCount: wc,
             firstLines,
             lastLines,
-            flags: getChapterFlags(body, wc),
+            flags,
+            inlineImages,
           })
         }
       }
@@ -546,6 +906,7 @@ export async function extractPdfBookWithGeometry(
           chapters,
           frontMatterText,
           backMatterText,
+          importReport: report,
         }
       }
     }
@@ -553,6 +914,9 @@ export async function extractPdfBookWithGeometry(
 
   // No usable bookmarks -> return structured text joined cleanly by geometry for AdminBookTab's fallback splitter
   const bodyText = joinLinesToParagraphs(cleanLines, bodyFontSize, detectedHeadings)
+  const allImgs: RawExtractedPageImage[] = []
+  rawImagesByPage.forEach(arr => allImgs.push(...arr))
+  const fallbackInline = attachImagesToChapter(bodyText, cleanLines, allImgs, report)
   return {
     isScanned: false,
     totalPages,
@@ -571,9 +935,11 @@ export async function extractPdfBookWithGeometry(
         wordCount: countWords(bodyText),
         ...getPreviewLines(bodyText),
         flags: [],
+        inlineImages: fallbackInline,
       },
     ],
     frontMatterText: '',
     backMatterText: '',
+    importReport: report,
   }
 }
