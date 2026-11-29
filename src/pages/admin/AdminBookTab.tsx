@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { extractPdfBookWithGeometry, type PdfExtractSummary } from '../../lib/pdfBookExtractor'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 
@@ -22,6 +23,9 @@ interface ParsedChapter {
   title: string
   body: string
   wordCount: number
+  firstLines?: string[]
+  lastLines?: string[]
+  flags?: string[]
 }
 
 interface CleanImportResult {
@@ -334,13 +338,41 @@ export default function AdminBookTab() {
 
   const [extractingPdf, setExtractingPdf] = useState(false)
   const [pdfProgress, setPdfProgress] = useState('')
+  const [pdfSummary, setPdfSummary] = useState<PdfExtractSummary | null>(null)
+  const [expandedPreviewIdx, setExpandedPreviewIdx] = useState<number | null>(null)
   const [publishing, setPublishing] = useState(false)
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-  const parsed = useMemo(
-    () => processBookInput(rawText, { stripFront, stripBack }),
-    [rawText, stripFront, stripBack]
-  )
+  const parsed = useMemo(() => {
+    if (pdfSummary && pdfSummary.usedBookmarks) {
+      return {
+        frontMatterRemoved: stripFront ? pdfSummary.frontMatterText : '',
+        backMatterRemoved: stripBack ? pdfSummary.backMatterText : '',
+        contentsTitles: pdfSummary.chapters.map(c => c.title),
+        chapters: pdfSummary.chapters,
+        suspiciousCapsCount: 0,
+        detectedHeadings: pdfSummary.detectedHeadings,
+      }
+    }
+    const base = processBookInput(rawText, { stripFront, stripBack })
+    return {
+      ...base,
+      chapters: base.chapters.map(ch => {
+        const lines = ch.body.split(/\n+/).map(l => l.replace(/^##\s+/, '').trim()).filter(Boolean)
+        const paras = ch.body.split(/\n\s*\n/).filter(Boolean)
+        const flags: string[] = []
+        if (ch.wordCount < 300) flags.push(`অধ্যায়টি খুব ছোট (${ch.wordCount} শব্দ < 300)`)
+        if (paras.some(p => countWords(p) > 400)) flags.push('৪০০+ শব্দের বড় প্যারাগ্রাফ আছে')
+        if (paras.some(p => /^[A-Za-z]$/.test(p.trim()))) flags.push('এক অক্ষরের আলাদা লাইন পাওয়া গেছে')
+        return {
+          ...ch,
+          firstLines: lines.slice(0, 3),
+          lastLines: lines.length > 3 ? lines.slice(-3) : [],
+          flags,
+        }
+      }),
+    }
+  }, [rawText, stripFront, stripBack, pdfSummary])
 
   const activeChapters = useMemo(
     () => parsed.chapters.filter(c => !excludedIndices.has(c.index)),
@@ -352,6 +384,8 @@ export default function AdminBookTab() {
     if (!file) return
     setResultMsg(null)
     setExcludedIndices(new Set())
+    setPdfSummary(null)
+    setExpandedPreviewIdx(null)
 
     if (!bookTitle.trim()) {
       setBookTitle(cleanBookTitle(file.name.replace(/\.(pdf|txt|md|html|htm)$/i, '').replace(/[_-]+/g, ' ')))
@@ -375,48 +409,30 @@ export default function AdminBookTab() {
     setPdfProgress('PDF খোলা হচ্ছে...')
     try {
       const arrayBuf = await file.arrayBuffer()
-      const pdf = await pdfjsLib.getDocument({ data: arrayBuf }).promise
-      const totalPages = pdf.numPages
-      const pageTexts: string[] = []
+      const summary = await extractPdfBookWithGeometry(arrayBuf, {
+        stripFront,
+        stripBack,
+        onProgress: setPdfProgress,
+      })
 
-      for (let p = 1; p <= totalPages; p++) {
-        setPdfProgress(`PDF পড়া হচ্ছে... (${p} / ${totalPages} পৃষ্ঠা)`)
-        const page = await pdf.getPage(p)
-        const content = await page.getTextContent()
-        let currentLine = ''
-        const lines: string[] = []
-        let lastY: number | null = null
-
-        for (const item of content.items as any[]) {
-          if (!('str' in item)) continue
-          const y = Array.isArray(item.transform) ? item.transform[5] : null
-          if (lastY !== null && y !== null && Math.abs(y - lastY) > 4) {
-            if (currentLine.trim()) lines.push(currentLine.trim())
-            currentLine = item.str
-          } else {
-            currentLine += (currentLine && item.str && !currentLine.endsWith(' ') ? ' ' : '') + item.str
-          }
-          if (item.hasEOL) {
-            if (currentLine.trim()) lines.push(currentLine.trim())
-            currentLine = ''
-          }
-          lastY = y
-        }
-        if (currentLine.trim()) lines.push(currentLine.trim())
-        if (lines.length > 0) pageTexts.push(lines.join('\n'))
-      }
-
-      const fullText = pageTexts.join('\n\n').trim()
-      if (!fullText) {
+      if (summary.isScanned) {
+        setRawText('')
         setResultMsg({
           type: 'err',
-          text: 'এই PDF থেকে কোনো টেক্সট পাওয়া যায়নি (সম্ভবত এটি স্ক্যান করা ছবির PDF)।',
+          text: 'এটি স্ক্যান করা ছবির PDF (কোনো সিলেক্টযোগ্য টেক্সট নেই)। OCR ছাড়া পরিষ্কার টেক্সট তোলা সম্ভব নয়।',
         })
       } else {
-        setRawText(fullText)
+        setPdfSummary(summary)
+        if (!summary.usedBookmarks && summary.chapters[0]) {
+          setRawText(summary.chapters[0].body)
+        } else {
+          setRawText(summary.chapters.map(c => `${c.title}\n\n${c.body}`).join('\n\n'))
+        }
         setResultMsg({
           type: 'ok',
-          text: `PDF থেকে ${totalPages} পৃষ্ঠা লোড ও ক্লিন হয়েছে! নিচে প্রিভিউ দেখে পাবলিশ করুন।`,
+          text: summary.usedBookmarks
+            ? `PDF Bookmarks থেকে ${summary.chapters.length}টি অধ্যায় (${summary.totalPages} পৃষ্ঠা) স্বয়ংক্রিয়ভাবে আলাদা হয়েছে!`
+            : `PDF থেকে ${summary.totalPages} পৃষ্ঠা (Body ${summary.bodyFontSize}pt, ${summary.removedHeaderFooterCount}টি হেডার/ফুটার বাদ) ক্লিন হয়েছে!`,
         })
       }
     } catch (err: any) {
@@ -655,48 +671,101 @@ export default function AdminBookTab() {
           </div>
         )}
 
-        {/* Live Chapter Preview with manual exclude */}
+        {/* Live Chapter Preview with 30-second inspection, red flags & first/last 3 lines */}
         {parsed.chapters.length > 0 && (
           <div className="p-4 rounded-2xl bg-[#FAF9F5] border border-[#EAE6DC] space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-extrabold text-[#08543F] flex items-center gap-1.5">
                 <Layers size={14} />
                 <span>অধ্যায় প্রিভিউ ({activeChapters.length} / {parsed.chapters.length}টি পাবলিশ হবে)</span>
               </span>
+              {pdfSummary && (
+                <span className="text-[11px] font-semibold text-slate-600">
+                  {pdfSummary.frontMatterPages ? `Front: p.${pdfSummary.frontMatterPages} · ` : ''}
+                  {pdfSummary.backMatterPages ? `Notes/Index: p.${pdfSummary.backMatterPages} · ` : ''}
+                  {pdfSummary.removedHeaderFooterCount > 0 ? `Headers/footers: ${pdfSummary.removedHeaderFooterCount} lines` : ''}
+                </span>
+              )}
             </div>
-            <div className="max-h-56 overflow-y-auto divide-y divide-[#EAE6DC]">
+            <div className="max-h-72 overflow-y-auto divide-y divide-[#EAE6DC]">
               {parsed.chapters.map(ch => {
                 const isExcluded = excludedIndices.has(ch.index)
+                const isExpanded = expandedPreviewIdx === ch.index
+                const hasFlags = (ch.flags?.length || 0) > 0
                 return (
-                  <div
-                    key={ch.index}
-                    className={`py-2 flex items-center justify-between gap-2 text-xs ${
-                      isExcluded ? 'opacity-40 line-through' : ''
-                    }`}
-                  >
-                    <span className="font-bold text-[#11231D] truncate">
-                      {ch.index}. {ch.title}
-                    </span>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#EAE6DC] text-slate-600 font-semibold">
-                        {ch.wordCount.toLocaleString()} words
-                      </span>
+                  <div key={ch.index} className="py-2 space-y-1.5">
+                    <div
+                      className={`flex items-center justify-between gap-2 text-xs ${
+                        isExcluded ? 'opacity-40 line-through' : ''
+                      }`}
+                    >
                       <button
                         type="button"
-                        onClick={() =>
-                          setExcludedIndices(prev => {
-                            const next = new Set(prev)
-                            if (next.has(ch.index)) next.delete(ch.index)
-                            else next.add(ch.index)
-                            return next
-                          })
-                        }
-                        title={isExcluded ? 'আবার যুক্ত করুন' : 'বাদ দিন'}
-                        className="p-1 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600"
+                        onClick={() => setExpandedPreviewIdx(isExpanded ? null : ch.index)}
+                        className="font-bold text-[#11231D] truncate text-left hover:text-[#08543F]"
                       >
-                        <Trash2 size={13} />
+                        {ch.index}. {ch.title}
                       </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {hasFlags && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 text-[10px] font-bold">
+                            {ch.flags![0]}
+                          </span>
+                        )}
+                        <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#EAE6DC] text-slate-600 font-semibold">
+                          {ch.wordCount.toLocaleString()} words
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedPreviewIdx(isExpanded ? null : ch.index)}
+                          className="p-1 rounded-lg hover:bg-white text-slate-500"
+                          title="শুরু ও শেষের লাইন দেখুন"
+                        >
+                          {isExpanded ? <EyeOff size={13} /> : <Eye size={13} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExcludedIndices(prev => {
+                              const next = new Set(prev)
+                              if (next.has(ch.index)) next.delete(ch.index)
+                              else next.add(ch.index)
+                              return next
+                            })
+                          }
+                          title={isExcluded ? 'আবার যুক্ত করুন' : 'বাদ দিন'}
+                          className="p-1 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
                     </div>
+
+                    {isExpanded && (
+                      <div className="p-2.5 rounded-xl bg-white border border-[#EAE6DC] text-[11px] text-slate-700 space-y-1.5">
+                        {hasFlags && (
+                          <div className="text-red-700 font-bold">
+                            সতর্কতা: {ch.flags!.join(' · ')}
+                          </div>
+                        )}
+                        {ch.firstLines && ch.firstLines.length > 0 && (
+                          <div>
+                            <span className="font-bold text-[#08543F]">প্রথম ৩ লাইন:</span>
+                            {ch.firstLines.map((ln, i) => (
+                              <p key={i} className="truncate text-slate-700">{ln}</p>
+                            ))}
+                          </div>
+                        )}
+                        {ch.lastLines && ch.lastLines.length > 0 && (
+                          <div className="pt-1 border-t border-[#F2EFE7]">
+                            <span className="font-bold text-slate-500">শেষ ৩ লাইন:</span>
+                            {ch.lastLines.map((ln, i) => (
+                              <p key={i} className="truncate text-slate-600">{ln}</p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )
               })}
