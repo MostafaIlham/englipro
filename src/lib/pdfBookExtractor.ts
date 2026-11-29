@@ -746,7 +746,12 @@ export async function extractPdfBookWithGeometry(
         const clean = g.str
         if (!lineText) {
           lineText = clean
-        } else if (prevEnd !== -1 && g.x - prevEnd > g.fontSize * 0.22 && !lineText.endsWith(' ')) {
+        } else if (
+          prevEnd !== -1 &&
+          !lineText.endsWith(' ') &&
+          (g.x - prevEnd > g.fontSize * 0.22 ||
+            (/[A-Z]{2,}$/.test(lineText) && /^[a-z]/.test(clean) && g.x - prevEnd > g.fontSize * 0.1))
+        ) {
           lineText += ' ' + clean
         } else {
           lineText += clean
@@ -853,6 +858,27 @@ export async function extractPdfBookWithGeometry(
     return true
   })
 
+  // Auto-remove repeated captionless decorative images (e.g. chapter-opener dotted banners appearing on 3+ pages)
+  const dimFreq = new Map<string, number>()
+  rawImagesByPage.forEach(imgs => {
+    for (const im of imgs) {
+      if (im.caption) continue
+      const key = `${Math.round(im.pdfWidth / 15)}x${Math.round(im.pdfHeight / 15)}`
+      dimFreq.set(key, (dimFreq.get(key) || 0) + 1)
+    }
+  })
+  rawImagesByPage.forEach(imgs => {
+    for (const im of imgs) {
+      if (!im.caption) {
+        const key = `${Math.round(im.pdfWidth / 15)}x${Math.round(im.pdfHeight / 15)}`
+        if ((dimFreq.get(key) || 0) >= 3) {
+          im.keep = false
+          im.autoRemovedReason = 'পুনরাবৃত্তি হওয়া অলংকরণ (Decorative banner)'
+        }
+      }
+    }
+  })
+
   // Determine front/back matter page boundaries from bookmarks if available
   const detectedHeadings: string[] = []
   let frontEndPage = 0
@@ -906,12 +932,22 @@ export async function extractPdfBookWithGeometry(
         const chLines = cleanLines.filter(l => l.pageNum >= startPage && l.pageNum <= Math.max(startPage, endPage))
         const body = joinLinesToParagraphs(chLines, bodyFontSize, detectedHeadings)
         const wc = countWords(body)
-        if (wc > 0) {
+        // Skip tiny Part-divider stub pages (e.g. "THE 1ST LAW" with < 120 words)
+        if (wc >= 120) {
           const { firstLines, lastLines } = getPreviewLines(body)
           const chPageImgs: RawExtractedPageImage[] = []
           for (let pg = startPage; pg <= Math.max(startPage, endPage); pg++) {
             const imgs = rawImagesByPage.get(pg)
-            if (imgs) chPageImgs.push(...imgs)
+            if (imgs) {
+              for (const im of imgs) {
+                // Skip captionless decorative banners sitting at the top of a chapter's opening page
+                if (pg === startPage && !im.caption && im.y > im.pageHeight * 0.55) {
+                  im.keep = false
+                  im.autoRemovedReason = 'অধ্যায়ের শুরুর অলংকরণ'
+                }
+                chPageImgs.push(im)
+              }
+            }
           }
           const inlineImages = attachImagesToChapter(body, chLines, chPageImgs, report)
           const flags = getChapterFlags(body, wc)
