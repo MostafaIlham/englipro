@@ -204,16 +204,18 @@ function processBookInput(
   let contentsTitles: string[] = []
   const lines = text.split('\n')
 
-  // Look for explicit "Contents" block
-  const contentsIdx = lines.findIndex(l => /^contents$/i.test(l.trim()))
+  // Look for explicit "Contents" block (either standalone line or inline PDF line like "Contents Title Page ...")
+  const contentsIdx = lines.findIndex(l => /^contents(?:\s|$)/i.test(l.trim()))
   if (contentsIdx !== -1 && contentsIdx < 250) {
-    const contentsSlice = lines.slice(contentsIdx, Math.min(lines.length, contentsIdx + 120)).join('\n')
-    contentsTitles = parseContentsTitles(contentsSlice)
+    const rawSlice = lines.slice(contentsIdx, Math.min(lines.length, contentsIdx + 120)).join('\n')
+    // Split inline PDF Contents like "1 The Surprising Power ... 2 How Your Habits ..."
+    const expandedSlice = rawSlice.replace(/\s+(?=\d{1,2}\s+[A-Z])/g, '\n')
+    contentsTitles = parseContentsTitles(expandedSlice)
   }
 
   // Find first real chapter heading in body (skipping the Contents section)
   let firstChapterLine = -1
-  const searchStart = contentsIdx !== -1 ? contentsIdx + 5 : 0
+  const searchStart = contentsIdx !== -1 ? contentsIdx + 1 : 0
   for (let i = searchStart; i < lines.length; i++) {
     const t = lines[i].trim()
     if (
@@ -221,14 +223,14 @@ function processBookInput(
       (contentsTitles.length > 0 &&
         contentsTitles[0] &&
         t.toLowerCase().includes(contentsTitles[0].toLowerCase()) &&
-        i > contentsIdx + contentsTitles.length)
+        i > contentsIdx)
     ) {
       firstChapterLine = i
       break
     }
   }
 
-  if (options.stripFront && firstChapterLine > 0 && firstChapterLine < lines.length * 0.4) {
+  if (options.stripFront && firstChapterLine > 0 && firstChapterLine < lines.length * 0.6) {
     frontMatterRemoved = lines.slice(0, firstChapterLine).join('\n').trim()
     text = lines.slice(firstChapterLine).join('\n').trim()
   }
