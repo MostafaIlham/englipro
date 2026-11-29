@@ -413,12 +413,19 @@ export default function NewspaperPage() {
     readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'
   }`
 
-  const themeBgClass =
+  const outerBgClass =
     readerTheme === 'dark'
-      ? 'bg-[#141A17] text-slate-100'
+      ? 'bg-[#0B0F0D] text-slate-100'
       : readerTheme === 'sepia'
-        ? 'bg-[#F4ECD8] text-[#2B2118]'
-        : 'bg-[#FAF9F5] text-[#11231D]'
+        ? 'bg-[#E6DCBF] text-[#2B2118]'
+        : 'bg-[#EAEFEA] text-[#11231D]'
+
+  const cardThemeClass =
+    readerTheme === 'dark'
+      ? 'bg-[#141A17] border-[#25312B] text-slate-100'
+      : readerTheme === 'sepia'
+        ? 'bg-[#F4ECD8] border-[#DFD2B3] text-[#2B2118]'
+        : 'bg-[#FAF9F5] border-[#DFE5DA] text-[#11231D]'
 
   const renderReaderBlock = (para: string, idx: number, includeBangla: boolean) => {
     const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
@@ -536,18 +543,20 @@ export default function NewspaperPage() {
   const enableDropCap = bookChapters.length <= 1 || currentChapterIdx === 0
 
   return (
-    <div className={`min-h-screen transition-colors ${themeBgClass}`}>
-    <div className="max-w-xl mx-auto px-4 pt-3 pb-28 animate-fade-in">
-      {/* ── Top Reading Progress Bar ────────────────────────────────────── */}
-      <div className="fixed top-0 left-0 right-0 h-1 bg-[#EAE6DC] z-50">
-        <div
-          className="h-full bg-[#08543F] transition-all duration-150"
-          style={{ width: `${scrollProgress}%` }}
-        />
-      </div>
+    <div className={`min-h-screen transition-colors ${outerBgClass}`}>
+    <div className="max-w-xl mx-auto px-3 sm:px-4 pt-4 pb-28 animate-fade-in">
+      <div className={`rounded-[28px] border shadow-sm overflow-hidden transition-colors ${cardThemeClass}`}>
+        {/* ── Top Reading Progress Bar ──────────────────────────────────── */}
+        <div className="h-1 w-full bg-[#EAE6DC]/70">
+          <div
+            className="h-full bg-[#08543F] transition-all duration-150"
+            style={{ width: `${scrollProgress}%` }}
+          />
+        </div>
 
-      {/* ── Minimal Floating Top Controls ───────────────────────────────── */}
-      <div className="flex items-center justify-between py-2 mb-4 relative">
+        <div className="px-5 sm:px-8 pt-4 pb-8">
+      {/* ── Minimal Top Controls ────────────────────────────────────────── */}
+      <div className="flex items-center justify-between py-2 mb-5 relative">
         <Link
           to="/"
           className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#11231D] hover:border-[#08543F] transition-colors"
@@ -675,16 +684,6 @@ export default function NewspaperPage() {
 
       {/* ── Editorial Article Header ────────────────────────────────────── */}
       <header className="space-y-3 mb-6">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#DCF69A] text-[#11231D]">
-            {bookChapters.length > 1 || article.section === 'story'
-              ? 'Book'
-              : article.section === 'journal'
-                ? 'Non-fiction'
-                : article.section || 'সম্পাদকীয়'}
-          </span>
-        </div>
-
         {/* Chapter List Bottom-Sheet Trigger (replaces horizontal tabs) */}
         {bookChapters.length > 1 && (
           <div>
@@ -726,15 +725,6 @@ export default function NewspaperPage() {
             )}
           </>
         )}
-
-        <p className="text-xs text-slate-500 font-medium">
-          {article.author || 'EngliPro Desk'} ·{' '}
-          {new Date(article.published_at).toLocaleDateString('en-GB', {
-            day: 'numeric',
-            month: 'short',
-            year: 'numeric',
-          })}
-        </p>
 
         {/* Word Recycling Banner */}
         {recycledWords.length > 0 && (
@@ -913,6 +903,8 @@ export default function NewspaperPage() {
             <span>সংরক্ষিত শব্দ</span>
             <ChevronRight size={14} />
           </Link>
+        </div>
+      </div>
         </div>
       </div>
 
