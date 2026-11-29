@@ -22,10 +22,12 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
 import { countUncommonWords } from '../../lib/commonWords'
+import { parseBookCallout } from '../../lib/bookCallouts'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
+import BookCalloutBox from '../../components/BookCalloutBox'
 
 type ReadingMode = 'paragraph' | 'sentence' | 'tap_only'
 type FontSize = 'sm' | 'base' | 'lg'
@@ -441,6 +443,91 @@ export default function NewspaperPage() {
         ? 'bg-[#F4ECD8] text-[#2B2118]'
         : 'bg-[#FAF9F5] text-[#11231D]'
 
+  const renderReaderBlock = (para: string, idx: number, includeBangla: boolean) => {
+    const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
+    if (imgMatch) {
+      const [, caption, url] = imgMatch
+      return (
+        <figure key={idx} className="my-4 space-y-2">
+          <button
+            type="button"
+            onClick={() => setZoomedImage({ url, caption })}
+            className="block w-full overflow-hidden rounded-2xl border border-[#EAE6DC] bg-white shadow-soft cursor-zoom-in"
+          >
+            <img
+              src={url}
+              alt={caption || 'Book diagram'}
+              loading="lazy"
+              className="w-full h-auto object-contain"
+            />
+          </button>
+          {caption && (
+            <figcaption className="text-xs text-slate-600 text-center leading-relaxed font-ui px-2">
+              <TappableText
+                text={caption}
+                onWordTap={handleWordTap}
+                selectedWord={selectedWord}
+                savedWords={savedWords}
+              />
+            </figcaption>
+          )}
+        </figure>
+      )
+    }
+
+    if (para.startsWith('## ')) {
+      return (
+        <h2
+          key={idx}
+          className={`font-display text-lg font-extrabold tracking-tight pt-3 ${
+            readerTheme === 'dark' ? 'text-slate-100' : 'text-[#11231D]'
+          }`}
+        >
+          {para.slice(3)}
+        </h2>
+      )
+    }
+
+    const callout = parseBookCallout(para)
+    if (callout) {
+      return (
+        <BookCalloutBox
+          key={idx}
+          callout={callout}
+          theme={readerTheme}
+          textSizeClass={textSizeClass}
+          onWordTap={handleWordTap}
+          selectedWord={selectedWord}
+          savedWords={savedWords}
+          banglaText={includeBangla ? banglaParagraphs[idx] : undefined}
+        />
+      )
+    }
+
+    return (
+      <div key={idx} className="space-y-3">
+        <p className={`${textSizeClass} font-serif ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'}`}>
+          <TappableText
+            text={para}
+            onWordTap={handleWordTap}
+            isFirstParagraph={idx === 0}
+            enableDropCap={enableDropCap}
+            selectedWord={selectedWord}
+            savedWords={savedWords}
+          />
+        </p>
+        {includeBangla && banglaParagraphs[idx] && (
+          <div className="p-4 rounded-2xl bg-white border border-[#EAE6DC]">
+            <span className="text-[10px] font-bold text-[#08543F] uppercase tracking-wider block mb-1">
+              বাংলা অনুবাদ
+            </span>
+            <p className="bn text-slate-700 leading-relaxed">{banglaParagraphs[idx]}</p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   if (loading) {
     return (
       <div className="max-w-xl mx-auto px-4 py-24 text-center">
@@ -731,70 +818,7 @@ export default function NewspaperPage() {
       <article className="space-y-6">
         {readingMode === 'paragraph' && (
           <div className="space-y-6 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) => {
-              const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
-              if (imgMatch) {
-                const [, caption, url] = imgMatch
-                return (
-                  <figure key={idx} className="my-4 space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setZoomedImage({ url, caption })}
-                      className="block w-full overflow-hidden rounded-2xl border border-[#EAE6DC] bg-white shadow-soft cursor-zoom-in"
-                    >
-                      <img
-                        src={url}
-                        alt={caption || 'Book diagram'}
-                        loading="lazy"
-                        className="w-full h-auto object-contain"
-                      />
-                    </button>
-                    {caption && (
-                      <figcaption className="text-xs text-slate-600 text-center leading-relaxed font-ui px-2">
-                        <TappableText
-                          text={caption}
-                          onWordTap={handleWordTap}
-                          selectedWord={selectedWord}
-                          savedWords={savedWords}
-                        />
-                      </figcaption>
-                    )}
-                  </figure>
-                )
-              }
-              if (para.startsWith('## ')) {
-                return (
-                  <h2
-                    key={idx}
-                    className="font-display text-lg font-extrabold text-[#11231D] tracking-tight pt-3"
-                  >
-                    {para.slice(3)}
-                  </h2>
-                )
-              }
-              return (
-                <div key={idx} className="space-y-3">
-                  <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
-                    <TappableText
-                      text={para}
-                      onWordTap={handleWordTap}
-                      isFirstParagraph={idx === 0}
-                      enableDropCap={enableDropCap}
-                      selectedWord={selectedWord}
-                      savedWords={savedWords}
-                    />
-                  </p>
-                  {banglaParagraphs[idx] && (
-                    <div className="p-4 rounded-2xl bg-white border border-[#EAE6DC]">
-                      <span className="text-[10px] font-bold text-[#08543F] uppercase tracking-wider block mb-1">
-                        বাংলা অনুবাদ
-                      </span>
-                      <p className="bn text-slate-700 leading-relaxed">{banglaParagraphs[idx]}</p>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+            {paragraphs.map((para, idx) => renderReaderBlock(para, idx, true))}
           </div>
         )}
 
@@ -823,23 +847,7 @@ export default function NewspaperPage() {
               ))
             ) : (
               <div className="space-y-4">
-                {paragraphs.map((para, idx) => (
-                  <div key={idx} className="space-y-2">
-                    <p className={`${textSizeClass} font-serif text-[#1A2B24]`}>
-                      <TappableText
-                        text={para}
-                        onWordTap={handleWordTap}
-                        selectedWord={selectedWord}
-                        savedWords={savedWords}
-                      />
-                    </p>
-                    {banglaParagraphs[idx] && (
-                      <p className="bn text-slate-700 bg-white p-3.5 rounded-2xl border border-[#EAE6DC]">
-                        {banglaParagraphs[idx]}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                {paragraphs.map((para, idx) => renderReaderBlock(para, idx, true))}
               </div>
             )}
           </div>
@@ -847,60 +855,7 @@ export default function NewspaperPage() {
 
         {readingMode === 'tap_only' && (
           <div className="space-y-5 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) => {
-              const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
-              if (imgMatch) {
-                const [, caption, url] = imgMatch
-                return (
-                  <figure key={idx} className="my-4 space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setZoomedImage({ url, caption })}
-                      className="block w-full overflow-hidden rounded-2xl border border-[#EAE6DC] bg-white shadow-soft cursor-zoom-in"
-                    >
-                      <img
-                        src={url}
-                        alt={caption || 'Book diagram'}
-                        loading="lazy"
-                        className="w-full h-auto object-contain"
-                      />
-                    </button>
-                    {caption && (
-                      <figcaption className="text-xs text-slate-600 text-center leading-relaxed font-ui px-2">
-                        <TappableText
-                          text={caption}
-                          onWordTap={handleWordTap}
-                          selectedWord={selectedWord}
-                          savedWords={savedWords}
-                        />
-                      </figcaption>
-                    )}
-                  </figure>
-                )
-              }
-              if (para.startsWith('## ')) {
-                return (
-                  <h2
-                    key={idx}
-                    className="font-display text-lg font-extrabold text-[#11231D] tracking-tight pt-3"
-                  >
-                    {para.slice(3)}
-                  </h2>
-                )
-              }
-              return (
-                <p key={idx} className={`${textSizeClass} font-serif text-[#1A2B24]`}>
-                  <TappableText
-                    text={para}
-                    onWordTap={handleWordTap}
-                    isFirstParagraph={idx === 0}
-                    enableDropCap={enableDropCap}
-                    selectedWord={selectedWord}
-                    savedWords={savedWords}
-                  />
-                </p>
-              )
-            })}
+            {paragraphs.map((para, idx) => renderReaderBlock(para, idx, false))}
           </div>
         )}
       </article>
