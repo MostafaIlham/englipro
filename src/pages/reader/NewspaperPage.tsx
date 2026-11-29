@@ -545,7 +545,7 @@ export default function NewspaperPage() {
           </div>
         )}
 
-        {article.cover_image && (
+        {article.cover_image && article.section !== 'story' && bookChapters.length <= 1 && (
           <figure className="mt-3 rounded-3xl overflow-hidden border border-[#EAE6DC] bg-white shadow-sm aspect-[16/9]">
             <img
               src={

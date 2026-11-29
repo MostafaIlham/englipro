@@ -319,10 +319,21 @@ export async function extractPdfBookWithGeometry(
       sizeCounts.set(roundedSize, (sizeCounts.get(roundedSize) || 0) + str.trim().length)
     }
 
-    // Group spans into lines by y proximity
-    spans.sort((a, b) => b.y - a.y || a.x - b.x)
-    const pageGroups: RawSpan[][] = []
+    // Separate large single-letter drop-cap spans (whose baseline sits 1-2 lines below the top line in PDF coords)
+    const dropCaps: RawSpan[] = []
+    const normalSpans: RawSpan[] = []
     for (const sp of spans) {
+      if (/^[A-Z]$/.test(sp.str.trim()) && sp.fontSize >= 20) {
+        dropCaps.push(sp)
+      } else {
+        normalSpans.push(sp)
+      }
+    }
+
+    // Group normal spans into lines by y proximity
+    normalSpans.sort((a, b) => b.y - a.y || a.x - b.x)
+    const pageGroups: RawSpan[][] = []
+    for (const sp of normalSpans) {
       const lastGroup = pageGroups[pageGroups.length - 1]
       if (lastGroup && Math.abs(lastGroup[0].y - sp.y) <= 3.5) {
         lastGroup.push(sp)
@@ -330,6 +341,21 @@ export async function extractPdfBookWithGeometry(
         pageGroups.push([sp])
       }
     }
+
+    // Attach each drop-cap to the topmost line just to its right (whose y is between dc.y - 2 and dc.y + dc.fontSize * 1.15)
+    for (const dc of dropCaps) {
+      const targetGroup = pageGroups.find(grp => {
+        const lineY = grp[0].y
+        const minX = Math.min(...grp.map(g => g.x))
+        return lineY >= dc.y - 2 && lineY <= dc.y + dc.fontSize * 1.15 && minX >= dc.x - 4
+      })
+      if (targetGroup) {
+        targetGroup.unshift({ ...dc, str: dc.str.trim(), x: dc.x - 1000 })
+      } else {
+        pageGroups.push([dc])
+      }
+    }
+    pageGroups.sort((a, b) => b[0].y - a[0].y)
 
     for (const grp of pageGroups) {
       grp.sort((a, b) => a.x - b.x)
@@ -356,7 +382,7 @@ export async function extractPdfBookWithGeometry(
         } else {
           lineText += clean
         }
-        prevEnd = g.x + clean.length * (g.fontSize * 0.48)
+        prevEnd = g.x < -500 ? -1 : g.x + clean.length * (g.fontSize * 0.48)
       }
 
       const avgSize =
