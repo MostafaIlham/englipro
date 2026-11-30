@@ -81,7 +81,7 @@ Return strictly valid JSON matching this schema:
       const controller = new AbortController()
       const timeout = setTimeout(() => controller.abort(), 7000)
       let gRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${geminiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -97,7 +97,7 @@ Return strictly valid JSON matching this schema:
         const c2 = new AbortController()
         const t2 = setTimeout(() => c2.abort(), 6000)
         gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -179,17 +179,19 @@ ${rawText}`
       const tm = setTimeout(() => ctrl.abort(), 30000)
       let gRes: Response | null = null
       let firstErr = ''
+      const payload = JSON.stringify({
+        contents: [{ parts: [{ text: ieltsPrompt }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+      })
+
       try {
         gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: ctrl.signal,
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: ieltsPrompt }] }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-            }),
+            body: payload,
           }
         )
         if (!gRes.ok) {
@@ -203,15 +205,39 @@ ${rawText}`
       }
 
       if (!gRes || !gRes.ok) {
+        // Auto-discover an active Flash model from Google's v1beta models list
+        let fallbackModel = 'gemini-flash-lite-latest'
+        try {
+          const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey}`)
+          if (listRes.ok) {
+            const listData = await listRes.json()
+            const models: Array<{ name?: string; supportedGenerationMethods?: string[] }> = listData?.models || []
+            const activeFlash = models.find(
+              m =>
+                m.name &&
+                /flash/i.test(m.name) &&
+                !/2\.0|2\.5/i.test(m.name) &&
+                m.supportedGenerationMethods?.includes('generateContent')
+            ) || models.find(
+              m =>
+                m.name &&
+                /flash/i.test(m.name) &&
+                m.supportedGenerationMethods?.includes('generateContent')
+            )
+            if (activeFlash?.name) {
+              fallbackModel = activeFlash.name.replace(/^models\//, '')
+            }
+          }
+        } catch {
+          // keep default fallbackModel
+        }
+
         gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${fallbackModel}:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: ieltsPrompt }] }],
-              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-            }),
+            body: payload,
           }
         )
       }
