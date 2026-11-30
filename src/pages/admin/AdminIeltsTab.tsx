@@ -46,7 +46,12 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
   const [progressMsg, setProgressMsg] = useState('')
   const [words, setWords] = useState<ExtractedIeltsWord[]>([])
   const [selectedPreview, setSelectedPreview] = useState<Set<string>>(new Set())
-  const [stats, setStats] = useState<{ files: number; totalTokens: number; uniqueNew: number } | null>(null)
+  const [stats, setStats] = useState<{
+    files: number
+    totalTokens: number
+    alreadyExists: number
+    uniqueNew: number
+  } | null>(null)
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
@@ -117,20 +122,26 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
     setExtracting(true)
     setProgressMsg('ডাটাবেজে আগে থাকা শব্দ যাচাই করা হচ্ছে...')
 
-    // Check existing dictionary words so repeated words are skipped
+    // Check ALL existing IELTS dictionary words (both word & word_root) so later PDFs never repeat them
     const { data: existingRows } = await supabase
       .from('dictionary')
-      .select('word')
+      .select('word, word_root')
       .eq('topic', 'ielts')
+      .limit(10000)
 
-    const existingSet = new Set<string>(
-      (existingRows || []).map((r: any) => String(r.word || '').toLowerCase())
-    )
+    const existingSet = new Set<string>()
+    for (const r of existingRows || []) {
+      const w = String((r as any).word || '').trim().toLowerCase()
+      const root = String((r as any).word_root || '').trim().toLowerCase()
+      if (w) existingSet.add(w)
+      if (root) existingSet.add(root)
+    }
     const freshCandidates = candidateList.filter(w => !existingSet.has(w))
 
     setStats({
       files: fileCount,
       totalTokens: allTokens.length,
+      alreadyExists: candidateList.length - freshCandidates.length,
       uniqueNew: freshCandidates.length,
     })
 
@@ -355,6 +366,9 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
           <div className="p-2.5 rounded-xl bg-[#FAF9F5] border border-[#EAE6DC] text-xs text-slate-700 flex flex-wrap gap-3">
             <span>ফাইল: <strong>{stats.files}টি</strong></span>
             <span>মোট শব্দ স্ক্যান: <strong>{stats.totalTokens}</strong></span>
+            {stats.alreadyExists > 0 && (
+              <span>আগেই ছিল (বাদ): <strong className="text-amber-700">{stats.alreadyExists}টি</strong></span>
+            )}
             <span>নতুন ইউনিক শব্দ: <strong className="text-[#08543F]">{stats.uniqueNew}টি</strong></span>
           </div>
         )}
