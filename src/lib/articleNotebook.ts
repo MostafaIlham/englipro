@@ -3,6 +3,8 @@ export interface ArticleNoteItem {
   text: string
   kind: 'word' | 'phrase'
   banglaMeaning?: string
+  synonyms?: string[]
+  antonyms?: string[]
   sentence?: string
   isSaved: boolean
   tappedAt: string
@@ -24,11 +26,15 @@ export function getArticleNotes(articleId: string): ArticleNoteItem[] {
 
 export function upsertArticleNote(
   articleId: string,
-  entry: Omit<ArticleNoteItem, 'tappedAt'>
+  entry: Omit<ArticleNoteItem, 'tappedAt'>,
+  replaceKey?: string
 ): ArticleNoteItem[] {
   if (!articleId || !entry.key.trim()) return []
-  const current = getArticleNotes(articleId)
   const normKey = entry.key.trim().toLowerCase()
+  const normReplace = replaceKey?.trim().toLowerCase()
+  const current = getArticleNotes(articleId).filter(
+    item => !(normReplace && normReplace !== normKey && item.key === normReplace)
+  )
   const existingIdx = current.findIndex(item => item.key === normKey)
   const now = new Date().toISOString()
 
@@ -40,6 +46,8 @@ export function upsertArticleNote(
       text: entry.text || prev.text,
       kind: entry.kind || prev.kind,
       banglaMeaning: entry.banglaMeaning || prev.banglaMeaning,
+      synonyms: entry.synonyms?.length ? entry.synonyms : prev.synonyms,
+      antonyms: entry.antonyms?.length ? entry.antonyms : prev.antonyms,
       sentence: entry.sentence || prev.sentence,
       isSaved: prev.isSaved || entry.isSaved,
       tappedAt: now,
@@ -113,6 +121,15 @@ export function exportArticleNotesPdf(
             ${item.isSaved ? '<span class="badge badge-saved">Saved</span>' : ''}
           </div>
           ${item.banglaMeaning ? `<div class="bn">${escapeHtml(item.banglaMeaning)}</div>` : ''}
+          ${
+            item.synonyms?.length || item.antonyms?.length
+              ? `<div class="synant">${
+                  item.synonyms?.length ? `<span><strong>Syn:</strong> ${escapeHtml(item.synonyms.slice(0, 3).join(', '))}</span>` : ''
+                }${
+                  item.antonyms?.length ? `<span>${item.synonyms?.length ? ' · ' : ''}<strong>Ant:</strong> ${escapeHtml(item.antonyms.slice(0, 2).join(', '))}</span>` : ''
+                }</div>`
+              : ''
+          }
         </td>
         <td class="sentence">${item.sentence ? escapeHtml(item.sentence) : '—'}</td>
       </tr>`
@@ -190,6 +207,7 @@ export function exportArticleNotesPdf(
     .badge-phrase { background: #FEF3C7; color: #92400E; }
     .badge-saved { background: #DCF69A; color: #11231D; }
     .bn { margin-top: 4px; font-weight: 600; color: #08543F; }
+    .synant { margin-top: 3px; font-size: 11px; color: #475569; }
     .sentence { color: #334155; line-height: 1.45; font-style: italic; }
     @media print {
       body { padding: 0; }

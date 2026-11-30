@@ -151,6 +151,21 @@ export default function ArticleNotesModal({
                   {item.banglaMeaning && (
                     <p className="bn-sm font-bold text-[#08543F]">{item.banglaMeaning}</p>
                   )}
+                  {(item.synonyms?.length || item.antonyms?.length) ? (
+                    <p className="text-[11px] text-slate-600">
+                      {item.synonyms?.length ? (
+                        <span>
+                          <strong>Syn:</strong> {item.synonyms.slice(0, 3).join(', ')}
+                        </span>
+                      ) : null}
+                      {item.antonyms?.length ? (
+                        <span>
+                          {item.synonyms?.length ? ' · ' : ''}
+                          <strong>Ant:</strong> {item.antonyms.slice(0, 2).join(', ')}
+                        </span>
+                      ) : null}
+                    </p>
+                  ) : null}
                   {item.sentence && (
                     <p className="text-[11px] text-slate-600 italic leading-relaxed">
                       “{item.sentence}”

@@ -994,18 +994,25 @@ export default function NewspaperPage() {
           setSelectedSentence(null)
           setSelectedPhrase(null)
         }}
-        onWordSaved={(w) => {
+        onWordSaved={(w, meta) => {
           setSavedWords(prev => new Set([...prev, w.toLowerCase()]))
           setSessionSavedCount(c => c + 1)
           if (article?.id) {
             setArticleNotes(
-              upsertArticleNote(article.id, {
-                key: w.toLowerCase(),
-                text: w,
-                kind: w.includes(' ') ? 'phrase' : 'word',
-                sentence: selectedSentence || undefined,
-                isSaved: true,
-              })
+              upsertArticleNote(
+                article.id,
+                {
+                  key: w.toLowerCase(),
+                  text: w,
+                  kind: w.includes(' ') ? 'phrase' : 'word',
+                  banglaMeaning: meta?.banglaMeaning,
+                  synonyms: meta?.synonyms,
+                  antonyms: meta?.antonyms,
+                  sentence: selectedSentence || undefined,
+                  isSaved: true,
+                },
+                meta?.tappedForm || selectedWord || undefined
+              )
             )
           }
         }}

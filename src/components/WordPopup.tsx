@@ -36,7 +36,15 @@ interface WordPopupProps {
   matchedPhrase?: PhraseEntry | null
   isOpen: boolean
   onClose: () => void
-  onWordSaved?: (word: string) => void
+  onWordSaved?: (
+    word: string,
+    meta?: {
+      tappedForm?: string
+      banglaMeaning?: string
+      synonyms?: string[]
+      antonyms?: string[]
+    }
+  ) => void
 }
 
 const DISTRACTOR_MEANINGS = [
@@ -682,7 +690,12 @@ export default function WordPopup({
         if (error) throw error
         if (effectiveNote && !note.trim()) setNote(effectiveNote)
         setIsSaved(true)
-        onWordSaved?.(lemmaWord)
+        onWordSaved?.(lemmaWord, {
+          tappedForm: tappedForm || undefined,
+          banglaMeaning: wordData.bangla_meaning || undefined,
+          synonyms: Array.isArray(wordData.synonyms) ? wordData.synonyms : undefined,
+          antonyms: Array.isArray(wordData.antonyms) ? wordData.antonyms : undefined,
+        })
       }
     } catch (err: any) {
       console.error('Error saving word:', err)
