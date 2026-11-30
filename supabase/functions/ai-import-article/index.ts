@@ -175,38 +175,63 @@ Rules:
 INPUT:
 ${rawText}`
 
-      const ctrl = new AbortController()
-      const tm = setTimeout(() => ctrl.abort(), 30000)
-      let gRes: Response | null = null
-      let firstErr = ''
       const payload = JSON.stringify({
         contents: [{ parts: [{ text: ieltsPrompt }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
       })
 
-      try {
-        gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${geminiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: ctrl.signal,
-            body: payload,
-          }
-        )
-        if (!gRes.ok) {
-          firstErr = `${gRes.status}: ${(await gRes.text().catch(() => '')).slice(0, 120)}`
+      const tryModel = async (modelId: string, timeoutMs = 25000): Promise<{ res: Response | null; err: string }> => {
+        const ctrl = new AbortController()
+        const tm = setTimeout(() => ctrl.abort(), timeoutMs)
+        try {
+          const r = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${geminiKey}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: ctrl.signal,
+              body: payload,
+            }
+          )
+          if (r.ok) return { res: r, err: '' }
+          const txt = await r.text().catch(() => '')
+          return { res: r, err: `${modelId} (${r.status}): ${txt.slice(0, 120)}` }
+        } catch (e) {
+          return { res: null, err: `${modelId}: ${e instanceof Error ? e.message : 'fetch failed'}` }
+        } finally {
+          clearTimeout(tm)
         }
-      } catch (e) {
-        firstErr = e instanceof Error ? e.message : 'primary fetch failed'
-        gRes = null
-      } finally {
-        clearTimeout(tm)
       }
 
-      if (!gRes || !gRes.ok) {
-        // Auto-discover an active Flash model from Google's v1beta models list
-        let fallbackModel = 'gemini-flash-lite-latest'
+      const attempts: string[] = []
+      let gRes: Response | null = null
+
+      // 1. Try gemini-flash-latest (retry once after 1.5s if 503 high demand)
+      let attempt = await tryModel('gemini-flash-latest')
+      if (attempt.res?.ok) {
+        gRes = attempt.res
+      } else {
+        if (attempt.err) attempts.push(attempt.err)
+        if (attempt.res?.status === 503) {
+          await new Promise(r => setTimeout(r, 1500))
+          attempt = await tryModel('gemini-flash-latest')
+          if (attempt.res?.ok) gRes = attempt.res
+          else if (attempt.err) attempts.push(attempt.err)
+        }
+      }
+
+      // 2. Fallback to gemini-flash-lite-latest
+      if (!gRes) {
+        const liteAttempt = await tryModel('gemini-flash-lite-latest')
+        if (liteAttempt.res?.ok) {
+          gRes = liteAttempt.res
+        } else if (liteAttempt.err) {
+          attempts.push(liteAttempt.err)
+        }
+      }
+
+      // 3. Last resort: auto-discover an active stable flash model from /v1beta/models
+      if (!gRes) {
         try {
           const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey}`)
           if (listRes.ok) {
@@ -216,38 +241,24 @@ ${rawText}`
               m =>
                 m.name &&
                 /flash/i.test(m.name) &&
-                !/2\.0|2\.5/i.test(m.name) &&
-                m.supportedGenerationMethods?.includes('generateContent')
-            ) || models.find(
-              m =>
-                m.name &&
-                /flash/i.test(m.name) &&
+                !/2\.0|2\.5|exp|tts|audio|image|robotics|computer/i.test(m.name) &&
                 m.supportedGenerationMethods?.includes('generateContent')
             )
             if (activeFlash?.name) {
-              fallbackModel = activeFlash.name.replace(/^models\//, '')
+              const discId = activeFlash.name.replace(/^models\//, '')
+              const discAttempt = await tryModel(discId)
+              if (discAttempt.res?.ok) gRes = discAttempt.res
+              else if (discAttempt.err) attempts.push(discAttempt.err)
             }
           }
         } catch {
-          // keep default fallbackModel
+          // ignore list error
         }
-
-        gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${fallbackModel}:generateContent?key=${geminiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: payload,
-          }
-        )
       }
 
-      if (!gRes.ok) {
-        const errBody = await gRes.text().catch(() => '')
+      if (!gRes || !gRes.ok) {
         return new Response(
-          JSON.stringify({
-            error: `Gemini error (${gRes.status}): ${errBody.slice(0, 140)}${firstErr ? ` | primary: ${firstErr}` : ''}`,
-          }),
+          JSON.stringify({ error: `Gemini error: ${attempts.join(' | ').slice(0, 260)}` }),
           {
             status: 502,
             headers: { ...corsHeaders, 'Content-Type': 'application/json' },
