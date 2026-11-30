@@ -97,7 +97,7 @@ Return strictly valid JSON matching this schema:
         const c2 = new AbortController()
         const t2 = setTimeout(() => c2.abort(), 6000)
         gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -176,26 +176,27 @@ INPUT:
 ${rawText}`
 
       const ctrl = new AbortController()
-      const tm = setTimeout(() => ctrl.abort(), 45000)
+      const tm = setTimeout(() => ctrl.abort(), 30000)
       let gRes: Response | null = null
+      let firstErr = ''
       try {
         gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             signal: ctrl.signal,
             body: JSON.stringify({
               contents: [{ parts: [{ text: ieltsPrompt }] }],
-              generationConfig: {
-                responseMimeType: 'application/json',
-                temperature: 0.1,
-                thinkingConfig: { thinkingBudget: 0 },
-              },
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
             }),
           }
         )
-      } catch {
+        if (!gRes.ok) {
+          firstErr = `${gRes.status}: ${(await gRes.text().catch(() => '')).slice(0, 120)}`
+        }
+      } catch (e) {
+        firstErr = e instanceof Error ? e.message : 'primary fetch failed'
         gRes = null
       } finally {
         clearTimeout(tm)
@@ -203,7 +204,7 @@ ${rawText}`
 
       if (!gRes || !gRes.ok) {
         gRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -217,10 +218,15 @@ ${rawText}`
 
       if (!gRes.ok) {
         const errBody = await gRes.text().catch(() => '')
-        return new Response(JSON.stringify({ error: `Gemini error (${gRes.status}): ${errBody.slice(0, 140)}` }), {
-          status: 502,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        })
+        return new Response(
+          JSON.stringify({
+            error: `Gemini error (${gRes.status}): ${errBody.slice(0, 140)}${firstErr ? ` | primary: ${firstErr}` : ''}`,
+          }),
+          {
+            status: 502,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+          }
+        )
       }
       const gData = await gRes.json()
       const txt = gData?.candidates?.[0]?.content?.parts?.[0]?.text
