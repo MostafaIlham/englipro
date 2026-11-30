@@ -168,11 +168,12 @@ export default function AdminIeltsTab() {
           // ignore parse error
         }
         lastErrorText = detail
-        if (/Unauthorized|Admin|GEMINI_API_KEY|401|403/i.test(detail)) break
+        if (/Unauthorized|Admin|GEMINI_API_KEY|401|403|429|quota/i.test(detail)) break
         continue
       }
       if (data?.error) {
         lastErrorText = String(data.error)
+        if (/429|quota/i.test(lastErrorText)) break
         continue
       }
       const list = Array.isArray(data?.words) ? data.words : []
@@ -191,6 +192,9 @@ export default function AdminIeltsTab() {
           example_en: item.example_en ? String(item.example_en).trim() : null,
           example_bn: item.example_bn ? String(item.example_bn).trim() : null,
         })
+      }
+      if (i + batchSize < capped.length) {
+        await new Promise(r => setTimeout(r, 1200))
       }
     }
 
