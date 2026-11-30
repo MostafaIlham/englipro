@@ -42,7 +42,7 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json()
-    const { mode, section, q, url, word, sentence, imageBase64, mimeType, rawText, sectionHint } = body
+    const { mode, section, q, url, word, sentence, imageBase64, mimeType, rawText, sectionHint, filterMode } = body
 
     // ── Mode 0: Context-Aware Word Meaning (available to any authenticated learner) ──
     if (mode === 'context_word' && word && sentence) {
@@ -150,15 +150,21 @@ Return strictly valid JSON matching this schema:
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
       }
-      const ieltsPrompt = `You are an expert English-to-Bangla vocabulary curriculum designer for Bangladeshi learners.
-Given the following list of English words, process EVERY valid English word in the list (do NOT skip common or basic words; only skip URLs, website names, or non-English gibberish) and return strictly valid JSON:
+      const isFiltered = filterMode === 'ielts_only'
+      const ieltsPrompt = isFiltered
+        ? `You are an expert IELTS vocabulary curriculum designer for Bangladeshi learners.
+Given the following list of English words, select ONLY the high-value IELTS academic vocabulary words (skip very basic everyday words) and return strictly valid JSON:`
+        : `You are an expert English-to-Bangla vocabulary curriculum designer for Bangladeshi learners.
+Given the following list of English words, process EVERY SINGLE word in the INPUT list (do NOT skip ANY word, even simple or common words like "a", "at", "cat", "dog", "good", "apple") and return strictly valid JSON:`
+
+      const fullIeltsPrompt = `${ieltsPrompt}
 {
   "words": [
     {
-      "word": "lowercase_lemma",
+      "word": "lowercase_word",
       "word_root": "lowercase_lemma",
       "phonetic": "/ipa/",
-      "part_of_speech": "noun|verb|adjective|adverb|preposition|conjunction",
+      "part_of_speech": "noun|verb|adjective|adverb|preposition|conjunction|pronoun",
       "bangla_meaning": "স্পষ্ট ও সঠিক বাংলা অর্থ",
       "synonyms": ["syn1", "syn2", "syn3"],
       "antonyms": ["ant1", "ant2"],
@@ -168,14 +174,14 @@ Given the following list of English words, process EVERY valid English word in t
   ]
 }
 Rules:
-- Include EVERY valid English word from the INPUT (deduplicate repeats).
+${isFiltered ? '- Select only high-value IELTS words.' : '- Return an entry for EVERY single word in INPUT; keep the exact lowercase word in "word".'}
 - Maximum 3 accurate synonyms, maximum 2 clear antonyms (empty array [] if none).
 
 INPUT:
 ${rawText}`
 
       const payload = JSON.stringify({
-        contents: [{ parts: [{ text: ieltsPrompt }] }],
+        contents: [{ parts: [{ text: fullIeltsPrompt }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
       })
 

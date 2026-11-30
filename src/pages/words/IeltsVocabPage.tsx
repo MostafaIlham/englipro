@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import {
   GraduationCap,
@@ -10,10 +10,13 @@ import {
   X,
   Loader2,
   ArrowLeft,
+  Trash2,
+  Upload,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { DictionaryWord } from '../../types'
+import AdminIeltsTab from '../admin/AdminIeltsTab'
 import {
   getIeltsDailyTarget,
   setIeltsDailyTarget,
@@ -26,7 +29,7 @@ import {
 } from '../../lib/ieltsSettings'
 
 export default function IeltsVocabPage() {
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
   const [words, setWords] = useState<DictionaryWord[]>([])
   const [loading, setLoading] = useState(true)
   const [dailyTarget, setDailyTargetState] = useState<number>(() => getIeltsDailyTarget())
@@ -34,38 +37,65 @@ export default function IeltsVocabPage() {
   const [notifTime, setNotifTimeState] = useState<string>(() => getIeltsNotifTime())
   const [learnedIds, setLearnedIds] = useState<string[]>(() => getIeltsLearnedToday())
   const [showSettingsSheet, setShowSettingsSheet] = useState(false)
+  const [showAdminImporter, setShowAdminImporter] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [deleting, setDeleting] = useState(false)
   const [viewFilter, setViewFilter] = useState<'today' | 'all'>('today')
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
 
-  useEffect(() => {
-    async function load() {
-      setLoading(true)
-      try {
-        const { data } = await supabase
-          .from('dictionary')
-          .select('*')
-          .eq('topic', 'ielts')
-          .order('created_at', { ascending: false })
-          .limit(300)
+  const loadWords = useCallback(async () => {
+    setLoading(true)
+    try {
+      const { data } = await supabase
+        .from('dictionary')
+        .select('*')
+        .eq('topic', 'ielts')
+        .order('created_at', { ascending: false })
+        .limit(2000)
 
-        if (data) setWords(data as DictionaryWord[])
+      if (data) setWords(data as DictionaryWord[])
 
-        if (user) {
-          const { data: uw } = await supabase
-            .from('user_words')
-            .select('word_id')
-            .eq('user_id', user.id)
-            .eq('is_saved', true)
-          if (uw) setSavedIds(new Set(uw.map((r: any) => r.word_id)))
-        }
-      } catch (err) {
-        console.error('Error loading IELTS words:', err)
-      } finally {
-        setLoading(false)
+      if (user) {
+        const { data: uw } = await supabase
+          .from('user_words')
+          .select('word_id')
+          .eq('user_id', user.id)
+          .eq('is_saved', true)
+        if (uw) setSavedIds(new Set(uw.map((r: any) => r.word_id)))
       }
+    } catch (err) {
+      console.error('Error loading IELTS words:', err)
+    } finally {
+      setLoading(false)
     }
-    load()
   }, [user])
+
+  useEffect(() => {
+    loadWords()
+  }, [loadWords])
+
+  const handleDeleteWords = async (idsToDelete: string[]) => {
+    if (!isAdmin || idsToDelete.length === 0) return
+    setDeleting(true)
+    try {
+      for (let i = 0; i < idsToDelete.length; i += 100) {
+        const chunk = idsToDelete.slice(i, i + 100)
+        const { error } = await supabase.from('dictionary').delete().in('id', chunk)
+        if (error) throw error
+      }
+      const idSet = new Set(idsToDelete)
+      setWords(prev => prev.filter(w => !idSet.has(w.id)))
+      setSelectedIds(prev => {
+        const next = new Set(prev)
+        idsToDelete.forEach(id => next.delete(id))
+        return next
+      })
+    } catch (err) {
+      console.error('Error deleting IELTS words:', err)
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const displayedWords = useMemo(() => {
     if (viewFilter === 'all') return words
@@ -143,6 +173,20 @@ export default function IeltsVocabPage() {
           <ArrowLeft size={18} />
         </Link>
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowAdminImporter(v => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-extrabold shadow-sm transition-colors ${
+                showAdminImporter
+                  ? 'bg-[#08543F] text-white border-[#08543F]'
+                  : 'bg-[#DCF69A] text-[#11231D] border-[#C6F36B] hover:bg-[#C6F36B]'
+              }`}
+            >
+              <Upload size={14} />
+              <span>{showAdminImporter ? 'ইমপোর্টার বন্ধ' : 'শব্দ যোগ (Admin)'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowSettingsSheet(true)}
@@ -154,6 +198,10 @@ export default function IeltsVocabPage() {
           </button>
         </div>
       </div>
+
+      {isAdmin && showAdminImporter && (
+        <AdminIeltsTab onWordsChanged={loadWords} />
+      )}
 
       {/* Header Card */}
       <div className="p-5 rounded-[26px] bg-[#08543F] text-white space-y-3 shadow-md">
@@ -222,14 +270,49 @@ export default function IeltsVocabPage() {
           <GraduationCap size={28} className="text-[#08543F] mx-auto" />
           <p className="text-sm font-bold text-[#11231D]">এখনও কোনো IELTS শব্দ যুক্ত করা হয়নি</p>
           <p className="text-xs text-slate-600">
-            Admin Panel &gt; IELTS ট্যাব থেকে PDF আপলোড করে শব্দ যুক্ত করুন।
+            {isAdmin
+              ? 'উপরের "শব্দ যোগ (Admin)" বাটনে ক্লিক করে PDF বা টেক্সট থেকে শব্দ যুক্ত করুন।'
+              : 'শীঘ্রই এখানে নতুন IELTS শব্দ যুক্ত হবে।'}
           </p>
         </div>
       ) : (
         <div className="space-y-3.5">
+          {isAdmin && (
+            <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedIds.size === displayedWords.length) {
+                      setSelectedIds(new Set())
+                    } else {
+                      setSelectedIds(new Set(displayedWords.map(w => w.id)))
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] text-xs font-bold text-[#11231D]"
+                >
+                  {selectedIds.size === displayedWords.length
+                    ? 'সব আনসিলেক্ট'
+                    : `সব সিলেক্ট (${displayedWords.length})`}
+                </button>
+                {selectedIds.size > 0 && (
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => handleDeleteWords(Array.from(selectedIds))}
+                    className="px-3 py-1.5 rounded-full bg-red-50 border border-red-200 text-red-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-red-100 disabled:opacity-50"
+                  >
+                    {deleting ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+                    <span>ডিলিট করুন ({selectedIds.size})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {displayedWords.map(w => {
             const isLearned = learnedIds.includes(w.id)
             const isSaved = savedIds.has(w.id)
+            const isChecked = selectedIds.has(w.id)
             return (
               <div
                 key={w.id}
@@ -240,7 +323,24 @@ export default function IeltsVocabPage() {
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
+                  <div className="flex items-start gap-2.5">
+                    {isAdmin && (
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={() =>
+                          setSelectedIds(prev => {
+                            const next = new Set(prev)
+                            if (next.has(w.id)) next.delete(w.id)
+                            else next.add(w.id)
+                            return next
+                          })
+                        }
+                        className="mt-1.5 w-4 h-4 accent-[#08543F] rounded cursor-pointer shrink-0"
+                        aria-label={`Select ${w.word}`}
+                      />
+                    )}
+                    <div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="font-display text-xl font-extrabold text-[#11231D]">
                         {w.word}
@@ -261,8 +361,20 @@ export default function IeltsVocabPage() {
                     </div>
                     {w.phonetic && <p className="text-xs text-slate-600 mt-0.5">{w.phonetic}</p>}
                   </div>
+                  </div>
 
                   <div className="flex items-center gap-1.5">
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        disabled={deleting}
+                        onClick={() => handleDeleteWords([w.id])}
+                        className="p-2 rounded-full border border-[#EAE6DC] bg-[#FAF9F5] text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        title="শব্দটি ডিলিট করুন"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                     {user && (
                       <button
                         type="button"

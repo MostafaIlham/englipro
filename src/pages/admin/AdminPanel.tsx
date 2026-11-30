@@ -2,7 +2,7 @@ import { useState, useEffect, type ChangeEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft, Upload, FileSpreadsheet, Calendar, Sparkles,
-  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen, GraduationCap
+  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -10,9 +10,8 @@ import type { DictionaryWord, WordOfTheDay } from '../../types'
 import Logo from '../../components/Logo'
 import AdminArticlesTab from './AdminArticlesTab'
 import AdminBookTab from './AdminBookTab'
-import AdminIeltsTab from './AdminIeltsTab'
 
-type AdminTab = 'csv' | 'wotd' | 'articles' | 'books' | 'ielts'
+type AdminTab = 'csv' | 'wotd' | 'articles' | 'books'
 
 interface ParsedCsvWord {
   word: string
@@ -309,7 +308,7 @@ export default function AdminPanel() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-5 gap-1 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+      <div className="grid grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
         <button
           onClick={() => setActiveTab('articles')}
           className={`py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 transition-all ${
@@ -327,15 +326,6 @@ export default function AdminPanel() {
         >
           <BookOpen size={14} />
           <span>Books</span>
-        </button>
-        <button
-          onClick={() => setActiveTab('ielts')}
-          className={`py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 transition-all ${
-            activeTab === 'ielts' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <GraduationCap size={14} />
-          <span>IELTS</span>
         </button>
         <button
           onClick={() => setActiveTab('csv')}
@@ -603,7 +593,6 @@ export default function AdminPanel() {
           )}
         </div>
       )}
-      {activeTab === 'ielts' && <AdminIeltsTab />}
     </div>
   )
 }

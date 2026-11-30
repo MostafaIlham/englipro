@@ -35,11 +35,17 @@ const STOP_WORDS = new Set([
   'meaning', 'synonym', 'antonym', 'example', 'noun', 'verb', 'adjective', 'adverb',
 ])
 
-export default function AdminIeltsTab() {
+interface AdminIeltsTabProps {
+  onWordsChanged?: () => void
+}
+
+export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {}) {
   const [rawInput, setRawInput] = useState('')
+  const [filterMode, setFilterMode] = useState<'all' | 'ielts_only'>('all')
   const [extracting, setExtracting] = useState(false)
   const [progressMsg, setProgressMsg] = useState('')
   const [words, setWords] = useState<ExtractedIeltsWord[]>([])
+  const [selectedPreview, setSelectedPreview] = useState<Set<string>>(new Set())
   const [stats, setStats] = useState<{ files: number; totalTokens: number; uniqueNew: number } | null>(null)
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
@@ -98,7 +104,8 @@ export default function AdminIeltsTab() {
     const allTokens = cleanedText.toLowerCase().match(/\b[a-z]{2,24}\b/g) || []
     const uniqueSet = new Set<string>()
     for (const t of allTokens) {
-      if (!STOP_WORDS.has(t)) uniqueSet.add(t)
+      if (filterMode === 'ielts_only' && STOP_WORDS.has(t)) continue
+      uniqueSet.add(t)
     }
     const candidateList = Array.from(uniqueSet)
 
@@ -148,9 +155,17 @@ export default function AdminIeltsTab() {
       setProgressMsg(
         `AI প্রসেসিং চলছে... (${Math.min(i + batch.length, freshCandidates.length)}/${freshCandidates.length} শব্দ · প্রস্তুত ${collected.length}টি)`
       )
-      const { data, error } = await supabase.functions.invoke('ai-import-article', {
-        body: { mode: 'ielts_vocab', rawText: batch.join(', ') },
+      let res = await supabase.functions.invoke('ai-import-article', {
+        body: { mode: 'ielts_vocab', rawText: batch.join(', '), filterMode },
       })
+      if (res.error || res.data?.error) {
+        // Retry once after 3s on transient 429/503
+        await new Promise(r => setTimeout(r, 3000))
+        res = await supabase.functions.invoke('ai-import-article', {
+          body: { mode: 'ielts_vocab', rawText: batch.join(', '), filterMode },
+        })
+      }
+      const { data, error } = res
       if (error) {
         console.warn('AI batch error:', error)
         let detail = error.message || 'Edge function error'
@@ -251,7 +266,9 @@ export default function AdminIeltsTab() {
         text: `${rows.length}টি IELTS শব্দ সফলভাবে ডাটাবেজে যুক্ত হয়েছে!`,
       })
       setWords([])
+      setSelectedPreview(new Set())
       setRawInput('')
+      onWordsChanged?.()
     } catch (err: any) {
       setStatusMsg({
         type: 'err',
@@ -273,6 +290,31 @@ export default function AdminIeltsTab() {
           <p className="text-xs text-slate-600 mt-0.5">
             এক বা একাধিক PDF দিন — রিপিট হওয়া শব্দ অটো বাদ দিয়ে AI বাংলা অর্থ, Synonym, Antonym ও উদাহরণ তৈরি করবে।
           </p>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setFilterMode('all')}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+              filterMode === 'all'
+                ? 'bg-[#08543F] text-white border-[#08543F]'
+                : 'bg-[#FAF9F5] text-slate-600 border-[#EAE6DC]'
+            }`}
+          >
+            সব শব্দ যোগ করুন (১০০%)
+          </button>
+          <button
+            type="button"
+            onClick={() => setFilterMode('ielts_only')}
+            className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors ${
+              filterMode === 'ielts_only'
+                ? 'bg-[#08543F] text-white border-[#08543F]'
+                : 'bg-[#FAF9F5] text-slate-600 border-[#EAE6DC]'
+            }`}
+          >
+            ফিল্টার মোড (শুধু IELTS শব্দ)
+          </button>
         </div>
 
         <div className="flex items-center gap-2.5 flex-wrap">
@@ -332,10 +374,58 @@ export default function AdminIeltsTab() {
 
         {words.length > 0 && (
           <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedPreview.size === words.length) setSelectedPreview(new Set())
+                    else setSelectedPreview(new Set(words.map(w => w.word)))
+                  }}
+                  className="px-3 py-1 rounded-full border border-[#EAE6DC] bg-[#FAF9F5] hover:border-[#08543F] text-xs font-bold text-[#11231D]"
+                >
+                  {selectedPreview.size === words.length ? 'সব আনসিলেক্ট' : `সব সিলেক্ট (${words.length})`}
+                </button>
+                {selectedPreview.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWords(prev => prev.filter(w => !selectedPreview.has(w.word)))
+                      setSelectedPreview(new Set())
+                    }}
+                    className="px-3 py-1 rounded-full bg-red-50 border border-red-200 text-red-700 text-xs font-bold inline-flex items-center gap-1 hover:bg-red-100"
+                  >
+                    <Trash2 size={12} />
+                    <span>সিলেক্ট করা বাদ দিন ({selectedPreview.size})</span>
+                  </button>
+                )}
+              </div>
+              <span className="text-[11px] font-bold text-slate-500">
+                মোট প্রস্তুত: {words.length}টি
+              </span>
+            </div>
+
             <div className="max-h-80 overflow-y-auto divide-y divide-[#EAE6DC] border border-[#EAE6DC] rounded-2xl bg-white px-3">
-              {words.map((w, idx) => (
+              {words.map((w, idx) => {
+                const isChecked = selectedPreview.has(w.word)
+                return (
                 <div key={w.word} className="py-2.5 flex items-start justify-between gap-2 text-xs">
-                  <div className="space-y-0.5 min-w-0">
+                  <label className="pt-0.5 shrink-0 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      onChange={() =>
+                        setSelectedPreview(prev => {
+                          const next = new Set(prev)
+                          if (next.has(w.word)) next.delete(w.word)
+                          else next.add(w.word)
+                          return next
+                        })
+                      }
+                      className="w-4 h-4 accent-[#08543F] rounded cursor-pointer"
+                    />
+                  </label>
+                  <div className="space-y-0.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-display font-extrabold text-sm text-[#11231D]">
                         {idx + 1}. {w.word}
@@ -355,14 +445,21 @@ export default function AdminIeltsTab() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setWords(prev => prev.filter(x => x.word !== w.word))}
+                    onClick={() => {
+                      setWords(prev => prev.filter(x => x.word !== w.word))
+                      setSelectedPreview(prev => {
+                        const next = new Set(prev)
+                        next.delete(w.word)
+                        return next
+                      })
+                    }}
                     className="p-1.5 rounded-lg hover:bg-red-50 text-slate-400 hover:text-red-600 shrink-0"
                     title="বাদ দিন"
                   >
                     <Trash2 size={14} />
                   </button>
                 </div>
-              ))}
+              )})}
             </div>
 
             <button
