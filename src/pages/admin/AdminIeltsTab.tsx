@@ -92,7 +92,10 @@ export default function AdminIeltsTab() {
   }
 
   const processWithAi = async (textToProcess: string, fileCount = 1) => {
-    const allTokens = textToProcess.toLowerCase().match(/\b[a-z]{4,20}\b/g) || []
+    const cleanedText = textToProcess
+      .replace(/https?:\/\/\S+|www\.\S+/gi, ' ')
+      .replace(/\b(?:facebook|blogspot|tanbircox|zippyshare|mediafire|slideshare|ebooks?)\b/gi, ' ')
+    const allTokens = cleanedText.toLowerCase().match(/\b[a-z]{2,24}\b/g) || []
     const uniqueSet = new Set<string>()
     for (const t of allTokens) {
       if (!STOP_WORDS.has(t)) uniqueSet.add(t)
@@ -134,17 +137,16 @@ export default function AdminIeltsTab() {
       return
     }
 
-    // Process in batches of 15 words (capped at 150 words per run to keep it fast & reliable)
-    const capped = freshCandidates.slice(0, 150)
+    // Process ALL unique words in batches of 25, updating the preview list live after each batch
     const collected: ExtractedIeltsWord[] = []
     const seenWords = new Set<string>(existingSet)
-    const batchSize = 15
+    const batchSize = 25
     let lastErrorText = ''
 
-    for (let i = 0; i < capped.length; i += batchSize) {
-      const batch = capped.slice(i, i + batchSize)
+    for (let i = 0; i < freshCandidates.length; i += batchSize) {
+      const batch = freshCandidates.slice(i, i + batchSize)
       setProgressMsg(
-        `AI প্রসেসিং চলছে... (${Math.min(i + batch.length, capped.length)}/${capped.length} শব্দ)`
+        `AI প্রসেসিং চলছে... (${Math.min(i + batch.length, freshCandidates.length)}/${freshCandidates.length} শব্দ · প্রস্তুত ${collected.length}টি)`
       )
       const { data, error } = await supabase.functions.invoke('ai-import-article', {
         body: { mode: 'ielts_vocab', rawText: batch.join(', ') },
@@ -193,7 +195,10 @@ export default function AdminIeltsTab() {
           example_bn: item.example_bn ? String(item.example_bn).trim() : null,
         })
       }
-      if (i + batchSize < capped.length) {
+      if (collected.length > 0) {
+        setWords([...collected])
+      }
+      if (i + batchSize < freshCandidates.length) {
         await new Promise(r => setTimeout(r, 1200))
       }
     }

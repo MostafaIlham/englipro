@@ -150,27 +150,26 @@ Return strictly valid JSON matching this schema:
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
       }
-      const ieltsPrompt = `You are an expert IELTS vocabulary curriculum designer for Bangladeshi learners.
-Given the following list of English words or text excerpt from an IELTS PDF, extract the high-value IELTS academic vocabulary words (deduplicated, base lemma form) and return strictly valid JSON:
+      const ieltsPrompt = `You are an expert English-to-Bangla vocabulary curriculum designer for Bangladeshi learners.
+Given the following list of English words, process EVERY valid English word in the list (do NOT skip common or basic words; only skip URLs, website names, or non-English gibberish) and return strictly valid JSON:
 {
   "words": [
     {
       "word": "lowercase_lemma",
       "word_root": "lowercase_lemma",
       "phonetic": "/ipa/",
-      "part_of_speech": "noun|verb|adjective|adverb",
+      "part_of_speech": "noun|verb|adjective|adverb|preposition|conjunction",
       "bangla_meaning": "স্পষ্ট ও সঠিক বাংলা অর্থ",
       "synonyms": ["syn1", "syn2", "syn3"],
       "antonyms": ["ant1", "ant2"],
-      "example_en": "Clear academic IELTS-style example sentence.",
+      "example_en": "Clear natural English example sentence.",
       "example_bn": "উদাহরণ বাক্যের স্বাভাবিক বাংলা অনুবাদ।"
     }
   ]
 }
 Rules:
-- Deduplicate repeated words; keep each unique word once.
+- Include EVERY valid English word from the INPUT (deduplicate repeats).
 - Maximum 3 accurate synonyms, maximum 2 clear antonyms (empty array [] if none).
-- Return up to 30 words from the input.
 
 INPUT:
 ${rawText}`
