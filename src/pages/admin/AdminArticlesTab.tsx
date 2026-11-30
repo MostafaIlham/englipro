@@ -429,8 +429,9 @@ export default function AdminArticlesTab() {
     const f = item.fields || {}
     const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
     let rawBody = cleanArticleText(f.bodyText || '')
+    let resolvedCover = f.thumbnail || ''
 
-    // If RSS only returned a short/truncated summary ("Continue reading...") and we have a link, fetch full paragraphs
+    // If RSS only returned a short/truncated summary ("Continue reading...") and we have a link, fetch full paragraphs + HD og:image
     if ((rawBody.length < 1000 || /continue reading/i.test(rawBody)) && item.link) {
       setNewsLoading(true)
       try {
@@ -439,6 +440,9 @@ export default function AdminArticlesTab() {
         })
         if (!error && data?.bodyText && data.bodyText.length > rawBody.length) {
           rawBody = cleanArticleText(data.bodyText)
+        }
+        if (!error && data?.coverImage) {
+          resolvedCover = data.coverImage
         }
       } catch {
         // keep RSS summary if extraction fails
@@ -477,7 +481,7 @@ export default function AdminArticlesTab() {
     setSubtitle(cleanSubtitle)
     setSource(item.sourceName || 'International Desk')
     setAuthor(f.byline || 'News Desk')
-    setCoverImage(f.thumbnail || '')
+    setCoverImage(resolvedCover)
     setPublishedAt(safeDate)
     setReadMinutes(Math.max(2, Math.min(8, Math.round(formattedBody.split(/\s+/).length / 150))))
     setBodyMd(formattedBody)

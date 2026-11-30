@@ -289,6 +289,7 @@ ${rawText}`
       const params = new URLSearchParams({
         'api-key': 'test',
         'show-fields': 'headline,trailText,bodyText,thumbnail,byline',
+        'show-elements': 'image',
         'page-size': '8',
       })
       if (section && section !== 'all') params.set('section', section)
@@ -302,7 +303,23 @@ ${rawText}`
         })
       }
       const gJson = await gResp.json()
-      return new Response(JSON.stringify({ results: gJson?.response?.results || [] }), {
+      const results = (gJson?.response?.results || []).map((item: any) => {
+        const mainImg = (item.elements || []).find((el: any) => el.type === 'image' && el.relation === 'main')
+          || (item.elements || []).find((el: any) => el.type === 'image')
+        const assets: Array<{ file?: string; typeData?: { width?: string } }> = mainImg?.assets || []
+        const bestAsset = assets
+          .filter(a => a.file)
+          .sort((a, b) => Number(b.typeData?.width || 0) - Number(a.typeData?.width || 0))
+          .find(a => Number(a.typeData?.width || 0) <= 1400) || assets[0]
+        return {
+          ...item,
+          fields: {
+            ...(item.fields || {}),
+            thumbnail: bestAsset?.file || item.fields?.thumbnail || '',
+          },
+        }
+      })
+      return new Response(JSON.stringify({ results }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
@@ -320,6 +337,11 @@ ${rawText}`
         })
       }
       const rawHtml = await pageResp.text()
+      const ogImgMatch =
+        rawHtml.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+        rawHtml.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+        rawHtml.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i)
+      const coverImage = ogImgMatch ? ogImgMatch[1].replace(/&amp;/g, '&').trim() : ''
       // Remove script, style, noscript, svg blocks BEFORE extracting <p> tags
       const html = rawHtml
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -348,7 +370,7 @@ ${rawText}`
         )
         .slice(0, 10)
 
-      return new Response(JSON.stringify({ bodyText: paragraphs.join('\n\n') }), {
+      return new Response(JSON.stringify({ bodyText: paragraphs.join('\n\n'), coverImage }), {
         status: 200,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
