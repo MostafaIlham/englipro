@@ -297,18 +297,21 @@ export default function NewspaperPage() {
       .split(/\n\s*\n/)
       .filter(p => p.trim().length > 0)
 
-    // Strip redundant leading chapter number or duplicate title heading in book chapters
+    // Strip redundant leading chapter number or duplicate title/subtitle heading
     const chTitleNorm = (article.subtitle || article.title || '')
       .replace(/^\d+[:.\s-]*/, '')
       .trim()
       .toLowerCase()
+    const mainTitleNorm = (article.title || '').trim().toLowerCase()
     while (list.length > 1) {
       const firstClean = list[0].replace(/^##\s+/, '').trim()
+      const firstLower = firstClean.toLowerCase()
       const isOnlyNum = /^(?:chapter\s+)?\d{1,3}$/i.test(firstClean)
       const isDupTitle =
-        chTitleNorm.length > 3 &&
-        (firstClean.toLowerCase() === chTitleNorm ||
-          Boolean(article.subtitle && article.subtitle.toLowerCase().includes(firstClean.toLowerCase())))
+        (chTitleNorm.length > 3 &&
+          (firstLower === chTitleNorm ||
+            Boolean(article.subtitle && article.subtitle.toLowerCase().includes(firstLower)))) ||
+        (mainTitleNorm.length > 8 && firstLower === mainTitleNorm)
       if (isOnlyNum || isDupTitle) {
         list.shift()
       } else {

@@ -342,12 +342,14 @@ ${rawText}`
         rawHtml.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
         rawHtml.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i)
       const coverImage = ogImgMatch ? ogImgMatch[1].replace(/&amp;/g, '&').trim() : ''
-      // Remove script, style, noscript, svg blocks BEFORE extracting <p> tags
+      // Remove script, style, noscript, svg, figure, figcaption blocks BEFORE extracting <p> tags
       const html = rawHtml
         .replace(/<script[\s\S]*?<\/script>/gi, ' ')
         .replace(/<style[\s\S]*?<\/style>/gi, ' ')
         .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
         .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+        .replace(/<figure[\s\S]*?<\/figure>/gi, ' ')
+        .replace(/<figcaption[\s\S]*?<\/figcaption>/gi, ' ')
 
       const matches = [...html.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)]
       const paragraphs = matches
@@ -357,15 +359,18 @@ ${rawText}`
             .replace(/&nbsp;/g, ' ')
             .replace(/&amp;/g, '&')
             .replace(/&quot;/g, '"')
-            .replace(/&#0?39;|&rsquo;|&lsquo;/g, "'")
-            .replace(/&ldquo;|&rdquo;/g, '"')
-            .replace(/&mdash;|&ndash;/g, '—')
+            .replace(/&#0?39;|&rsquo;|&lsquo;|&apos;/gi, "'")
+            .replace(/&ldquo;|&rdquo;/gi, '"')
+            .replace(/&mdash;|&ndash;/gi, '—')
+            .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+            .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
             .replace(/\s+/g, ' ')
             .trim()
         )
         .filter(
           p =>
             p.length > 55 &&
+            !/^(?:i?mage\s+source|image\s+caption|media\s+playback|related\s+topics)\b/i.test(p) &&
             !/cookie|subscribe|sign up|copyright|all rights reserved|function\s*\(|innerHTML|document\.|window\.|navigator\./i.test(p)
         )
         .slice(0, 10)
