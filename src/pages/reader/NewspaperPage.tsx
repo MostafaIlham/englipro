@@ -16,16 +16,25 @@ import {
   XCircle,
   List,
   X,
+  BookMarked,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
 import { parseBookCallout } from '../../lib/bookCallouts'
+import {
+  getArticleNotes,
+  upsertArticleNote,
+  removeArticleNote,
+  clearArticleNotes,
+  type ArticleNoteItem,
+} from '../../lib/articleNotebook'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { Article, ArticleSentence } from '../../types'
 import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
 import BookCalloutBox from '../../components/BookCalloutBox'
+import ArticleNotesModal from '../../components/ArticleNotesModal'
 
 type ReadingMode = 'paragraph' | 'sentence' | 'tap_only'
 type FontSize = 'sm' | 'base' | 'lg'
@@ -115,6 +124,8 @@ export default function NewspaperPage() {
   const [savedWords, setSavedWords] = useState<Set<string>>(new Set())
   const [sessionSavedCount, setSessionSavedCount] = useState(0)
   const [tapCount, setTapCount] = useState(0)
+  const [articleNotes, setArticleNotes] = useState<ArticleNoteItem[]>([])
+  const [showNotesModal, setShowNotesModal] = useState(false)
 
   // Book chapters state (for multi-chapter books in section === 'story')
   const [bookChapters, setBookChapters] = useState<{ id: string; title: string; subtitle: string | null }[]>([])
@@ -211,6 +222,7 @@ export default function NewspaperPage() {
 
         if (art) {
           setArticle(art as Article)
+          setArticleNotes(getArticleNotes(art.id))
 
           const { data: sentData } = await supabase
             .from('article_sentences')
@@ -366,6 +378,17 @@ export default function NewspaperPage() {
     setTapCount(nextTaps)
     if (article?.id) {
       localStorage.setItem(`englipro_taps_${article.id}`, String(nextTaps))
+      const entryText = matchedPhrase?.phrase || word
+      const normKey = entryText.trim().toLowerCase()
+      const updated = upsertArticleNote(article.id, {
+        key: normKey,
+        text: entryText.trim(),
+        kind: matchedPhrase ? 'phrase' : 'word',
+        banglaMeaning: matchedPhrase?.bangla || undefined,
+        sentence: contextSentence || undefined,
+        isSaved: savedWords.has(word.toLowerCase()),
+      })
+      setArticleNotes(updated)
     }
   }
 
@@ -570,6 +593,20 @@ export default function NewspaperPage() {
         </Link>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowNotesModal(true)}
+            className="relative w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#08543F] hover:border-[#08543F] transition-colors"
+            title="এই লেখার শব্দ ড্যাশবোর্ড"
+            aria-label="Article Word Dashboard"
+          >
+            <BookMarked size={17} />
+            {articleNotes.length > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C6F36B] border border-[#0A5C46] text-[#11231D] text-[10px] font-extrabold flex items-center justify-center">
+                {articleNotes.length}
+              </span>
+            )}
+          </button>
           <button
             onClick={() => setShowAaMenu(v => !v)}
             className="px-3.5 py-2 rounded-full bg-white border border-[#EAE6DC] shadow-sm text-xs font-extrabold text-[#11231D] hover:border-[#08543F] transition-colors"
@@ -960,6 +997,37 @@ export default function NewspaperPage() {
         onWordSaved={(w) => {
           setSavedWords(prev => new Set([...prev, w.toLowerCase()]))
           setSessionSavedCount(c => c + 1)
+          if (article?.id) {
+            setArticleNotes(
+              upsertArticleNote(article.id, {
+                key: w.toLowerCase(),
+                text: w,
+                kind: w.includes(' ') ? 'phrase' : 'word',
+                sentence: selectedSentence || undefined,
+                isSaved: true,
+              })
+            )
+          }
+        }}
+      />
+
+      {/* ── Per-Article Word & Phrase Dashboard Modal ───────────────────── */}
+      <ArticleNotesModal
+        isOpen={showNotesModal}
+        onClose={() => setShowNotesModal(false)}
+        articleTitle={article.subtitle || article.title}
+        articleMeta={`${article.source || article.author || 'EngliPro'} · ${new Date(
+          article.published_at
+        ).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}
+        items={articleNotes}
+        onRemoveItem={key => {
+          if (article?.id) setArticleNotes(removeArticleNote(article.id, key))
+        }}
+        onClearAll={() => {
+          if (article?.id) {
+            clearArticleNotes(article.id)
+            setArticleNotes([])
+          }
         }}
       />
 
