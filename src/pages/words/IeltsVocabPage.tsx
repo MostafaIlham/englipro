@@ -41,6 +41,7 @@ export default function IeltsVocabPage() {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [deleting, setDeleting] = useState(false)
   const [viewFilter, setViewFilter] = useState<'today' | 'all'>('today')
+  const [selectedLetter, setSelectedLetter] = useState<string>('ALL')
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
 
   const loadWords = useCallback(async () => {
@@ -50,10 +51,15 @@ export default function IeltsVocabPage() {
         .from('dictionary')
         .select('*')
         .eq('topic', 'ielts')
-        .order('created_at', { ascending: false })
+        .order('word', { ascending: true })
         .limit(2000)
 
-      if (data) setWords(data as DictionaryWord[])
+      if (data) {
+        const sorted = [...(data as DictionaryWord[])].sort((a, b) =>
+          a.word.localeCompare(b.word)
+        )
+        setWords(sorted)
+      }
 
       if (user) {
         const { data: uw } = await supabase
@@ -97,10 +103,22 @@ export default function IeltsVocabPage() {
     }
   }
 
+  const availableLetters = useMemo(() => {
+    const set = new Set<string>()
+    for (const w of words) {
+      const ch = (w.word || '').trim().charAt(0).toUpperCase()
+      if (ch >= 'A' && ch <= 'Z') set.add(ch)
+    }
+    return Array.from(set).sort()
+  }, [words])
+
   const displayedWords = useMemo(() => {
+    if (selectedLetter !== 'ALL') {
+      return words.filter(w => w.word.trim().toUpperCase().startsWith(selectedLetter))
+    }
     if (viewFilter === 'all') return words
     return words.slice(0, dailyTarget)
-  }, [words, viewFilter, dailyTarget])
+  }, [words, viewFilter, dailyTarget, selectedLetter])
 
   const learnedTodayCount = useMemo(
     () => displayedWords.filter(w => learnedIds.includes(w.id)).length,
@@ -242,23 +260,63 @@ export default function IeltsVocabPage() {
       <div className="grid grid-cols-2 gap-2 bg-white p-1.5 rounded-2xl border border-[#EAE6DC] text-xs font-bold">
         <button
           type="button"
-          onClick={() => setViewFilter('today')}
+          onClick={() => {
+            setViewFilter('today')
+            setSelectedLetter('ALL')
+          }}
           className={`py-2 rounded-xl transition-all ${
-            viewFilter === 'today' ? 'bg-[#08543F] text-white' : 'text-slate-600'
+            viewFilter === 'today' && selectedLetter === 'ALL' ? 'bg-[#08543F] text-white' : 'text-slate-600'
           }`}
         >
           আজকের টার্গেট ({Math.min(dailyTarget, words.length)})
         </button>
         <button
           type="button"
-          onClick={() => setViewFilter('all')}
+          onClick={() => {
+            setViewFilter('all')
+            setSelectedLetter('ALL')
+          }}
           className={`py-2 rounded-xl transition-all ${
-            viewFilter === 'all' ? 'bg-[#08543F] text-white' : 'text-slate-600'
+            viewFilter === 'all' && selectedLetter === 'ALL' ? 'bg-[#08543F] text-white' : 'text-slate-600'
           }`}
         >
-          সব IELTS শব্দ ({words.length})
+          সব (A–Z · {words.length})
         </button>
       </div>
+
+      {/* A-Z Alphabetical Filter Bar */}
+      {availableLetters.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setSelectedLetter('ALL')}
+            className={`px-3 py-1.5 rounded-full text-xs font-extrabold shrink-0 border transition-colors ${
+              selectedLetter === 'ALL'
+                ? 'bg-[#08543F] text-white border-[#08543F]'
+                : 'bg-white text-slate-600 border-[#EAE6DC] hover:border-[#08543F]'
+            }`}
+          >
+            সব
+          </button>
+          {availableLetters.map(letter => (
+            <button
+              key={letter}
+              type="button"
+              onClick={() => {
+                setSelectedLetter(letter)
+                setViewFilter('all')
+              }}
+              className={`w-8 h-8 rounded-full text-xs font-extrabold shrink-0 border flex items-center justify-center transition-colors ${
+                selectedLetter === letter
+                  ? 'bg-[#C6F36B] text-[#11231D] border-[#0A5C46]'
+                  : 'bg-white text-[#11231D] border-[#EAE6DC] hover:border-[#08543F]'
+              }`}
+            >
+              {letter}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Word Cards */}
       {loading ? (
