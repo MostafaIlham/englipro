@@ -151,7 +151,24 @@ export default function AdminIeltsTab() {
       })
       if (error) {
         console.warn('AI batch error:', error)
-        lastErrorText = error.message || 'Edge function error'
+        let detail = error.message || 'Edge function error'
+        try {
+          const ctx = (error as { context?: Response }).context
+          if (ctx && typeof ctx.text === 'function') {
+            const rawErr = await ctx.text()
+            try {
+              const parsed = JSON.parse(rawErr)
+              if (parsed?.error) detail = `${ctx.status}: ${String(parsed.error)}`
+              else if (rawErr) detail = `${ctx.status}: ${rawErr.slice(0, 160)}`
+            } catch {
+              if (rawErr) detail = `${ctx.status}: ${rawErr.slice(0, 160)}`
+            }
+          }
+        } catch {
+          // ignore parse error
+        }
+        lastErrorText = detail
+        if (/Unauthorized|Admin|GEMINI_API_KEY|401|403/i.test(detail)) break
         continue
       }
       if (data?.error) {
