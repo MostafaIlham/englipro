@@ -27,9 +27,7 @@ function upgradeCoverUrl(url?: string | null): string | undefined {
   if (url.includes('ichef.bbci.co.uk')) {
     return url.replace(/\/(240|320|400|480)\//, '/976/')
   }
-  if (url.includes('i.guim.co.uk')) {
-    return url.replace(/([?&])width=\d+/, '$1width=900')
-  }
+  // Keep i.guim.co.uk URLs untouched because they carry a signed `s=` query param
   return url
 }
 
@@ -291,6 +289,11 @@ export default function Home() {
             <img
               src={upgradeCoverUrl(article.cover_image)}
               alt={article.title}
+              referrerPolicy="no-referrer"
+              onError={e => {
+                const parent = e.currentTarget.parentElement
+                if (parent) parent.style.display = 'none'
+              }}
               className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
               loading="lazy"
             />
@@ -309,7 +312,7 @@ export default function Home() {
         </p>
 
         <Link
-          to="/article/today"
+          to={article?.id ? `/article/${article.id}` : '/article/today'}
           className="mt-5 w-full py-3.5 px-5 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-[#11231D] font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition-all duration-200 hover:shadow-md active:scale-[0.98]"
         >
           <span>পড়া শুরু করুন</span>

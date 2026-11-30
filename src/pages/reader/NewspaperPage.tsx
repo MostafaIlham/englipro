@@ -201,6 +201,7 @@ export default function NewspaperPage() {
         } else {
           query = query
             .eq('is_published', true)
+            .neq('section', 'story')
             .order('published_at', { ascending: false })
             .order('created_at', { ascending: false })
             .limit(1)
@@ -745,11 +746,14 @@ export default function NewspaperPage() {
               src={
                 article.cover_image.includes('ichef.bbci.co.uk')
                   ? article.cover_image.replace(/\/(240|320|400|480)\//, '/976/')
-                  : article.cover_image.includes('i.guim.co.uk')
-                    ? article.cover_image.replace(/([?&])width=\d+/, '$1width=900')
-                    : article.cover_image
+                  : article.cover_image
               }
               alt={article.title}
+              referrerPolicy="no-referrer"
+              onError={e => {
+                const fig = e.currentTarget.closest('figure')
+                if (fig) fig.style.display = 'none'
+              }}
               className="w-full h-full object-cover object-top"
               loading="lazy"
             />
