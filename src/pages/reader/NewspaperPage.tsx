@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   ChevronLeft,
@@ -48,10 +48,23 @@ interface QuickQuestion {
 }
 
 function buildQuickQuestions(title: string, paragraphs: string[]): QuickQuestion[] {
-  const cleanParas = paragraphs.filter(p => p.trim().length > 40)
+  const cleanTitle = title.replace(/[*=]{1,2}/g, '').trim()
+  const cleanParas = paragraphs
+    .filter(p => {
+      const t = p.trim()
+      return t.length > 0 && !/^!\[/.test(t) && !/^\[BOX/i.test(t) && !/^##\s+/.test(t)
+    })
+    .map(p =>
+      p
+        .replace(/^\s*(?:-\s+|\d{1,2}[.)]\s+)/, '')
+        .replace(/[*=]{1,2}/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .filter(p => p.length > 40)
   if (cleanParas.length === 0) return []
 
-  const firstSentence = cleanParas[0].split(/(?<=[.!?])\s+/)[0]?.trim() || title
+  const firstSentence = cleanParas[0].split(/(?<=[.!?])\s+/)[0]?.trim() || cleanTitle
   const words = cleanParas.join(' ').match(/\b[a-zA-Z]{6,}\b/g) || []
   const uniqueLong = Array.from(new Set(words.map(w => w.toLowerCase())))
     .filter(w => !['about', 'there', 'which', 'their', 'would', 'should', 'could', 'other'].includes(w))
@@ -60,7 +73,7 @@ function buildQuickQuestions(title: string, paragraphs: string[]): QuickQuestion
     {
       question: 'এই আর্টিকেলটির মূল বিষয়বস্তু কোনটি?',
       options: [
-        title.length > 65 ? title.slice(0, 62) + '...' : title,
+        cleanTitle.length > 65 ? cleanTitle.slice(0, 62) + '...' : cleanTitle,
         'Purely fictional entertainment with no real-world context',
         'A technical manual on computer hardware repair',
       ],
@@ -111,6 +124,7 @@ export default function NewspaperPage() {
 
   // Audio playback for article
   const [isSpeaking, setIsSpeaking] = useState(false)
+  const ttsCancelledRef = useRef(false)
 
   // Word Popup state
   const [selectedWord, setSelectedWord] = useState<string | null>(null)
@@ -119,6 +133,7 @@ export default function NewspaperPage() {
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const [zoomedImage, setZoomedImage] = useState<{ url: string; caption: string } | null>(null)
+  const [isZoomed2x, setIsZoomed2x] = useState(false)
 
   // Track saved words & session taps (for re-read tracker)
   const [savedWords, setSavedWords] = useState<Set<string>>(new Set())
@@ -176,28 +191,37 @@ export default function NewspaperPage() {
     }
   }, [article?.id, article?.source])
 
-  // Restore saved scroll position when reopening a chapter
+  // Restore saved scroll position when reopening a chapter, or reset to top on chapter change
   useEffect(() => {
     if (loading || !article?.id) return
     const bookKey = article.source || article.id
+    let restored = false
     try {
       const raw = localStorage.getItem(`englipro_resume_${bookKey}`)
       if (raw) {
         const parsed = JSON.parse(raw)
         if (parsed?.articleId === article.id && typeof parsed.scrollY === 'number' && parsed.scrollY > 120) {
+          restored = true
           requestAnimationFrame(() => window.scrollTo({ top: parsed.scrollY, behavior: 'auto' }))
         }
       }
     } catch {
       // ignore storage errors
     }
+    if (!restored) {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    }
   }, [loading, article?.id, article?.source])
 
   useEffect(() => {
+    ttsCancelledRef.current = true
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel()
+    setIsSpeaking(false)
     return () => {
+      ttsCancelledRef.current = true
       if ('speechSynthesis' in window) window.speechSynthesis.cancel()
     }
-  }, [])
+  }, [id])
 
   useEffect(() => {
     async function fetchArticle() {
@@ -395,19 +419,51 @@ export default function NewspaperPage() {
   const toggleArticleAudio = () => {
     if (!('speechSynthesis' in window)) return
     if (isSpeaking) {
+      ttsCancelledRef.current = true
       window.speechSynthesis.cancel()
       setIsSpeaking(false)
       return
     }
-    const fullText = [article?.title, ...paragraphs].filter(Boolean).join('. ')
+    const cleanTtsText = (raw: string) =>
+      raw
+        .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+        .replace(/^##\s+/gm, '')
+        .replace(/\[\/?BOX[^\]]*\]/gi, '')
+        .replace(/[*=]{1,2}/g, '')
+        .replace(/^\s*(?:-\s+|\d{1,2}[.)]\s+)/gm, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+
+    const headerTitle = bookChapters.length > 1 || article?.section === 'story' ? article?.subtitle || article?.title : article?.title
+    const queue = [headerTitle, ...paragraphs]
+      .map(s => (s ? cleanTtsText(s) : ''))
+      .filter(Boolean)
+
+    if (queue.length === 0) return
+
+    ttsCancelledRef.current = false
     window.speechSynthesis.cancel()
-    const utterance = new SpeechSynthesisUtterance(fullText)
-    utterance.lang = 'en-US'
-    utterance.rate = 0.92
-    utterance.onend = () => setIsSpeaking(false)
-    utterance.onerror = () => setIsSpeaking(false)
     setIsSpeaking(true)
-    window.speechSynthesis.speak(utterance)
+
+    const speakAt = (idx: number) => {
+      if (ttsCancelledRef.current || idx >= queue.length) {
+        setIsSpeaking(false)
+        return
+      }
+      const utterance = new SpeechSynthesisUtterance(queue[idx])
+      utterance.lang = 'en-US'
+      utterance.rate = 0.92
+      utterance.onend = () => {
+        if (!ttsCancelledRef.current) speakAt(idx + 1)
+      }
+      utterance.onerror = () => {
+        ttsCancelledRef.current = true
+        setIsSpeaking(false)
+      }
+      window.speechSynthesis.speak(utterance)
+    }
+
+    speakAt(0)
   }
 
   const handleShare = () => {
@@ -454,6 +510,53 @@ export default function NewspaperPage() {
         ? 'bg-[#F4ECD8] border-[#DFD2B3] text-[#2B2118]'
         : 'bg-[#FAF9F5] border-[#DFE5DA] text-[#11231D]'
 
+  const subCardThemeClass =
+    readerTheme === 'dark'
+      ? 'bg-[#1B2420] border-[#2C3A33] text-slate-100'
+      : readerTheme === 'sepia'
+        ? 'bg-[#EFE6CE] border-[#DFD2B3] text-[#2B2118]'
+        : 'bg-white border-[#EAE6DC]'
+
+  const controlBtnThemeClass =
+    readerTheme === 'dark'
+      ? 'bg-[#1B2420] border-[#2C3A33] text-slate-100 hover:border-[#C6F36B]'
+      : readerTheme === 'sepia'
+        ? 'bg-[#EFE6CE] border-[#DFD2B3] text-[#2B2118] hover:border-[#8C6D46]'
+        : 'bg-white border-[#EAE6DC] text-[#11231D] hover:border-[#08543F]'
+
+  const banglaLabelClass =
+    readerTheme === 'dark'
+      ? 'text-[#C6F36B]'
+      : readerTheme === 'sepia'
+        ? 'text-[#5C4324]'
+        : 'text-[#08543F]'
+
+  const banglaTextClass =
+    readerTheme === 'dark'
+      ? 'text-slate-200'
+      : readerTheme === 'sepia'
+        ? 'text-[#3B2E22]'
+        : 'text-slate-700'
+
+  const captionTextClass =
+    readerTheme === 'dark'
+      ? 'text-slate-300'
+      : readerTheme === 'sepia'
+        ? 'text-[#5C4324]'
+        : 'text-slate-600'
+
+  const renderBanglaCard = (banglaText?: string) => {
+    if (!banglaText) return null
+    return (
+      <div className={`p-4 rounded-2xl border ${subCardThemeClass}`}>
+        <span className={`text-[10px] font-bold uppercase tracking-wider block mb-1 ${banglaLabelClass}`}>
+          বাংলা অনুবাদ
+        </span>
+        <p className={`bn leading-relaxed ${banglaTextClass}`}>{banglaText}</p>
+      </div>
+    )
+  }
+
   const renderReaderBlock = (para: string, idx: number, includeBangla: boolean) => {
     const imgMatch = para.match(/^!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)$/)
     if (imgMatch) {
@@ -462,8 +565,13 @@ export default function NewspaperPage() {
         <figure key={idx} className="my-4 space-y-2">
           <button
             type="button"
-            onClick={() => setZoomedImage({ url, caption })}
-            className="block w-full overflow-hidden rounded-2xl border border-[#EAE6DC] bg-white shadow-soft cursor-zoom-in"
+            onClick={() => {
+              setZoomedImage({ url, caption })
+              setIsZoomed2x(false)
+            }}
+            className={`block w-full overflow-hidden rounded-2xl border shadow-soft cursor-zoom-in ${
+              readerTheme === 'dark' ? 'border-[#2C3A33] bg-[#1B2420]' : 'border-[#EAE6DC] bg-white'
+            }`}
           >
             <img
               src={url}
@@ -473,7 +581,7 @@ export default function NewspaperPage() {
             />
           </button>
           {caption && (
-            <figcaption className="text-xs text-slate-600 text-center leading-relaxed font-ui px-2">
+            <figcaption className={`text-xs text-center leading-relaxed font-ui px-2 ${captionTextClass}`}>
               <TappableText
                 text={caption}
                 onWordTap={handleWordTap}
@@ -490,12 +598,60 @@ export default function NewspaperPage() {
       return (
         <h2
           key={idx}
-          className={`font-display text-lg font-extrabold tracking-tight pt-3 ${
-            readerTheme === 'dark' ? 'text-slate-100' : 'text-[#11231D]'
+          className={`font-display text-lg font-extrabold tracking-tight pt-5 mt-2 border-t ${
+            readerTheme === 'dark'
+              ? 'border-[#25312B] text-[#C6F36B]'
+              : readerTheme === 'sepia'
+                ? 'border-[#DFD2B3] text-[#5C4324]'
+                : 'border-[#EAE6DC] text-[#08543F]'
           }`}
         >
-          {para.slice(3)}
+          <TappableText
+            text={para.slice(3)}
+            onWordTap={handleWordTap}
+            selectedWord={selectedWord}
+            savedWords={savedWords}
+          />
         </h2>
+      )
+    }
+
+    const bulletMatch = para.match(/^-\s+([\s\S]+)$/)
+    const numberedMatch = !bulletMatch ? para.match(/^(\d{1,2})[.)]\s+([\s\S]+)$/) : null
+    if (bulletMatch || numberedMatch) {
+      const itemText = bulletMatch ? bulletMatch[1] : numberedMatch![2]
+      const numLabel = numberedMatch ? numberedMatch[1] : null
+      return (
+        <div key={idx} className="space-y-3">
+          <div className="flex items-start gap-2.5 pl-1">
+            {numLabel ? (
+              <span
+                className={`mt-1.5 w-5 h-5 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
+                  readerTheme === 'dark'
+                    ? 'bg-[#C6F36B] text-[#11231D]'
+                    : 'bg-[#E8F5EE] text-[#08543F]'
+                }`}
+              >
+                {numLabel}
+              </span>
+            ) : (
+              <span
+                className={`mt-[11px] w-2 h-2 rounded-full shrink-0 ${
+                  readerTheme === 'dark' ? 'bg-[#C6F36B]' : 'bg-[#08543F]'
+                }`}
+              />
+            )}
+            <p className={`${textSizeClass} font-serif flex-1 ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'}`}>
+              <TappableText
+                text={itemText}
+                onWordTap={handleWordTap}
+                selectedWord={selectedWord}
+                savedWords={savedWords}
+              />
+            </p>
+          </div>
+          {includeBangla && renderBanglaCard(banglaParagraphs[idx])}
+        </div>
       )
     }
 
@@ -510,6 +666,7 @@ export default function NewspaperPage() {
           selectedWord={selectedWord}
           savedWords={savedWords}
           banglaText={includeBangla ? banglaParagraphs[idx] : undefined}
+          theme={readerTheme}
         />
       )
     }
@@ -526,14 +683,7 @@ export default function NewspaperPage() {
             savedWords={savedWords}
           />
         </p>
-        {includeBangla && banglaParagraphs[idx] && (
-          <div className="p-4 rounded-2xl bg-white border border-[#EAE6DC]">
-            <span className="text-[10px] font-bold text-[#08543F] uppercase tracking-wider block mb-1">
-              বাংলা অনুবাদ
-            </span>
-            <p className="bn text-slate-700 leading-relaxed">{banglaParagraphs[idx]}</p>
-          </div>
-        )}
+        {includeBangla && renderBanglaCard(banglaParagraphs[idx])}
       </div>
     )
   }
@@ -571,22 +721,22 @@ export default function NewspaperPage() {
 
   return (
     <div className={`min-h-screen transition-colors ${outerBgClass}`}>
+      {/* ── Fixed Sticky Top Reading Progress Bar ───────────────────────── */}
+      <div className="fixed top-0 left-0 right-0 z-40 h-1 bg-transparent pointer-events-none">
+        <div
+          className="h-full bg-[#08543F] transition-all duration-150"
+          style={{ width: `${scrollProgress}%` }}
+        />
+      </div>
+
     <div className="max-w-xl mx-auto px-3 sm:px-4 pt-4 pb-28 animate-fade-in">
       <div className={`rounded-[28px] border shadow-sm overflow-hidden transition-colors ${cardThemeClass}`}>
-        {/* ── Top Reading Progress Bar ──────────────────────────────────── */}
-        <div className="h-1 w-full bg-[#EAE6DC]/70">
-          <div
-            className="h-full bg-[#08543F] transition-all duration-150"
-            style={{ width: `${scrollProgress}%` }}
-          />
-        </div>
-
         <div className="px-5 sm:px-8 pt-4 pb-8">
       {/* ── Minimal Top Controls ────────────────────────────────────────── */}
       <div className="flex items-center justify-between py-2 mb-5 relative">
         <Link
-          to="/"
-          className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#11231D] hover:border-[#08543F] transition-colors"
+          to={bookChapters.length > 1 || article.section === 'story' ? '/articles?category=story' : '/'}
+          className={`w-10 h-10 rounded-full border shadow-sm flex items-center justify-center transition-colors ${controlBtnThemeClass}`}
           aria-label="Back"
         >
           <ChevronLeft size={20} />
@@ -596,7 +746,9 @@ export default function NewspaperPage() {
           <button
             type="button"
             onClick={() => setShowNotesModal(true)}
-            className="relative w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#08543F] hover:border-[#08543F] transition-colors"
+            className={`relative w-10 h-10 rounded-full border shadow-sm flex items-center justify-center transition-colors ${controlBtnThemeClass} ${
+              readerTheme === 'light' ? 'text-[#08543F]' : ''
+            }`}
             title="এই লেখার শব্দ ড্যাশবোর্ড"
             aria-label="Article Word Dashboard"
           >
@@ -609,16 +761,18 @@ export default function NewspaperPage() {
           </button>
           <button
             onClick={() => setShowAaMenu(v => !v)}
-            className="px-3.5 py-2 rounded-full bg-white border border-[#EAE6DC] shadow-sm text-xs font-extrabold text-[#11231D] hover:border-[#08543F] transition-colors"
+            className={`px-3.5 py-2 rounded-full border shadow-sm text-xs font-extrabold transition-colors ${controlBtnThemeClass}`}
           >
             Aa
           </button>
           <button
             onClick={handleShare}
-            className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-slate-600 hover:text-[#08543F] transition-colors"
+            className={`w-10 h-10 rounded-full border shadow-sm flex items-center justify-center transition-colors ${controlBtnThemeClass} ${
+              readerTheme === 'light' ? 'text-slate-600 hover:text-[#08543F]' : ''
+            }`}
             title="শেয়ার করুন"
           >
-            {copied ? <Check size={16} className="text-[#08543F]" /> : <Share2 size={16} />}
+            {copied ? <Check size={16} className={readerTheme === 'dark' ? 'text-[#C6F36B]' : 'text-[#08543F]'} /> : <Share2 size={16} />}
           </button>
         </div>
 
@@ -731,11 +885,17 @@ export default function NewspaperPage() {
             <button
               type="button"
               onClick={() => setShowChapterSheet(true)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] text-xs font-extrabold text-[#11231D] shadow-sm transition-all"
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-extrabold shadow-sm transition-all ${controlBtnThemeClass}`}
             >
-              <List size={14} className="text-[#08543F]" />
+              <List size={14} className={readerTheme === 'dark' ? 'text-[#C6F36B]' : 'text-[#08543F]'} />
               <span>অধ্যায় তালিকা</span>
-              <span className="px-2 py-0.5 rounded-full bg-[#E8F5EE] text-[#08543F] text-[11px]">
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] ${
+                  readerTheme === 'dark'
+                    ? 'bg-[#C6F36B] text-[#11231D]'
+                    : 'bg-[#E8F5EE] text-[#08543F]'
+                }`}
+              >
                 {currentChapterIdx >= 0 ? `${currentChapterIdx + 1}/${bookChapters.length}` : bookChapters.length}
               </span>
             </button>
@@ -813,12 +973,12 @@ export default function NewspaperPage() {
           <div className="space-y-4 max-w-[65ch] mx-auto">
             {sentences.length > 0 ? (
               sentences.map((sent, idx) => (
-                <div key={sent.id || idx} className="p-4 rounded-2xl bg-white border border-[#EAE6DC] space-y-2">
+                <div key={sent.id || idx} className={`p-4 rounded-2xl border space-y-2 ${subCardThemeClass}`}>
                   <div className="flex items-start gap-2.5">
                     <span className="text-[11px] font-bold text-white bg-[#08543F] w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-1">
                       {sent.position || idx + 1}
                     </span>
-                    <p className={`${textSizeClass} font-serif text-[#1A2B24] flex-1`}>
+                    <p className={`${textSizeClass} font-serif flex-1 ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'}`}>
                       <TappableText
                         text={sent.english}
                         onWordTap={handleWordTap}
@@ -827,7 +987,15 @@ export default function NewspaperPage() {
                       />
                     </p>
                   </div>
-                  <p className="bn text-[15px] text-[#08543F] pl-7 font-semibold border-t border-[#F2EFE7] pt-2">
+                  <p
+                    className={`bn text-[15px] pl-7 font-semibold border-t pt-2 ${
+                      readerTheme === 'dark'
+                        ? 'text-[#C6F36B] border-[#2C3A33]'
+                        : readerTheme === 'sepia'
+                          ? 'text-[#5C4324] border-[#DFD2B3]'
+                          : 'text-[#08543F] border-[#F2EFE7]'
+                    }`}
+                  >
                     {sent.bangla}
                   </p>
                 </div>
@@ -853,7 +1021,7 @@ export default function NewspaperPage() {
           {prevChapter ? (
             <Link
               to={`/article/${prevChapter.id}`}
-              className="px-4 py-3 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] text-xs font-extrabold text-[#11231D] inline-flex items-center gap-1.5 shadow-sm transition-all"
+              className={`px-4 py-3 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-all ${controlBtnThemeClass}`}
             >
               <ChevronLeft size={15} />
               <span>আগের অধ্যায়</span>
@@ -876,9 +1044,9 @@ export default function NewspaperPage() {
 
       {/* ── Post-Reading Comprehension Quick Check (2-3 questions) ──────── */}
       {quickQuestions.length > 0 && (
-        <section className="mt-10 p-5 rounded-[26px] bg-white border border-[#EAE6DC] shadow-sm space-y-4">
+        <section className={`mt-10 p-5 rounded-[26px] border shadow-sm space-y-4 ${subCardThemeClass}`}>
           <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-extrabold text-[#11231D]">
+            <h3 className={`font-display text-base font-extrabold ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#11231D]'}`}>
               পড়া যাচাই (Quick Check)
             </h3>
             <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#DCF69A] text-[#11231D]">
@@ -891,24 +1059,36 @@ export default function NewspaperPage() {
               const picked = answers[qIdx]
               return (
                 <div key={qIdx} className="space-y-2">
-                  <p className="text-xs font-bold text-[#11231D]">{qIdx + 1}. {q.question}</p>
+                  <p className={`text-xs font-bold ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#11231D]'}`}>
+                    {qIdx + 1}. {q.question}
+                  </p>
                   <div className="space-y-1.5">
                     {q.options.map((opt, oIdx) => {
                       const isPicked = picked === oIdx
                       const isCorrect = oIdx === q.correctIndex
                       const showResult = picked !== undefined
+                      const defaultOptClass =
+                        readerTheme === 'dark'
+                          ? 'bg-[#141A17] border-[#2C3A33] hover:border-[#C6F36B] text-slate-100'
+                          : readerTheme === 'sepia'
+                            ? 'bg-[#F4ECD8] border-[#DFD2B3] hover:border-[#8C6D46] text-[#2B2118]'
+                            : 'bg-[#FAF9F5] border-[#EAE6DC] hover:border-[#08543F] text-[#11231D]'
+                      const mutedOptClass =
+                        readerTheme === 'dark'
+                          ? 'bg-[#141A17] border-[#25312B] text-slate-500'
+                          : 'bg-[#FAF9F5] border-[#EAE6DC] text-slate-400'
                       return (
                         <button
                           key={oIdx}
                           onClick={() => setAnswers(prev => ({ ...prev, [qIdx]: oIdx }))}
                           className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-all ${
                             !showResult
-                              ? 'bg-[#FAF9F5] border-[#EAE6DC] hover:border-[#08543F] text-[#11231D]'
+                              ? defaultOptClass
                               : isCorrect
                                 ? 'bg-[#E8F5EE] border-[#08543F] text-[#08543F]'
                                 : isPicked
                                   ? 'bg-red-50 border-red-300 text-red-700'
-                                  : 'bg-[#FAF9F5] border-[#EAE6DC] text-slate-400'
+                                  : mutedOptClass
                           }`}
                         >
                           <span className="line-clamp-2">{opt}</span>
@@ -1042,24 +1222,42 @@ export default function NewspaperPage() {
       {zoomedImage && (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 animate-fade-in"
-          onClick={() => setZoomedImage(null)}
+          onClick={() => {
+            setZoomedImage(null)
+            setIsZoomed2x(false)
+          }}
         >
           <button
             type="button"
-            onClick={() => setZoomedImage(null)}
-            className="absolute top-4 right-4 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-lg font-bold"
+            onClick={() => {
+              setZoomedImage(null)
+              setIsZoomed2x(false)
+            }}
+            className="absolute top-4 right-4 z-10 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center text-lg font-bold"
             aria-label="Close image"
           >
             ✕
           </button>
-          <img
-            src={zoomedImage.url}
-            alt={zoomedImage.caption || 'Book figure'}
-            className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+          <div
+            className={isZoomed2x ? 'overflow-auto max-w-full max-h-[82vh] rounded-xl' : 'max-w-full max-h-[82vh]'}
             onClick={e => e.stopPropagation()}
-          />
+          >
+            <img
+              src={zoomedImage.url}
+              alt={zoomedImage.caption || 'Book figure'}
+              className={
+                isZoomed2x
+                  ? 'w-[180%] max-w-none cursor-zoom-out rounded-xl shadow-2xl'
+                  : 'max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl cursor-zoom-in'
+              }
+              onClick={() => setIsZoomed2x(z => !z)}
+            />
+          </div>
+          <span className="mt-2.5 px-3 py-1 rounded-full bg-white/15 text-white/90 text-[11px] font-semibold">
+            {isZoomed2x ? 'স্বাভাবিক করতে ট্যাপ করুন' : 'জুম করতে ছবিতে ট্যাপ করুন'}
+          </span>
           {zoomedImage.caption && (
-            <p className="mt-3 text-xs sm:text-sm text-white/90 text-center max-w-lg px-3">
+            <p className="mt-2 text-xs sm:text-sm text-white/90 text-center max-w-lg px-3">
               {zoomedImage.caption}
             </p>
           )}

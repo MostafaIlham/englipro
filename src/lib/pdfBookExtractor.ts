@@ -72,6 +72,7 @@ interface RawSpan {
   width: number
   fontSize: number
   isBold: boolean
+  isItalic: boolean
 }
 
 interface PdfLine {
@@ -244,6 +245,18 @@ function joinLinesToParagraphs(
       continue
     }
 
+    // Preserve bullet and numbered list items as distinct paragraphs
+    const isListLine =
+      line.fontSize < bodyFontSize * 1.18 &&
+      /^(?:[•●▪■◦–—-]\s+|\d{1,2}[.)]\s+)/.test(t)
+    if (isListLine) {
+      flushPara()
+      t = t.replace(/^[•●▪■◦–—]\s+/, '- ')
+      curPara = t
+      curSources.push({ pageNum: line.pageNum, y: line.y, text: t })
+      continue
+    }
+
     // Detect large-font or bold blocks: merge consecutive lines of the same size BEFORE deciding if heading
     const isLargeOrCapsOrBold =
       line.fontSize >= bodyFontSize * 1.22 ||
@@ -293,7 +306,7 @@ function joinLinesToParagraphs(
     const vGap = samePage && prev ? prev.y - line.y : 0
     const isIndent = line.x > medianLeftX + bodyFontSize * 0.9
     const prevEndedSentence = /[.!?]["”’']?$/.test(curPara.trim())
-    const startsLower = /^[a-z]/.test(t)
+    const startsLower = /^[*=]*[a-z]/.test(t)
 
     if (curPara) {
       if (!samePage) {
@@ -401,6 +414,44 @@ async function computeBlobHash(blob: Blob): Promise<string> {
     h = Math.imul(h, 16777619)
   }
   return `${buf.length}:${h >>> 0}`
+}
+
+function trimCanvasWhitespace(source: HTMLCanvasElement, padding = 10): HTMLCanvasElement {
+  const w = source.width
+  const h = source.height
+  const ctx = source.getContext('2d')
+  if (!ctx) return source
+  const { data } = ctx.getImageData(0, 0, w, h)
+  let top = h, bottom = 0, left = w, right = 0
+  let found = false
+
+  for (let y = 0; y < h; y += 2) {
+    for (let x = 0; x < w; x += 2) {
+      const idx = (y * w + x) * 4
+      const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3]
+      if (a > 20 && (r < 245 || g < 245 || b < 245)) {
+        if (y < top) top = y
+        if (y > bottom) bottom = y
+        if (x < left) left = x
+        if (x > right) right = x
+        found = true
+      }
+    }
+  }
+  if (!found) return source
+  const tx = Math.max(0, left - padding)
+  const ty = Math.max(0, top - padding)
+  const tw = Math.min(w - tx, right - left + padding * 2)
+  const th = Math.min(h - ty, bottom - top + padding * 2)
+  if (tw < 40 || th < 40) return source
+
+  const out = document.createElement('canvas')
+  out.width = tw
+  out.height = th
+  const oCtx = out.getContext('2d')
+  if (!oCtx) return source
+  oCtx.drawImage(source, tx, ty, tw, th, 0, 0, tw, th)
+  return out
 }
 
 async function extractImagesFromPage(
@@ -528,7 +579,7 @@ async function extractImagesFromPage(
     if (candidates.length === 0) return results
 
     // Render page ONCE via safe page.render (never hangs on page.objs.get!) and crop each candidate bbox
-    const scale = 1.5
+    const scale = 2.0
     const renderVp = page.getViewport({ scale })
     const fullCanvas = document.createElement('canvas')
     fullCanvas.width = Math.round(renderVp.width)
@@ -557,9 +608,10 @@ async function extractImagesFromPage(
       if (!cCtx) continue
       cCtx.drawImage(fullCanvas, cropLeftPx, cropTopPx, cropW, cropH, 0, 0, cropW, cropH)
 
-      const rawCrop = await new Promise<Blob | null>(res => cropCanvas.toBlob(b => res(b), 'image/png'))
+      const trimmedCanvas = trimCanvasWhitespace(cropCanvas)
+      const rawCrop = await new Promise<Blob | null>(res => trimmedCanvas.toBlob(b => res(b), 'image/png'))
       if (!rawCrop) continue
-      const compressed = await compressImageToWebP(rawCrop, 800, 100 * 1024)
+      const compressed = await compressImageToWebP(rawCrop, 1000, 200 * 1024)
       const imageHash = await computeBlobHash(compressed.blob)
 
       results.push({
@@ -840,6 +892,7 @@ export async function extractPdfBookWithGeometry(
       const width = Number(item.width) || str.length * (fontSize * 0.48)
       const fontMeta = styles[item.fontName]?.fontFamily || item.fontName || ''
       const isBold = /bold|black|heavy|semibold/i.test(String(fontMeta))
+      const isItalic = /italic|oblique/i.test(String(fontMeta))
 
       // Deduplicate overprinted/shadow duplicate spans at the same bbox with the same text
       const trimStr = str.trim()
@@ -851,7 +904,7 @@ export async function extractPdfBookWithGeometry(
       )
       if (isDuplicate) continue
 
-      spans.push({ str, x, y, width, fontSize, isBold })
+      spans.push({ str, x, y, width, fontSize, isBold, isItalic })
       const roundedSize = Math.round(fontSize)
       sizeCounts.set(roundedSize, (sizeCounts.get(roundedSize) || 0) + trimStr.length)
     }
@@ -909,23 +962,63 @@ export async function extractPdfBookWithGeometry(
       })
       if (filtered.length === 0) continue
 
+      const totalChars = filtered.reduce((acc, g) => acc + g.str.trim().length, 0) || 1
+      const boldChars = filtered.reduce((acc, g) => acc + (g.isBold ? g.str.trim().length : 0), 0)
+      const lineIsBold = boldChars / totalChars >= 0.75
+
       let lineText = ''
+      let rawTextTrack = ''
       let prevEnd = -1
       for (let idxG = 0; idxG < filtered.length; idxG++) {
         const g = filtered[idxG]
         const clean = g.str
         const isDropCapSpan = g.x < -500
-        if (!lineText) {
-          lineText = clean
-        } else if (
+        const needsSpace =
           prevEnd !== -1 &&
-          !lineText.endsWith(' ') &&
+          !rawTextTrack.endsWith(' ') &&
           (g.x - prevEnd > g.fontSize * 0.22 ||
-            (/[A-Z]{2,}$/.test(lineText) && /^[a-z]/.test(clean) && g.x - prevEnd > g.fontSize * 0.1))
-        ) {
-          lineText += ' ' + clean
+            (/[A-Z]{2,}$/.test(rawTextTrack) && /^[a-z]/.test(clean) && g.x - prevEnd > g.fontSize * 0.1))
+
+        let spanOut = clean
+        const trimmedSpan = clean.trim()
+        if (!lineIsBold && !isDropCapSpan && trimmedSpan.length >= 2 && /[a-zA-Z0-9]/.test(trimmedSpan)) {
+          const leadWs = clean.match(/^\s*/)?.[0] || ''
+          const trailWs = clean.match(/\s*$/)?.[0] || ''
+          const bulletLead = trimmedSpan.match(/^([•●▪■◦–—]\s+)([\s\S]+)$/)
+          if (bulletLead) {
+            const [, bMark, restText] = bulletLead
+            if (g.isBold) {
+              spanOut = `${leadWs}${bMark}**${restText}**${trailWs}`
+            } else if (g.isItalic) {
+              spanOut = `${leadWs}${bMark}*${restText}*${trailWs}`
+            }
+          } else if (g.isBold) {
+            spanOut = `${leadWs}**${trimmedSpan}**${trailWs}`
+          } else if (g.isItalic) {
+            spanOut = `${leadWs}*${trimmedSpan}*${trailWs}`
+          }
+        }
+
+        if (!lineText) {
+          lineText = spanOut
+          rawTextTrack = clean
+        } else if (needsSpace) {
+          lineText += ' ' + spanOut
+          rawTextTrack += ' ' + clean
         } else {
-          lineText += clean
+          if (lineText.endsWith('**') && spanOut.startsWith('**')) {
+            lineText = lineText.slice(0, -2) + spanOut.slice(2)
+          } else if (
+            lineText.endsWith('*') &&
+            !lineText.endsWith('**') &&
+            spanOut.startsWith('*') &&
+            !spanOut.startsWith('**')
+          ) {
+            lineText = lineText.slice(0, -1) + spanOut.slice(1)
+          } else {
+            lineText += spanOut
+          }
+          rawTextTrack += clean
         }
         // Only merge drop-cap without a space if the next span starts with UPPERCASE (e.g. "O" + "N THE FINAL").
         // If drop-cap is "A" or "I" followed by lowercase (e.g. "A" + "psychologist"), keep a space!
@@ -942,6 +1035,8 @@ export async function extractPdfBookWithGeometry(
         }
       }
 
+      lineText = lineText.replace(/\*\*\s+\*\*/g, ' ').replace(/\*\s+\*/g, ' ')
+
       const avgSize =
         filtered.reduce((acc, g) => acc + g.fontSize * g.str.length, 0) /
         Math.max(1, filtered.reduce((acc, g) => acc + g.str.length, 0))
@@ -952,7 +1047,7 @@ export async function extractPdfBookWithGeometry(
         y: baseY,
         x: filtered[0].x,
         fontSize: Math.round(avgSize * 10) / 10,
-        isBold: filtered.every(g => g.isBold),
+        isBold: lineIsBold,
         text: lineText.replace(/\s{2,}/g, ' ').trim(),
       }
       pageLines.push(lineObj)

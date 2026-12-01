@@ -84,6 +84,42 @@ function extractSentenceAt(text: string, charOffset: number): string {
   return trimSentenceAtWordBoundaries(raw, Math.max(0, safeOffset - start), 200)
 }
 
+interface TextSegment {
+  text: string
+  bold?: boolean
+  italic?: boolean
+  highlight?: boolean
+}
+
+function parseInlineSegments(raw: string): TextSegment[] {
+  const regex = /(\*\*[^*]+\*\*|==[^=]+==|\*[^*]+\*)/g
+  const segments: TextSegment[] = []
+  let lastIndex = 0
+  let match: RegExpExecArray | null
+
+  while ((match = regex.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ text: raw.slice(lastIndex, match.index) })
+    }
+    const token = match[0]
+    if (token.startsWith('**') && token.endsWith('**')) {
+      segments.push({ text: token.slice(2, -2), bold: true })
+    } else if (token.startsWith('==') && token.endsWith('==')) {
+      segments.push({ text: token.slice(2, -2), highlight: true })
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      segments.push({ text: token.slice(1, -1), italic: true })
+    } else {
+      segments.push({ text: token })
+    }
+    lastIndex = regex.lastIndex
+  }
+
+  if (lastIndex < raw.length) {
+    segments.push({ text: raw.slice(lastIndex) })
+  }
+  return segments.length > 0 ? segments : [{ text: raw }]
+}
+
 export default function TappableText({
   text,
   onWordTap,
@@ -93,8 +129,9 @@ export default function TappableText({
   selectedWord,
   savedWords,
 }: TappableTextProps) {
-  const phraseMatches = useMemo(() => findPhrasesInText(text), [text])
-  const tokens = useMemo(() => text.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [text], [text])
+  const segments = useMemo(() => parseInlineSegments(text), [text])
+  const plainText = useMemo(() => segments.map(s => s.text).join(''), [segments])
+  const phraseMatches = useMemo(() => findPhrasesInText(plainText), [plainText])
 
   // Single delegated click handler per paragraph (zero per-word closures on long book chapters)
   const handleContainerClick = (e: MouseEvent<HTMLSpanElement>) => {
@@ -104,7 +141,7 @@ export default function TappableText({
     const offsetStr = target.dataset.offset
     if (!tappedWord) return
     const charOffset = offsetStr ? parseInt(offsetStr, 10) : 0
-    const sentence = extractSentenceAt(text, isNaN(charOffset) ? 0 : charOffset)
+    const sentence = extractSentenceAt(plainText, isNaN(charOffset) ? 0 : charOffset)
     const phraseIdx = target.dataset.phraseIdx ? parseInt(target.dataset.phraseIdx, 10) : -1
     const matchedPhrase = phraseIdx >= 0 ? phraseMatches[phraseIdx]?.entry || null : null
     onWordTap(tappedWord, sentence, matchedPhrase)
@@ -114,68 +151,97 @@ export default function TappableText({
   let runningOffset = 0
   const selectedLower = selectedWord?.toLowerCase() || ''
 
-  return (
-    <span className={`inline ${className}`} onClick={handleContainerClick}>
-      {tokens.map((token, index) => {
-        const tokenOffset = runningOffset
-        runningOffset += token.length
+  const renderTokens = (segText: string) => {
+    const segTokens = segText.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [segText]
+    return segTokens.map((token, index) => {
+      const tokenOffset = runningOffset
+      runningOffset += token.length
 
-        const isWord = /^[a-zA-Z0-9'-]+$/.test(token)
-        const phraseIdx = phraseMatches.findIndex(m => tokenOffset >= m.start && tokenOffset < m.end)
-        const hasPhrase = phraseIdx !== -1
+      const isWord = /^[a-zA-Z0-9'-]+$/.test(token)
+      const phraseIdx = phraseMatches.findIndex(m => tokenOffset >= m.start && tokenOffset < m.end)
+      const hasPhrase = phraseIdx !== -1
 
-        if (!isWord) {
-          return (
-            <span key={index} className={hasPhrase ? 'phrase-tagged' : undefined}>
-              {token}
-            </span>
-          )
-        }
-
-        const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
-        const underlineClass =
-          selectedLower && clean === selectedLower
-            ? 'word-tapped'
-            : savedWords?.has(clean)
-              ? 'word-saved'
-              : ''
-        const phraseClass = hasPhrase ? 'phrase-tagged' : ''
-
-        if (isFirstParagraph && enableDropCap && !isFirstWordHandled) {
-          isFirstWordHandled = true
-          const firstChar = token.charAt(0)
-          const restOfWord = token.slice(1)
-
-          if (/^[A-Z]$/.test(firstChar) && restOfWord.length > 0) {
-            return (
-              <span key={index} className="inline">
-                <span className="font-serif float-left text-4xl sm:text-5xl font-bold text-[#08543F] leading-none mr-1.5 mt-0.5 select-none">
-                  {firstChar}
-                </span>
-                <span
-                  data-word={token}
-                  data-offset={tokenOffset}
-                  data-phrase-idx={hasPhrase ? phraseIdx : undefined}
-                  className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline ${underlineClass} ${phraseClass}`}
-                >
-                  {restOfWord}
-                </span>
-              </span>
-            )
-          }
-        }
-
+      if (!isWord) {
         return (
-          <span
-            key={index}
-            data-word={token}
-            data-offset={tokenOffset}
-            data-phrase-idx={hasPhrase ? phraseIdx : undefined}
-            className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline ${underlineClass} ${phraseClass}`}
-          >
+          <span key={index} className={hasPhrase ? 'phrase-tagged' : undefined}>
             {token}
           </span>
         )
+      }
+
+      const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
+      const underlineClass =
+        selectedLower && clean === selectedLower
+          ? 'word-tapped'
+          : savedWords?.has(clean)
+            ? 'word-saved'
+            : ''
+      const phraseClass = hasPhrase ? 'phrase-tagged' : ''
+
+      if (isFirstParagraph && enableDropCap && !isFirstWordHandled) {
+        isFirstWordHandled = true
+        const firstChar = token.charAt(0)
+        const restOfWord = token.slice(1)
+
+        if (/^[A-Z]$/.test(firstChar) && restOfWord.length > 0) {
+          return (
+            <span key={index} className="inline">
+              <span className="font-serif float-left text-4xl sm:text-5xl font-bold text-[#08543F] leading-none mr-1.5 mt-0.5 select-none">
+                {firstChar}
+              </span>
+              <span
+                data-word={token}
+                data-offset={tokenOffset}
+                data-phrase-idx={hasPhrase ? phraseIdx : undefined}
+                className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline ${underlineClass} ${phraseClass}`}
+              >
+                {restOfWord}
+              </span>
+            </span>
+          )
+        }
+      }
+
+      return (
+        <span
+          key={index}
+          data-word={token}
+          data-offset={tokenOffset}
+          data-phrase-idx={hasPhrase ? phraseIdx : undefined}
+          className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline ${underlineClass} ${phraseClass}`}
+        >
+          {token}
+        </span>
+      )
+    })
+  }
+
+  return (
+    <span className={`inline ${className}`} onClick={handleContainerClick}>
+      {segments.map((seg, sIdx) => {
+        const rendered = renderTokens(seg.text)
+        if (seg.bold) {
+          return (
+            <strong key={sIdx} className="font-bold">
+              {rendered}
+            </strong>
+          )
+        }
+        if (seg.italic) {
+          return (
+            <em key={sIdx} className="italic">
+              {rendered}
+            </em>
+          )
+        }
+        if (seg.highlight) {
+          return (
+            <mark key={sIdx} className="bg-[#EEF8D3] text-[#11231D] px-1 rounded-sm">
+              {rendered}
+            </mark>
+          )
+        }
+        return <span key={sIdx}>{rendered}</span>
       })}
     </span>
   )
