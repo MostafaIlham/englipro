@@ -40,6 +40,7 @@ export default function App() {
             <Route path="/words"         element={<MyWords />} />
             <Route path="/daily-words"   element={<DailyWords />} />
             <Route path="/ielts"         element={<IeltsVocabPage />} />
+            <Route path="/barrons-800"   element={<IeltsVocabPage topic="barrons800" />} />
             <Route path="/admin"         element={<AdminPanel />} />
             <Route path="/quiz"          element={<QuizPage />} />
             <Route path="/progress"      element={<ProgressPage />} />

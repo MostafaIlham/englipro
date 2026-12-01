@@ -420,6 +420,7 @@ export default function MenuSettings() {
       <div className="card-plain !p-0 divide-y divide-slate-100 overflow-hidden">
         {[
           { to: '/ielts',       icon: GraduationCap, label: 'IELTS ভোকাবুলারি সেগমেন্ট (Daily Target)' },
+          { to: '/barrons-800', icon: GraduationCap, label: "Barron's 800 High Frequency Word" },
           { to: '/articles',    icon: BookOpen,      label: 'পাঠাগার পোর্টাল (Newspaper, Stories, Journals)' },
           { to: '/daily-words', icon: Zap,           label: 'দৈনিক শব্দ ও ফ্ল্যাশকার্ড (Daily Words)' },
           { to: '/words',       icon: BookMarked,    label: 'আমার সংরক্ষিত শব্দ (My Words)' },

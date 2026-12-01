@@ -37,9 +37,21 @@ const STOP_WORDS = new Set([
 
 interface AdminIeltsTabProps {
   onWordsChanged?: () => void
+  topic?: 'ielts' | 'barrons800'
 }
 
-export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {}) {
+export default function AdminIeltsTab({
+  onWordsChanged,
+  topic = 'ielts',
+}: AdminIeltsTabProps = {}) {
+  const isBarrons = topic === 'barrons800'
+  const topicLabel = isBarrons ? "Barron's 800" : 'IELTS'
+  const sectionTitle = isBarrons
+    ? "Barron's 800 High Frequency Word ইমপোর্টার (AI + Multi-PDF)"
+    : 'IELTS ভোকাবুলারি ইমপোর্টার (AI + Multi-PDF)'
+  const filterOnlyLabel = isBarrons
+    ? "ফিল্টার মোড (শুধু Barron's শব্দ)"
+    : 'ফিল্টার মোড (শুধু IELTS শব্দ)'
   const [rawInput, setRawInput] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'ielts_only'>('all')
   const [extracting, setExtracting] = useState(false)
@@ -54,6 +66,10 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
   } | null>(null)
   const [saving, setSaving] = useState(false)
   const [statusMsg, setStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  const saveBtnLabel = isBarrons
+    ? `Barron's 800 ব্যাংকে সেভ করুন (${words.length}টি)`
+    : `IELTS ভোকাবুলারি ব্যাংকে সেভ করুন (${words.length}টি)`
 
   const handleMultiFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || [])
@@ -122,11 +138,11 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
     setExtracting(true)
     setProgressMsg('ডাটাবেজে আগে থাকা শব্দ যাচাই করা হচ্ছে...')
 
-    // Check ALL existing IELTS dictionary words (both word & word_root) so later PDFs never repeat them
+    // Check ALL existing topic dictionary words (both word & word_root) so later PDFs never repeat them
     const { data: existingRows } = await supabase
       .from('dictionary')
       .select('word, word_root')
-      .eq('topic', 'ielts')
+      .eq('topic', topic)
       .limit(10000)
 
     const existingSet = new Set<string>()
@@ -148,7 +164,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
     if (freshCandidates.length === 0) {
       setStatusMsg({
         type: 'ok',
-        text: `সব শব্দ (${candidateList.length}টি) ইতিমধ্যেই IELTS ভোকাবুলারি ব্যাংকে আছে!`,
+        text: `সব শব্দ (${candidateList.length}টি) ইতিমধ্যেই ${topicLabel} ভোকাবুলারি ব্যাংকে আছে!`,
       })
       setExtracting(false)
       setProgressMsg('')
@@ -234,7 +250,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
       collected.length > 0
         ? {
             type: 'ok',
-            text: `${collected.length}টি ইউনিক IELTS শব্দ বাংলা অর্থ, Synonym ও Antonym সহ প্রস্তুত!`,
+            text: `${collected.length}টি ইউনিক ${topicLabel} শব্দ বাংলা অর্থ, Synonym ও Antonym সহ প্রস্তুত!`,
           }
         : {
             type: 'err',
@@ -263,7 +279,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
         antonyms: w.antonyms.length > 0 ? w.antonyms : null,
         example_en: w.example_en,
         example_bn: w.example_bn,
-        topic: 'ielts',
+        topic,
       }))
 
       const { error } = await supabase
@@ -274,7 +290,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
 
       setStatusMsg({
         type: 'ok',
-        text: `${rows.length}টি IELTS শব্দ সফলভাবে ডাটাবেজে যুক্ত হয়েছে!`,
+        text: `${rows.length}টি ${topicLabel} শব্দ সফলভাবে ডাটাবেজে যুক্ত হয়েছে!`,
       })
       setWords([])
       setSelectedPreview(new Set())
@@ -296,7 +312,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
         <div>
           <h2 className="font-display text-lg font-extrabold text-[#11231D] flex items-center gap-2">
             <GraduationCap size={19} className="text-[#08543F]" />
-            <span>IELTS ভোকাবুলারি ইমপোর্টার (AI + Multi-PDF)</span>
+            <span>{sectionTitle}</span>
           </h2>
           <p className="text-xs text-slate-600 mt-0.5">
             এক বা একাধিক PDF দিন — রিপিট হওয়া শব্দ অটো বাদ দিয়ে AI বাংলা অর্থ, Synonym, Antonym ও উদাহরণ তৈরি করবে।
@@ -324,7 +340,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
                 : 'bg-[#FAF9F5] text-slate-600 border-[#EAE6DC]'
             }`}
           >
-            ফিল্টার মোড (শুধু IELTS শব্দ)
+            {filterOnlyLabel}
           </button>
         </div>
 
@@ -358,7 +374,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
           value={rawInput}
           onChange={e => setRawInput(e.target.value)}
           rows={4}
-          placeholder="অথবা এখানে IELTS শব্দের তালিকা / প্যাসেজ পেস্ট করুন (e.g. ubiquitous, mitigate, ephemeral...)"
+          placeholder={`অথবা এখানে ${topicLabel} শব্দের তালিকা / প্যাসেজ পেস্ট করুন (e.g. ubiquitous, mitigate, ephemeral...)`}
           className="w-full p-3 rounded-2xl border border-[#EAE6DC] text-xs font-mono text-slate-800 bg-[#FAF9F5] focus:outline-none focus:border-[#08543F]"
         />
 
@@ -484,7 +500,7 @@ export default function AdminIeltsTab({ onWordsChanged }: AdminIeltsTabProps = {
             >
               {saving ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
               <span>
-                {saving ? 'সেভ হচ্ছে...' : `IELTS ভোকাবুলারি ব্যাংকে সেভ করুন (${words.length}টি)`}
+                {saving ? 'সেভ হচ্ছে...' : saveBtnLabel}
               </span>
             </button>
           </div>

@@ -28,8 +28,14 @@ import {
   toggleIeltsLearnedToday,
 } from '../../lib/ieltsSettings'
 
-export default function IeltsVocabPage() {
+interface IeltsVocabPageProps {
+  topic?: 'ielts' | 'barrons800'
+}
+
+export default function IeltsVocabPage({ topic = 'ielts' }: IeltsVocabPageProps = {}) {
   const { user, isAdmin } = useAuth()
+  const isBarrons = topic === 'barrons800'
+  const topicLabel = isBarrons ? "Barron's 800" : 'IELTS'
   const [words, setWords] = useState<DictionaryWord[]>([])
   const [loading, setLoading] = useState(true)
   const [dailyTarget, setDailyTargetState] = useState<number>(() => getIeltsDailyTarget())
@@ -50,7 +56,7 @@ export default function IeltsVocabPage() {
       const { data } = await supabase
         .from('dictionary')
         .select('*')
-        .eq('topic', 'ielts')
+        .eq('topic', topic)
         .order('word', { ascending: true })
         .limit(2000)
 
@@ -70,11 +76,18 @@ export default function IeltsVocabPage() {
         if (uw) setSavedIds(new Set(uw.map((r: any) => r.word_id)))
       }
     } catch (err) {
-      console.error('Error loading IELTS words:', err)
+      console.error(`Error loading ${topic} words:`, err)
     } finally {
       setLoading(false)
     }
-  }, [user])
+  }, [user, topic])
+
+  useEffect(() => {
+    setSelectedIds(new Set())
+    setSelectedLetter('ALL')
+    setViewFilter('today')
+    setShowAdminImporter(false)
+  }, [topic])
 
   useEffect(() => {
     loadWords()
@@ -218,7 +231,7 @@ export default function IeltsVocabPage() {
       </div>
 
       {isAdmin && showAdminImporter && (
-        <AdminIeltsTab onWordsChanged={loadWords} />
+        <AdminIeltsTab topic={topic} onWordsChanged={loadWords} />
       )}
 
       {/* Header Card */}
@@ -226,7 +239,7 @@ export default function IeltsVocabPage() {
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#C6F36B] text-[#11231D] text-[11px] font-extrabold">
             <GraduationCap size={14} />
-            <span>IELTS Vocabulary</span>
+            <span>{isBarrons ? "Barron's 800" : 'IELTS Vocabulary'}</span>
           </span>
           {notifEnabled && (
             <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#DCF69A]">
@@ -237,7 +250,7 @@ export default function IeltsVocabPage() {
         </div>
 
         <h1 className="font-display text-2xl font-extrabold leading-tight">
-          আজকের IELTS টার্গেট: {dailyTarget}টি শব্দ
+          আজকের {topicLabel} টার্গেট: {dailyTarget}টি শব্দ
         </h1>
 
         <div className="space-y-1.5">
@@ -326,11 +339,11 @@ export default function IeltsVocabPage() {
       ) : displayedWords.length === 0 ? (
         <div className="p-8 rounded-3xl bg-white border border-[#EAE6DC] text-center space-y-2">
           <GraduationCap size={28} className="text-[#08543F] mx-auto" />
-          <p className="text-sm font-bold text-[#11231D]">এখনও কোনো IELTS শব্দ যুক্ত করা হয়নি</p>
+          <p className="text-sm font-bold text-[#11231D]">এখনও কোনো {topicLabel} শব্দ যুক্ত করা হয়নি</p>
           <p className="text-xs text-slate-600">
             {isAdmin
               ? 'উপরের "শব্দ যোগ (Admin)" বাটনে ক্লিক করে PDF বা টেক্সট থেকে শব্দ যুক্ত করুন।'
-              : 'শীঘ্রই এখানে নতুন IELTS শব্দ যুক্ত হবে।'}
+              : `শীঘ্রই এখানে নতুন ${topicLabel} শব্দ যুক্ত হবে।`}
           </p>
         </div>
       ) : (
@@ -521,7 +534,7 @@ export default function IeltsVocabPage() {
           >
             <div className="flex items-center justify-between pb-2 border-b border-[#EAE6DC]">
               <h3 className="font-display text-base font-extrabold text-[#11231D]">
-                IELTS দৈনিক টার্গেট ও রিমাইন্ডার
+                {topicLabel} দৈনিক টার্গেট ও রিমাইন্ডার
               </h3>
               <button
                 type="button"
