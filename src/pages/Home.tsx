@@ -19,6 +19,7 @@ import {
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import type { Article, DictionaryWord } from '../types'
+import { useDailySummary } from '../hooks/useDailySummary'
 import WordPopup from '../components/WordPopup'
 import AdminArticlesTab from './admin/AdminArticlesTab'
 import AdminBookTab from './admin/AdminBookTab'
@@ -97,15 +98,18 @@ const READING_CATS = [
 
 export default function Home() {
   const { user, profile, isAdmin, setViewerMode, signOut } = useAuth()
+  const {
+    goal,
+    learnedToday,
+    dueReviewsCount,
+    streak,
+    doneToday,
+    loading: summaryLoading,
+    refresh: refreshSummary,
+  } = useDailySummary()
 
   const [article, setArticle] = useState<Article | null>(null)
   const [featuredWord, setFeaturedWord] = useState<DictionaryWord | null>(null)
-  const [dailyProgress, setDailyProgress] = useState<{ learned: number; total: number; setNum: number }>({
-    learned: 0,
-    total: profile?.daily_goal || 10,
-    setNum: 1,
-  })
-  const [dueReviewCount, setDueReviewCount] = useState(0)
   const [catCounts, setCatCounts] = useState<Record<string, number>>({})
   const [wotdPopupOpen, setWotdPopupOpen] = useState(false)
   const [wotdContextSentence, setWotdContextSentence] = useState<string | null>(null)
@@ -198,38 +202,6 @@ export default function Home() {
     if (!isAdmin) setShowAdminUploader(false)
   }, [isAdmin])
 
-  const loadDripProgress = useCallback(async () => {
-    if (!user) {
-      setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
-      setDueReviewCount(0)
-      return
-    }
-    const { data } = await supabase
-      .from('user_words')
-      .select('drip_set, is_seen, next_review')
-      .eq('user_id', user.id)
-
-    if (data && data.length > 0) {
-      const dripRows = data.filter(r => r.drip_set != null)
-      if (dripRows.length > 0) {
-        const maxSet = Math.max(...dripRows.map(r => r.drip_set || 1))
-        const inSet = dripRows.filter(r => r.drip_set === maxSet)
-        const learned = inSet.filter(r => r.is_seen).length
-        setDailyProgress({ learned, total: inSet.length, setNum: maxSet })
-      }
-      const today = new Date().toISOString().split('T')[0]
-      const due = data.filter(r => r.next_review && r.next_review <= today).length
-      setDueReviewCount(due)
-    } else {
-      setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
-      setDueReviewCount(0)
-    }
-  }, [user, profile?.daily_goal])
-
-  useEffect(() => {
-    loadDripProgress()
-  }, [loadDripProgress])
-
   const playPronunciation = (text: string) => {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel()
@@ -243,8 +215,8 @@ export default function Home() {
   const countFor = (cat: typeof READING_CATS[0]) =>
     cat.sections.reduce((sum, sec) => sum + (catCounts[sec] || 0), 0)
 
-  const progressPct = dailyProgress.total
-    ? Math.min(100, Math.round((dailyProgress.learned / dailyProgress.total) * 100))
+  const progressPct = !summaryLoading && goal > 0
+    ? Math.min(100, Math.round((learnedToday / goal) * 100))
     : 0
 
   return (
@@ -432,12 +404,18 @@ export default function Home() {
               আজকের শব্দ লক্ষ্য
             </p>
             <div className="mt-2 flex items-baseline gap-0.5">
-              <span className="font-display text-4xl font-extrabold text-[#11231D] tracking-tight">
-                {dailyProgress.learned}
-              </span>
-              <span className="font-display text-lg font-bold text-[#11231D]/70">
-                /{dailyProgress.total}
-              </span>
+              {summaryLoading ? (
+                <span className="inline-block w-16 h-9 rounded-lg bg-[#11231D]/10 animate-pulse" />
+              ) : (
+                <>
+                  <span className="font-display text-4xl font-extrabold text-[#11231D] tracking-tight">
+                    {learnedToday}
+                  </span>
+                  <span className="font-display text-lg font-bold text-[#11231D]/70">
+                    /{goal}
+                  </span>
+                </>
+              )}
             </div>
             <p className="text-[11px] font-medium text-[#11231D]/70 mt-1">
               শব্দ শেখা হয়েছে
@@ -446,28 +424,32 @@ export default function Home() {
             <div className="mt-3.5 h-2 rounded-full bg-[#11231D]/10 overflow-hidden">
               <div
                 className="h-full rounded-full bg-[#08543F] transition-all duration-500"
-                style={{ width: `${Math.max(progressPct, 6)}%` }}
+                style={{ width: `${summaryLoading ? 0 : Math.max(progressPct, 6)}%` }}
               />
             </div>
 
-            <p className="text-[11px] font-semibold text-[#11231D]/75 mt-2">
-              {dailyProgress.total > dailyProgress.learned
-                ? `আর ${dailyProgress.total - dailyProgress.learned}টি শব্দ বাকি · Set #${dailyProgress.setNum}`
-                : `Set #${dailyProgress.setNum} সম্পন্ন!`}
-            </p>
+            {summaryLoading ? (
+              <span className="inline-block w-24 h-3.5 rounded bg-[#11231D]/10 animate-pulse mt-2" />
+            ) : (
+              <p className="text-[11px] font-semibold text-[#11231D]/75 mt-2">
+                {doneToday
+                  ? 'আজকের শব্দ লক্ষ্য সম্পন্ন! ✓'
+                  : `আর ${Math.max(0, goal - learnedToday)}টি শব্দ বাকি`}
+              </p>
+            )}
           </div>
 
           <div className="mt-3 flex flex-col gap-2">
-            {dueReviewCount > 0 && (
+            {!summaryLoading && dueReviewsCount > 0 && (
               <span className="inline-block self-start px-2.5 py-0.5 rounded-full bg-[#11231D]/10 text-[#11231D] text-[10px] font-extrabold">
-                {dueReviewCount}টি রিভিউ বাকি
+                {dueReviewsCount}টি রিভিউ বাকি
               </span>
             )}
             <Link
               to="/daily-words"
               className="w-full py-2.5 px-3 rounded-full bg-[#11231D] hover:bg-[#1a332b] text-white text-xs font-bold text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
             >
-              {dueReviewCount > 0 ? `রিভিউ (${dueReviewCount}টি)` : 'শব্দ শুরু করুন'}
+              {!summaryLoading && dueReviewsCount > 0 ? `রিভিউ (${dueReviewsCount}টি)` : 'শব্দ শুরু করুন'}
             </Link>
           </div>
         </div>
@@ -483,12 +465,21 @@ export default function Home() {
               <Flame size={15} className="text-[#92580A] shrink-0" />
               <p className="text-xs font-bold text-[#11231D]/80">ধারাবাহিকতা</p>
             </div>
-            <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#11231D] mt-1 leading-none">
-              {profile?.streak || 0} দিন
-            </p>
-            <p className="text-[11px] font-semibold text-[#11231D]/70 mt-1.5">
-              {profile?.streak ? 'দারুণ অগ্রগতি!' : 'আজ শুরু করুন!'}
-            </p>
+            {summaryLoading ? (
+              <>
+                <span className="inline-block w-16 h-7 rounded-lg bg-[#11231D]/10 animate-pulse mt-1" />
+                <span className="inline-block w-20 h-3.5 rounded bg-[#11231D]/10 animate-pulse mt-1.5" />
+              </>
+            ) : (
+              <>
+                <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#11231D] mt-1 leading-none">
+                  {streak} দিন
+                </p>
+                <p className="text-[11px] font-semibold text-[#11231D]/70 mt-1.5">
+                  {doneToday ? 'আজ সম্পন্ন ✓' : 'আজকের কাজ বাকি'}
+                </p>
+              </>
+            )}
           </Link>
 
           {/* Word of the Day (Crisp White) */}
@@ -621,7 +612,7 @@ export default function Home() {
         <div className="space-y-2.5">
           {[
             { label: 'আজকের সম্পাদকীয় পড়ুন', sub: "Read today's article", to: '/article/today' },
-            { label: 'নতুন শব্দ শিখুন', sub: `${profile?.daily_goal || 10}টি শব্দ · Daily words`, to: '/daily-words' },
+            { label: 'নতুন শব্দ শিখুন', sub: `${goal}টি শব্দ · Daily words`, to: '/daily-words' },
             { label: 'IELTS ভোকাবুলারি', sub: 'IELTS Academic Word Bank · Daily Target', to: '/ielts' },
             { label: "Barron's 800 High Frequency Word", sub: "GRE / BCS High-Frequency Word Bank · PDF Importer", to: '/barrons-800' },
             { label: 'কুইজ দিন', sub: "Take today's quiz", to: '/quiz' },
@@ -650,7 +641,7 @@ export default function Home() {
         isOpen={wotdPopupOpen}
         onClose={() => setWotdPopupOpen(false)}
         onWordSaved={() => {
-          loadDripProgress()
+          void refreshSummary()
         }}
       />
 

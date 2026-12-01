@@ -17,6 +17,7 @@ import {
   type JoinedDailyWord,
 } from '../../lib/dailyDrip'
 import { reviewWordWithFSRS, isWordLeech } from '../../lib/fsrsScheduler'
+import { useDailySummary } from '../../hooks/useDailySummary'
 
 type DailyTab = 'current' | 'review' | 'learned'
 
@@ -31,6 +32,15 @@ function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
 export default function DailyWords() {
   const { user, profile, loading: authLoading } = useAuth()
   const dailyGoal = profile?.daily_goal || 10
+  const {
+    goal,
+    learnedToday,
+    dueReviewsCount,
+    streak,
+    doneToday,
+    loading: summaryLoading,
+    refresh: refreshSummary,
+  } = useDailySummary()
 
   const [activeTab, setActiveTab] = useState<DailyTab>('current')
   const [loading, setLoading] = useState(true)
@@ -66,6 +76,9 @@ export default function DailyWords() {
       setLearnedWords(state.learnedWords)
       setDueReviewWords(state.dueReviewWords)
       setBankExhausted(state.allBankExhausted)
+      if (state.currentSetWords.length > 0) {
+        void refreshSummary()
+      }
     } catch (err) {
       console.error('Error loading daily words:', err)
     } finally {
@@ -118,6 +131,7 @@ export default function DailyWords() {
         const exists = prev.some(w => w.id === item.id)
         return exists ? prev.map(w => (w.id === item.id ? updated : w)) : [...prev, updated]
       })
+      await refreshSummary()
     } catch (err) {
       console.error('Error marking word learned:', err)
     }
@@ -159,6 +173,7 @@ export default function DailyWords() {
         setCurrentSetNumber(nextNum)
         setCurrentSetWords(nextWords)
         setBankExhausted(false)
+        await refreshSummary()
       }
     } catch (err) {
       console.error('Error unlocking next set:', err)
@@ -221,6 +236,7 @@ export default function DailyWords() {
       if (gotIt) {
         setDueReviewWords(prev => prev.filter(w => w.id !== current.id))
       }
+      await refreshSummary()
 
       if (flashIndex + 1 < flashcardQueue.length) {
         setFlashIndex(flashIndex + 1)
@@ -540,8 +556,20 @@ export default function DailyWords() {
           দৈনিক শব্দভাণ্ডার (Daily Words)
         </h1>
         <p className="text-xs text-slate-600 mt-1">
-          আপনার লক্ষ্য ({dailyGoal}টি শব্দ/সেট): Basic → BCS → Advanced ক্রমে সাজানো। আগের সেট শেষ হলেই পরের সেট আনলক হবে।
+          আপনার লক্ষ্য ({goal}টি শব্দ/সেট): Basic → BCS → Advanced ক্রমে সাজানো। আগের সেট শেষ হলেই পরের সেট আনলক হবে।
         </p>
+        <div className="mt-2.5 flex items-center gap-2 flex-wrap text-[11px] font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-[#FFF5D6] text-[#92580A]">
+            {summaryLoading ? 'ধারাবাহিকতা: —' : `🔥 ${streak} দিন`}
+          </span>
+          <span className="px-2.5 py-1 rounded-full bg-[#E8F5EE] text-[#08543F]">
+            {summaryLoading
+              ? 'অবস্থা: —'
+              : doneToday
+                ? 'আজ সম্পন্ন ✓'
+                : `আজকের লক্ষ্য: ${learnedToday}/${goal}`}
+          </span>
+        </div>
       </div>
 
       {/* 1.5x Backlog Auto-Throttle & Smart Catch-Up Banner */}
@@ -581,11 +609,11 @@ export default function DailyWords() {
           }`}
         >
           <span>রিভিশন</span>
-          {dueReviewWords.length > 0 && (
+          {!summaryLoading && dueReviewsCount > 0 && (
             <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${
               activeTab === 'review' ? 'bg-white text-[#0A5C46]' : 'bg-amber-100 text-amber-900'
             }`}>
-              {dueReviewWords.length}
+              {dueReviewsCount}
             </span>
           )}
         </button>
@@ -616,15 +644,15 @@ export default function DailyWords() {
                     Set {currentSetNumber} অগ্রগতি
                   </span>
                   <span className="text-xs font-bold text-[#0B2A22]">
-                    {currentLearnedCount} / {currentSetWords.length} শেখা হয়েছে
+                    {summaryLoading ? '—' : `${learnedToday} / ${goal} শেখা হয়েছে`}
                   </span>
                 </div>
                 <div className="progress-track">
                   <div
                     className="progress-fill"
                     style={{
-                      width: currentSetWords.length
-                        ? `${(currentLearnedCount / currentSetWords.length) * 100}%`
+                      width: !summaryLoading && goal > 0
+                        ? `${Math.min(100, (learnedToday / goal) * 100)}%`
                         : '0%',
                     }}
                   />
