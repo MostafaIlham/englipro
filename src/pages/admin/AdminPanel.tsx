@@ -1,8 +1,8 @@
 import { useState, useEffect, type ChangeEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Upload, FileSpreadsheet, Calendar, Sparkles,
-  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen
+  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen, Eye
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -121,7 +121,8 @@ function parseWordBankCsv(raw: string): { rows: ParsedCsvWord[]; errors: string[
 }
 
 export default function AdminPanel() {
-  const { user, isAdmin, loading: authLoading } = useAuth()
+  const { user, isRealAdmin, setViewerMode, loading: authLoading } = useAuth()
+  const navigate = useNavigate()
   const [activeTab, setActiveTab] = useState<AdminTab>('csv')
 
   // CSV Import State
@@ -170,14 +171,14 @@ export default function AdminPanel() {
   }
 
   useEffect(() => {
-    if (isAdmin) {
+    if (isRealAdmin) {
       fetchRecentWotds()
     }
-  }, [isAdmin])
+  }, [isRealAdmin])
 
   // Search dictionary words for WOTD picker
   useEffect(() => {
-    if (!isAdmin) return
+    if (!isRealAdmin) return
     const timer = setTimeout(async () => {
       let query = supabase.from('dictionary').select('*').order('word', { ascending: true }).limit(8)
       if (wordSearch.trim()) {
@@ -187,7 +188,7 @@ export default function AdminPanel() {
       if (data) setWordResults(data as DictionaryWord[])
     }, 200)
     return () => clearTimeout(timer)
-  }, [wordSearch, isAdmin])
+  }, [wordSearch, isRealAdmin])
 
   const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -266,7 +267,7 @@ export default function AdminPanel() {
     )
   }
 
-  if (!user || !isAdmin) {
+  if (!user || !isRealAdmin) {
     return (
       <div className="max-w-xl mx-auto px-4 py-10 space-y-5 font-ui">
         <div className="card-plain text-center py-10 space-y-3">
@@ -298,13 +299,26 @@ export default function AdminPanel() {
         <Logo className="h-8 w-auto" />
       </header>
 
-      <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-black text-[#0B2A22]">
-          অ্যাডমিন প্যানেল (Admin)
-        </h1>
-        <p className="text-xs text-slate-600 mt-1">
-          ওয়ার্ড ব্যাংকে CSV ইমপোর্ট করুন এবং প্রতিদিনের "Word of the Day" নির্ধারণ করুন।
-        </p>
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-black text-[#0B2A22]">
+            অ্যাডমিন প্যানেল (Admin)
+          </h1>
+          <p className="text-xs text-slate-600 mt-1">
+            ওয়ার্ড ব্যাংকে CSV ইমপোর্ট করুন এবং প্রতিদিনের "Word of the Day" নির্ধারণ করুন।
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setViewerMode(true)
+            navigate('/')
+          }}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-[#11231D] text-xs font-extrabold shadow-sm transition-colors shrink-0"
+        >
+          <Eye size={14} />
+          <span>Viewer Mode (ইউজার ভিউ)</span>
+        </button>
       </div>
 
       {/* Tabs */}

@@ -1,23 +1,24 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback, type MouseEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { 
-  Search, BookOpen, Newspaper, BookText, 
-  GraduationCap, Calendar, ChevronRight, 
-  Sparkles, Filter, Loader2, ArrowRight
+import {
+  Search, BookOpen, Newspaper, BookText,
+  GraduationCap, Calendar, ChevronRight,
+  Sparkles, Filter, Loader2, ArrowRight,
+  Plus, ChevronUp, Eye, EyeOff, Trash2
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { Article } from '../../types'
 import Logo from '../../components/Logo'
+import AdminArticlesTab from '../admin/AdminArticlesTab'
+import AdminBookTab from '../admin/AdminBookTab'
 
 function upgradeCoverUrl(url?: string | null): string | undefined {
   if (!url) return undefined
   if (url.includes('ichef.bbci.co.uk')) {
     return url.replace(/\/(240|320|400|480)\//, '/976/')
   }
-  if (url.includes('i.guim.co.uk')) {
-    return url.replace(/([?&])width=\d+/, '$1width=900')
-  }
+  // Keep i.guim.co.uk URLs untouched because they carry a signed `s=` query param
   return url
 }
 
@@ -66,7 +67,7 @@ function LevelBadge({ level }: { level?: string | null }) {
 
 export default function ReadingPortal() {
   const [searchParams] = useSearchParams()
-  const { user } = useAuth()
+  const { user, isAdmin, setViewerMode } = useAuth()
   const initialCat = (searchParams.get('category') as CategoryFilter) || 'all'
 
   const [articles, setArticles] = useState<Article[]>([])
@@ -78,12 +79,26 @@ export default function ReadingPortal() {
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedMonth, setSelectedMonth] = useState<string>('all')
 
+  // Inline Admin uploader state
+  const [showAdminUploader, setShowAdminUploader] = useState(false)
+  const [adminUploadMode, setAdminUploadMode] = useState<'article' | 'book'>(
+    initialCat === 'story' ? 'book' : 'article'
+  )
+
   useEffect(() => {
     const cat = searchParams.get('category') as CategoryFilter
     if (cat && ['all', 'newspaper', 'story', 'journal', 'passage'].includes(cat)) {
       setActiveCategory(cat)
     }
   }, [searchParams])
+
+  useEffect(() => {
+    setAdminUploadMode(activeCategory === 'story' ? 'book' : 'article')
+  }, [activeCategory])
+
+  useEffect(() => {
+    if (!isAdmin) setShowAdminUploader(false)
+  }, [isAdmin])
 
   useEffect(() => {
     if (!user) {
@@ -106,30 +121,51 @@ export default function ReadingPortal() {
       })
   }, [user])
 
-  useEffect(() => {
-    async function fetchPortalContent() {
-      try {
-        const { data } = await supabase
-          .from('articles')
-          .select('*')
-          .eq('is_published', true)
-          .order('published_at', { ascending: false })
-          .order('created_at', { ascending: false })
+  const fetchPortalContent = useCallback(async () => {
+    try {
+      let query = supabase
+        .from('articles')
+        .select('*')
+        .order('published_at', { ascending: false })
+        .order('created_at', { ascending: false })
 
-        if (data) setArticles(data as Article[])
-      } catch (err) {
-        console.error('Error fetching reading portal articles:', err)
-      } finally {
-        setLoading(false)
+      if (!isAdmin) {
+        query = query.eq('is_published', true)
       }
-    }
 
+      const { data } = await query
+      if (data) setArticles(data as Article[])
+    } catch (err) {
+      console.error('Error fetching reading portal articles:', err)
+    } finally {
+      setLoading(false)
+    }
+  }, [isAdmin])
+
+  useEffect(() => {
     fetchPortalContent()
-  }, [])
+  }, [fetchPortalContent])
+
+  const handleTogglePublish = async (e: MouseEvent, art: Article) => {
+    e.preventDefault()
+    e.stopPropagation()
+    await supabase
+      .from('articles')
+      .update({ is_published: !art.is_published })
+      .eq('id', art.id)
+    fetchPortalContent()
+  }
+
+  const handleDeleteArticle = async (e: MouseEvent, art: Article) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!window.confirm(`"${art.title}" স্থায়ীভাবে মুছে ফেলতে চান?`)) return
+    await supabase.from('articles').delete().eq('id', art.id)
+    fetchPortalContent()
+  }
 
   // Filter articles based on active category, search, and month
   const filteredArticles = articles.filter(art => {
-    // 1. Category filter
     if (activeCategory !== 'all') {
       const sec = art.section?.toLowerCase() || 'newspaper'
       if (activeCategory === 'newspaper' && (sec === 'newspaper' || sec === 'editorial' || sec === 'front_page')) {
@@ -139,7 +175,6 @@ export default function ReadingPortal() {
       }
     }
 
-    // 2. Search query filter
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase()
       const matchTitle = art.title.toLowerCase().includes(q)
@@ -149,7 +184,6 @@ export default function ReadingPortal() {
       if (!matchTitle && !matchSub && !matchBody && !matchAuthor) return false
     }
 
-    // 3. Month filter
     if (selectedMonth !== 'all') {
       const artMonth = new Date(art.published_at).getMonth()
       const currentMonth = new Date().getMonth()
@@ -163,8 +197,8 @@ export default function ReadingPortal() {
     return true
   })
 
-  // Featured article (first one)
-  const featured = articles[0]
+  // Featured article (prefer first published item so drafts don't hijack hero)
+  const featured = articles.find(a => a.is_published) || articles[0]
 
   const coverageMap = useMemo(() => {
     const m: Record<string, { matchPct: number; newCount: number }> = {}
@@ -195,9 +229,8 @@ export default function ReadingPortal() {
         seenBooks.add(art.source)
 
         const group = bookGroups.get(art.source) || [art]
-        // Sort ascending by published_at so Chapter 1 is first
         const sorted = [...group].sort((a, b) => a.published_at.localeCompare(b.published_at))
-        let target = sorted[0]
+        const target = sorted[0]
         let resumeChapterId: string | undefined
         let resumeIndex: number | undefined
 
@@ -228,12 +261,22 @@ export default function ReadingPortal() {
     <div className="max-w-2xl mx-auto px-4 pt-5 pb-28 animate-fade-in font-ui space-y-6">
 
       {/* ── Top Header ──────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between pb-2 border-b border-slate-200">
+      <header className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200">
         <Logo className="h-9 w-auto" />
         <div className="flex items-center gap-2">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setViewerMode(true)}
+              className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 flex items-center gap-1 transition-colors"
+            >
+              <Eye size={12} />
+              <span>Viewer</span>
+            </button>
+          )}
           <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#ECFDF5] text-[#0A5C46] border border-[#A7F3D0] flex items-center gap-1.5 shadow-sm">
             <BookOpen size={13} className="text-[#0A5C46]" />
-            <span>পঠন সংগ্রহশালা ও লাইব্রেরি</span>
+            <span>পঠন সংগ্রহশালা</span>
           </span>
         </div>
       </header>
@@ -292,6 +335,72 @@ export default function ReadingPortal() {
             )
           })}
         </div>
+
+        {/* ── Inline Admin Uploader (Matching Current Category) ─────────── */}
+        {isAdmin && (
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setShowAdminUploader(v => !v)}
+              className="w-full py-3 px-4 rounded-2xl bg-[#EEF8D6] hover:bg-[#DCF69A] border border-[#C6F36B] text-[#11231D] text-xs font-extrabold flex items-center justify-between transition-colors shadow-sm"
+            >
+              <span className="flex items-center gap-2">
+                <span className="w-6 h-6 rounded-full bg-[#08543F] text-white flex items-center justify-center">
+                  {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
+                </span>
+                <span>
+                  {activeCategory === 'story'
+                    ? 'নতুন বই / গল্প আপলোড করুন (Admin)'
+                    : 'এই বিভাগে নতুন কনটেন্ট যোগ করুন (Admin)'}
+                </span>
+              </span>
+              <span className="text-[11px] font-bold text-[#08543F]">
+                {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
+              </span>
+            </button>
+
+            {showAdminUploader && (
+              <div className="space-y-3 animate-fade-in">
+                <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#EAE6DC] text-xs font-bold shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => setAdminUploadMode('article')}
+                    className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                      adminUploadMode === 'article'
+                        ? 'bg-[#08543F] text-white'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Newspaper size={14} />
+                    <span>আর্টিকেল / পত্রিকা</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminUploadMode('book')}
+                    className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                      adminUploadMode === 'book'
+                        ? 'bg-[#08543F] text-white'
+                        : 'text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <BookOpen size={14} />
+                    <span>বই (.pdf)</span>
+                  </button>
+                </div>
+
+                {adminUploadMode === 'book' ? (
+                  <AdminBookTab onPublished={fetchPortalContent} />
+                ) : (
+                  <AdminArticlesTab
+                    compact
+                    defaultSection={activeCategory === 'all' ? 'newspaper' : activeCategory}
+                    onPublished={fetchPortalContent}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Secondary filters row (Month filter & count) */}
         <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
@@ -377,8 +486,7 @@ export default function ReadingPortal() {
             const sec = art.section?.toLowerCase() || 'newspaper'
             const isMultiChapterBook = sec === 'story' && chapterCount > 1 && Boolean(art.source)
             const targetId = resumeChapterId || art.id
-            
-            // Tag styling per segment
+
             const tagInfo = {
               newspaper: { label: 'পত্রিকা ও সম্পাদকীয়', bg: 'bg-[#F0FAF5]', text: 'text-[#0A5C46]', border: 'border-[#A7F3D0]' },
               editorial: { label: 'পত্রিকা ও সম্পাদকীয়', bg: 'bg-[#F0FAF5]', text: 'text-[#0A5C46]', border: 'border-[#A7F3D0]' },
@@ -399,6 +507,11 @@ export default function ReadingPortal() {
                       {tagInfo.label}
                     </span>
                     <LevelBadge level={art.level} />
+                    {isAdmin && !art.is_published && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                        Draft
+                      </span>
+                    )}
                     {isMultiChapterBook && (
                       <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#08543F] text-white">
                         {chapterCount}টি অধ্যায়
@@ -430,6 +543,11 @@ export default function ReadingPortal() {
                     <img
                       src={upgradeCoverUrl(art.cover_image)}
                       alt={art.title}
+                      referrerPolicy="no-referrer"
+                      onError={e => {
+                        const parent = e.currentTarget.parentElement
+                        if (parent) parent.style.display = 'none'
+                      }}
                       className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
                       loading="lazy"
                     />
@@ -446,15 +564,42 @@ export default function ReadingPortal() {
                   {art.body_md}
                 </p>
 
-                <div className="flex items-center justify-between mt-4 pt-3.5 border-t border-slate-100 text-xs text-slate-500">
-                  <span className="font-medium text-slate-600 truncate max-w-[200px]">
+                <div className="flex items-center justify-between gap-2 mt-4 pt-3.5 border-t border-slate-100 text-xs text-slate-500">
+                  <span className="font-medium text-slate-600 truncate max-w-[180px]">
                     {art.source || art.author || 'Academic Desk'}
                   </span>
 
-                  <span className="text-[#0A5C46] font-bold flex items-center gap-1 group-hover:translate-x-1 transition-transform shrink-0">
-                    <span>পড়ুন</span>
-                    <ChevronRight size={15} />
-                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isAdmin && !isMultiChapterBook && (
+                      <div className="flex items-center gap-1.5 mr-1">
+                        <button
+                          type="button"
+                          onClick={e => handleTogglePublish(e, art)}
+                          title={art.is_published ? 'Unpublish (Draft করুন)' : 'Publish করুন'}
+                          className={`p-1.5 rounded-lg border transition-colors ${
+                            art.is_published
+                              ? 'bg-emerald-50 border-emerald-200 text-[#0A5C46] hover:bg-emerald-100'
+                              : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          {art.is_published ? <Eye size={13} /> : <EyeOff size={13} />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={e => handleDeleteArticle(e, art)}
+                          title="মুছে ফেলুন"
+                          className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
+
+                    <span className="text-[#0A5C46] font-bold flex items-center gap-1 group-hover:translate-x-1 transition-transform">
+                      <span>পড়ুন</span>
+                      <ChevronRight size={15} />
+                    </span>
+                  </div>
                 </div>
               </Link>
             )

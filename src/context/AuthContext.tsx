@@ -3,11 +3,17 @@ import type { User, Session } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import type { Profile } from '../types'
 
+const VIEWER_MODE_KEY = 'englipro_viewer_mode'
+
 interface AuthContextType {
   user: User | null
   profile: Profile | null
   session: Session | null
   isAdmin: boolean
+  isRealAdmin: boolean
+  viewerMode: boolean
+  setViewerMode: (val: boolean) => void
+  toggleViewerMode: () => void
   loading: boolean
   signInWithGoogle: () => Promise<{ error: Error | null }>
   signInWithEmail: (email: string, password: string) => Promise<{ error: Error | null }>
@@ -22,12 +28,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
-  const [isAdmin, setIsAdmin] = useState(false)
+  const [isRealAdmin, setIsRealAdmin] = useState(false)
+  const [viewerMode, setViewerModeState] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(VIEWER_MODE_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
   const [loading, setLoading] = useState(true)
+
+  const setViewerMode = (val: boolean) => {
+    setViewerModeState(val)
+    try {
+      if (val) sessionStorage.setItem(VIEWER_MODE_KEY, 'true')
+      else sessionStorage.removeItem(VIEWER_MODE_KEY)
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  const toggleViewerMode = () => setViewerMode(!viewerMode)
 
   const fetchProfileAndRole = async (userId: string) => {
     try {
-      // 1. Fetch profile
       const { data: prof } = await supabase
         .from('profiles')
         .select('*')
@@ -35,20 +59,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .single()
       if (prof) setProfile(prof as Profile)
 
-      // 2. Check admin status securely
       const { data: adminRow } = await supabase
         .from('admin_users')
         .select('user_id')
         .eq('user_id', userId)
         .maybeSingle()
-      setIsAdmin(!!adminRow)
+      setIsRealAdmin(!!adminRow)
     } catch (err) {
       console.error('Error fetching user profile:', err)
     }
   }
 
   useEffect(() => {
-    // Check initial session
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session)
       setUser(session?.user ?? null)
@@ -58,7 +80,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false)
     })
 
-    // Listen to auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session)
       setUser(session?.user ?? null)
@@ -66,7 +87,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         fetchProfileAndRole(session.user.id)
       } else {
         setProfile(null)
-        setIsAdmin(false)
+        setIsRealAdmin(false)
+        setViewerMode(false)
       }
       setLoading(false)
     })
@@ -121,7 +143,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
     setSession(null)
     setProfile(null)
-    setIsAdmin(false)
+    setIsRealAdmin(false)
+    setViewerMode(false)
   }
 
   const refreshProfile = async () => {
@@ -130,6 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  const isAdmin = isRealAdmin && !viewerMode
+
   return (
     <AuthContext.Provider
       value={{
@@ -137,6 +162,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         profile,
         session,
         isAdmin,
+        isRealAdmin,
+        viewerMode,
+        setViewerMode,
+        toggleViewerMode,
         loading,
         signInWithGoogle,
         signInWithEmail,

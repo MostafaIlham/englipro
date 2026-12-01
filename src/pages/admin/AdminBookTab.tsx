@@ -327,7 +327,11 @@ function processBookInput(
   }
 }
 
-export default function AdminBookTab() {
+interface AdminBookTabProps {
+  onPublished?: () => void
+}
+
+export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
   const { user } = useAuth()
 
   const [bookTitle, setBookTitle] = useState('')
@@ -571,6 +575,7 @@ export default function AdminBookTab() {
       setRawText('')
       setChapterImages({})
       setExcludedIndices(new Set())
+      onPublished?.()
     } catch (err: any) {
       setResultMsg({
         type: 'err',

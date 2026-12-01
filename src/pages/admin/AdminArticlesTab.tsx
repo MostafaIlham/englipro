@@ -28,7 +28,17 @@ interface SentencePair {
   bangla: string
 }
 
-export default function AdminArticlesTab() {
+interface AdminArticlesTabProps {
+  defaultSection?: 'newspaper' | 'story' | 'journal' | 'passage'
+  onPublished?: () => void
+  compact?: boolean
+}
+
+export default function AdminArticlesTab({
+  defaultSection,
+  onPublished,
+  compact = false,
+}: AdminArticlesTabProps = {}) {
   const { user } = useAuth()
 
   // Existing articles
@@ -51,7 +61,9 @@ export default function AdminArticlesTab() {
   const [author, setAuthor] = useState('Academic Feature Desk')
   const [coverImage, setCoverImage] = useState('')
   const [publishedAt, setPublishedAt] = useState(() => new Date().toISOString().split('T')[0])
-  const [section, setSection] = useState<'newspaper' | 'story' | 'journal' | 'passage'>('newspaper')
+  const [section, setSection] = useState<'newspaper' | 'story' | 'journal' | 'passage'>(
+    defaultSection || 'newspaper'
+  )
   const [level, setLevel] = useState<'easy' | 'bcs' | 'advanced'>('bcs')
   const [readMinutes, setReadMinutes] = useState(4)
   const [bodyMd, setBodyMd] = useState('')
@@ -85,8 +97,12 @@ export default function AdminArticlesTab() {
   }
 
   useEffect(() => {
-    fetchArticles()
-  }, [])
+    if (defaultSection) setSection(defaultSection)
+  }, [defaultSection])
+
+  useEffect(() => {
+    if (!compact) fetchArticles()
+  }, [compact])
 
   const handleImageSelect = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -304,7 +320,8 @@ export default function AdminArticlesTab() {
       setAiImagePreview(null)
       setAiImageBase64(null)
       setAiRawText('')
-      fetchArticles()
+      if (!compact) fetchArticles()
+      onPublished?.()
     } catch (err: any) {
       console.error('Error publishing article:', err)
       setSaveMsg({ ok: false, msg: err?.message || 'আর্টিকেল সেভ করা যায়নি।' })
@@ -898,6 +915,7 @@ export default function AdminArticlesTab() {
       </form>
 
       {/* ── 3. Existing Articles List ──────────────────────────────────── */}
+      {!compact && (
       <div className="card-plain space-y-3">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
@@ -976,6 +994,7 @@ export default function AdminArticlesTab() {
           </div>
         )}
       </div>
+      )}
     </div>
   )
 }

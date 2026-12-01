@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ChevronRight,
@@ -11,10 +11,15 @@ import {
   GraduationCap,
   BookText,
   Circle,
+  Eye,
+  Plus,
+  ChevronUp,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import type { Article, DictionaryWord } from '../types'
+import AdminArticlesTab from './admin/AdminArticlesTab'
+import AdminBookTab from './admin/AdminBookTab'
 
 const TODAY = new Date().toLocaleDateString('en-GB', {
   day: 'numeric',
@@ -89,7 +94,7 @@ const READING_CATS = [
 ]
 
 export default function Home() {
-  const { user, profile, isAdmin, signOut } = useAuth()
+  const { user, profile, isAdmin, setViewerMode, signOut } = useAuth()
 
   const [article, setArticle] = useState<Article | null>(null)
   const [featuredWord, setFeaturedWord] = useState<DictionaryWord | null>(null)
@@ -101,69 +106,78 @@ export default function Home() {
   const [dueReviewCount, setDueReviewCount] = useState(0)
   const [catCounts, setCatCounts] = useState<Record<string, number>>({})
 
-  useEffect(() => {
-    async function loadData() {
-      try {
-        const { data: artData } = await supabase
-          .from('articles')
-          .select('*')
-          .eq('is_published', true)
-          .neq('section', 'story')
-          .order('published_at', { ascending: false })
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle()
-        if (artData) setArticle(artData as Article)
+  // Inline Admin Quick-Add state
+  const [showAdminUploader, setShowAdminUploader] = useState(false)
+  const [adminUploadMode, setAdminUploadMode] = useState<'article' | 'book'>('article')
 
-        const todayStr = new Date().toISOString().split('T')[0]
-        const { data: wotdToday } = await supabase
+  const loadHomeData = useCallback(async () => {
+    try {
+      const { data: artData } = await supabase
+        .from('articles')
+        .select('*')
+        .eq('is_published', true)
+        .neq('section', 'story')
+        .order('published_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (artData) setArticle(artData as Article)
+
+      const todayStr = new Date().toISOString().split('T')[0]
+      const { data: wotdToday } = await supabase
+        .from('word_of_the_day')
+        .select('note, word:dictionary(*)')
+        .eq('wotd_date', todayStr)
+        .maybeSingle()
+
+      let wotdRow: any = wotdToday
+      if (!wotdRow) {
+        const { data: wotdLatest } = await supabase
           .from('word_of_the_day')
           .select('note, word:dictionary(*)')
-          .eq('wotd_date', todayStr)
+          .order('wotd_date', { ascending: false })
+          .limit(1)
           .maybeSingle()
-
-        let wotdRow: any = wotdToday
-        if (!wotdRow) {
-          const { data: wotdLatest } = await supabase
-            .from('word_of_the_day')
-            .select('note, word:dictionary(*)')
-            .order('wotd_date', { ascending: false })
-            .limit(1)
-            .maybeSingle()
-          wotdRow = wotdLatest
-        }
-
-        if (wotdRow?.word) {
-          const w = Array.isArray(wotdRow.word) ? wotdRow.word[0] : wotdRow.word
-          if (w) setFeaturedWord(w as DictionaryWord)
-        } else {
-          const { data: dictData } = await supabase
-            .from('dictionary')
-            .select('*')
-            .limit(1)
-            .maybeSingle()
-          if (dictData) setFeaturedWord(dictData as DictionaryWord)
-        }
-
-        const { data: allArts } = await supabase
-          .from('articles')
-          .select('section')
-          .eq('is_published', true)
-
-        if (allArts) {
-          const counts: Record<string, number> = {}
-          allArts.forEach(a => {
-            const sec = a.section?.toLowerCase() || 'newspaper'
-            counts[sec] = (counts[sec] || 0) + 1
-          })
-          setCatCounts(counts)
-        }
-      } catch (err) {
-        console.error('Error fetching live data:', err)
+        wotdRow = wotdLatest
       }
+
+      if (wotdRow?.word) {
+        const w = Array.isArray(wotdRow.word) ? wotdRow.word[0] : wotdRow.word
+        if (w) setFeaturedWord(w as DictionaryWord)
+      } else {
+        const { data: dictData } = await supabase
+          .from('dictionary')
+          .select('*')
+          .limit(1)
+          .maybeSingle()
+        if (dictData) setFeaturedWord(dictData as DictionaryWord)
+      }
+
+      const { data: allArts } = await supabase
+        .from('articles')
+        .select('section')
+        .eq('is_published', true)
+
+      if (allArts) {
+        const counts: Record<string, number> = {}
+        allArts.forEach(a => {
+          const sec = a.section?.toLowerCase() || 'newspaper'
+          counts[sec] = (counts[sec] || 0) + 1
+        })
+        setCatCounts(counts)
+      }
+    } catch (err) {
+      console.error('Error fetching live data:', err)
     }
-    loadData()
   }, [])
+
+  useEffect(() => {
+    loadHomeData()
+  }, [loadHomeData])
+
+  useEffect(() => {
+    if (!isAdmin) setShowAdminUploader(false)
+  }, [isAdmin])
 
   useEffect(() => {
     if (!user) {
@@ -217,8 +231,8 @@ export default function Home() {
     <div className="max-w-lg mx-auto px-4 pt-4 pb-28 space-y-5 animate-fade-in">
 
       {/* ── Top Header ─────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between">
-        <Link to="/" className="flex items-center gap-2.5">
+      <header className="flex items-center justify-between gap-2">
+        <Link to="/" className="flex items-center gap-2.5 shrink-0">
           <div className="w-9 h-9 rounded-xl bg-[#08543F] text-white flex items-center justify-center font-display font-extrabold text-lg shadow-sm">
             E
           </div>
@@ -227,20 +241,31 @@ export default function Home() {
           </span>
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {isAdmin && (
-            <Link
-              to="/admin"
-              className="text-[11px] font-bold px-2.5 py-1.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors"
-            >
-              Admin
-            </Link>
+            <div className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 p-0.5">
+              <Link
+                to="/admin"
+                className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#08543F] text-white transition-colors"
+              >
+                Admin
+              </Link>
+              <button
+                type="button"
+                onClick={() => setViewerMode(true)}
+                title="সাধারণ ইউজার ভিউ দেখুন"
+                className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-full text-amber-900 hover:bg-amber-100 transition-colors"
+              >
+                <Eye size={12} />
+                <span>Viewer</span>
+              </button>
+            </div>
           )}
           {user ? (
             <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold px-3 py-1.5 rounded-full bg-white text-[#08543F] border border-[#EAE6DC] flex items-center gap-1.5 shadow-sm">
+              <span className="text-xs font-bold px-2.5 py-1.5 rounded-full bg-white text-[#08543F] border border-[#EAE6DC] flex items-center gap-1.5 shadow-sm">
                 <User size={13} className="text-[#08543F]" />
-                <span className="max-w-[90px] truncate">
+                <span className="max-w-[72px] truncate">
                   {profile?.display_name || user.email?.split('@')[0]}
                 </span>
               </span>
@@ -265,11 +290,69 @@ export default function Home() {
       </header>
 
       {/* ── Page Greeting ──────────────────────────────────────────────── */}
-      <div className="pt-1">
+      <div className="pt-1 flex items-center justify-between gap-2">
         <h1 className="font-display text-[26px] sm:text-3xl font-extrabold text-[#11231D] tracking-tight leading-tight">
           আজ কী পড়বেন?
         </h1>
       </div>
+
+      {/* ── Inline Admin Quick-Add Bar (Hidden in Viewer Mode) ────────── */}
+      {isAdmin && (
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={() => setShowAdminUploader(v => !v)}
+            className="w-full py-3 px-4 rounded-2xl bg-[#EEF8D6] hover:bg-[#DCF69A] border border-[#C6F36B] text-[#11231D] text-xs font-extrabold flex items-center justify-between transition-colors shadow-sm"
+          >
+            <span className="flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-[#08543F] text-white flex items-center justify-center">
+                {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
+              </span>
+              <span>নতুন পত্রিকা, গল্পের বই বা প্যাসেজ যোগ করুন (Admin)</span>
+            </span>
+            <span className="text-[11px] font-bold text-[#08543F]">
+              {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
+            </span>
+          </button>
+
+          {showAdminUploader && (
+            <div className="space-y-3 animate-fade-in">
+              <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#EAE6DC] text-xs font-bold shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setAdminUploadMode('article')}
+                  className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                    adminUploadMode === 'article'
+                      ? 'bg-[#08543F] text-white'
+                      : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Newspaper size={14} />
+                  <span>পত্রিকা / আর্টিকেল</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminUploadMode('book')}
+                  className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                    adminUploadMode === 'book'
+                      ? 'bg-[#08543F] text-white'
+                      : 'text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <BookOpen size={14} />
+                  <span>গল্পের বই (.pdf)</span>
+                </button>
+              </div>
+
+              {adminUploadMode === 'article' ? (
+                <AdminArticlesTab compact onPublished={loadHomeData} />
+              ) : (
+                <AdminBookTab onPublished={loadHomeData} />
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ── Hero Editorial Card (Deep Emerald) ─────────────────────────── */}
       <div className="group bg-[#08543F] rounded-[28px] p-5 sm:p-6 text-white shadow-[0_14px_34px_rgba(8,84,63,0.22)] relative overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_20px_44px_rgba(8,84,63,0.3)]">
@@ -418,7 +501,7 @@ export default function Home() {
             const Icon = cat.icon
             const count = countFor(cat)
 
-            if (count === 0) {
+            if (count === 0 && !isAdmin) {
               return (
                 <div key={cat.id} className="flex items-center gap-3.5 px-5 py-3.5 opacity-55">
                   <div className={`w-10 h-10 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0`}>
@@ -451,9 +534,15 @@ export default function Home() {
                   <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{cat.desc}</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-[11px] font-bold text-[#08543F] bg-[#E8F5EE] rounded-full px-2.5 py-1 whitespace-nowrap">
-                    {count}টি
-                  </span>
+                  {count === 0 ? (
+                    <span className="text-[11px] font-bold text-[#11231D] bg-[#DCF69A] rounded-full px-2.5 py-1 whitespace-nowrap">
+                      + যোগ করুন
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold text-[#08543F] bg-[#E8F5EE] rounded-full px-2.5 py-1 whitespace-nowrap">
+                      {count}টি
+                    </span>
+                  )}
                   <ChevronRight size={15} className="text-slate-400 group-hover:text-[#08543F] group-hover:translate-x-0.5 transition-all" />
                 </div>
               </Link>
