@@ -6,8 +6,41 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
-import { cleanArticleText } from '../../lib/cleanArticleText'
 import type { Article } from '../../types'
+
+interface LiveNewsArticle {
+  id: string
+  title: string
+  summary: string
+  byline: string
+  thumbnail: string
+  sourceName: string
+  sourceUrl: string
+  publishedAt: string
+  wordCount: number
+  content: string
+}
+
+const GUARDIAN_SECTIONS = [
+  { id: 'world', label: 'Guardian World' },
+  { id: 'commentisfree', label: 'Editorial / Opinion' },
+  { id: 'business', label: 'Business' },
+  { id: 'technology|science', label: 'Tech & Science' },
+] as const
+
+const QUICK_NEWS_CHIPS = ['Bangladesh', 'Economy', 'AI', 'Climate'] as const
+
+function formatDhakaDisplayDate(iso: string): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Dhaka',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(d)
+}
 
 interface ExtractedWord {
   word: string
@@ -70,12 +103,13 @@ export default function AdminArticlesTab({
   const [banglaBody, setBanglaBody] = useState('')
   const [isPublished, setIsPublished] = useState(true)
 
-  // Live News Fetcher (The Guardian Open API)
+  // Live News Fetcher (The Guardian Open Platform API)
   const [newsSection, setNewsSection] = useState('world')
   const [newsQuery, setNewsQuery] = useState('')
   const [newsLoading, setNewsLoading] = useState(false)
-  const [newsResults, setNewsResults] = useState<any[]>([])
+  const [newsResults, setNewsResults] = useState<LiveNewsArticle[]>([])
   const [newsError, setNewsError] = useState<string | null>(null)
+  const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(new Set())
 
   // AI-extracted extras for review before saving
   const [sentences, setSentences] = useState<SentencePair[]>([])
@@ -330,178 +364,78 @@ export default function AdminArticlesTab({
     }
   }
 
-  const RSS_FEEDS: Record<string, { label: string; source: string; url: string }> = {
-    bangladesh: {
-      label: 'Daily Star (BD)',
-      source: 'The Daily Star',
-      url: 'https://www.thedailystar.net/frontpage/rss.xml',
-    },
-    world: {
-      label: 'BBC World',
-      source: 'BBC News',
-      url: 'https://feeds.bbci.co.uk/news/world/rss.xml',
-    },
-    business: {
-      label: 'BBC Business',
-      source: 'BBC Business',
-      url: 'https://feeds.bbci.co.uk/news/business/rss.xml',
-    },
-    technology: {
-      label: 'BBC Tech',
-      source: 'BBC Technology',
-      url: 'https://feeds.bbci.co.uk/news/technology/rss.xml',
-    },
-    environment: {
-      label: 'BBC Science',
-      source: 'BBC Science & Environment',
-      url: 'https://feeds.bbci.co.uk/news/science_and_environment/rss.xml',
-    },
-    guardian: {
-      label: 'The Guardian',
-      source: 'The Guardian',
-      url: 'https://www.theguardian.com/world/rss',
-    },
-  }
-
-  const handleFetchGuardianNews = async () => {
+  const handleFetchGuardianNews = async (overrideQuery?: string) => {
+    const effectiveQuery = (typeof overrideQuery === 'string' ? overrideQuery : newsQuery).trim()
     setNewsLoading(true)
     setNewsError(null)
+    setBrokenThumbs(new Set())
+
     try {
-      // If The Guardian is selected, try server-side full-article API first
-      if (newsSection === 'guardian') {
-        try {
-          const { data, error } = await supabase.functions.invoke('ai-import-article', {
-            body: {
-              mode: 'guardian',
-              section: 'all',
-              q: newsQuery.trim() || undefined,
-            },
-          })
-          if (!error && Array.isArray(data?.results) && data.results.length > 0) {
-            const fullItems = data.results.map((r: any) => ({
-              ...r,
-              sourceName: 'The Guardian',
-            }))
-            setNewsResults(fullItems)
-            return
-          }
-        } catch {
-          // fall back to RSS below
+      const { data, error } = await supabase.functions.invoke('fetch-live-news', {
+        body: {
+          section: newsSection,
+          query: effectiveQuery || undefined,
+        },
+      })
+
+      if (error) {
+        const status = (error as { context?: { status?: number } }).context?.status
+        if (status === 401 || status === 403) {
+          setNewsResults([])
+          setNewsError('API কী-তে সমস্যা হয়েছে। সেটিংস যাচাই করুন।')
+          return
         }
+        if (status === 429) {
+          setNewsResults([])
+          setNewsError('আজকের নিউজ ফেচ লিমিট শেষ হয়েছে। পরে আবার চেষ্টা করুন।')
+          return
+        }
+        setNewsResults([])
+        setNewsError('এই মুহূর্তে নিউজ লোড করা যায়নি। একটু পর আবার চেষ্টা করুন।')
+        return
       }
 
-      const feed = RSS_FEEDS[newsSection] || RSS_FEEDS.world
-      const apiUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed.url)}`
-      const resp = await fetch(apiUrl)
-      if (!resp.ok) throw new Error('নিউজ ফিড লোড করা যায়নি।')
-      const json = await resp.json()
-      if (json.status !== 'ok' || !Array.isArray(json.items)) {
-        throw new Error(json.message || 'নিউজ পাওয়া যায়নি।')
+      if (!Array.isArray(data)) {
+        setNewsResults([])
+        setNewsError('এই মুহূর্তে নিউজ লোড করা যায়নি। একটু পর আবার চেষ্টা করুন।')
+        return
       }
 
-      const q = newsQuery.trim().toLowerCase()
-      const mapped = json.items
-        .map((it: any, idx: number) => {
-          const cleanDesc = cleanArticleText(it.description || it.content || '')
-          const thumb =
-            it.thumbnail ||
-            it.enclosure?.link ||
-            (it.content?.match(/<img[^>]+src="([^"]+)"/)?.[1] || '')
-          return {
-            id: it.guid || it.link || String(idx),
-            link: it.link || '',
-            webTitle: it.title || '',
-            webPublicationDate: it.pubDate || '',
-            sourceName: feed.source,
-            fields: {
-              headline: it.title || '',
-              trailText: cleanDesc.slice(0, 140),
-              bodyText: cleanDesc,
-              thumbnail: thumb,
-              byline: it.author || `${feed.source} Desk`,
-            },
-          }
-        })
-        .filter((it: any) => {
-          if (!q) return true
-          return (
-            it.webTitle.toLowerCase().includes(q) ||
-            it.fields.bodyText.toLowerCase().includes(q)
-          )
-        })
-        .slice(0, 8)
+      const items = (data as LiveNewsArticle[]).slice(0, 6)
+      setNewsResults(items)
 
-      setNewsResults(mapped)
-      if (mapped.length === 0) {
-        setNewsError('এই সার্চ শব্দ দিয়ে কোনো নিউজ পাওয়া যায়নি। সার্চ বক্স খালি রেখে আবার চেষ্টা করুন।')
+      if (items.length === 0) {
+        setNewsError(
+          effectiveQuery.length > 0
+            ? 'এই সার্চ শব্দ দিয়ে কোনো পূর্ণাঙ্গ খবর পাওয়া যায়নি। ইংরেজি শব্দ দিয়ে চেষ্টা করুন।'
+            : 'এই মুহূর্তে নিউজ লোড করা যায়নি। একটু পর আবার চেষ্টা করুন।'
+        )
       }
-    } catch (err: any) {
-      setNewsError(err?.message || 'লাইভ নিউজ লোড করতে সমস্যা হয়েছে।')
+    } catch {
+      setNewsResults([])
+      setNewsError('এই মুহূর্তে নিউজ লোড করা যায়নি। একটু পর আবার চেষ্টা করুন।')
     } finally {
       setNewsLoading(false)
     }
   }
 
-  const handleLoadNewsIntoEditor = async (item: any) => {
-    const f = item.fields || {}
-    const cleanSubtitle = (f.trailText || '').replace(/<[^>]+>/g, '').trim()
-    let rawBody = cleanArticleText(f.bodyText || '')
-    let resolvedCover = f.thumbnail || ''
-
-    // If RSS only returned a short/truncated summary ("Continue reading...") and we have a link, fetch full paragraphs + HD og:image
-    if ((rawBody.length < 1000 || /continue reading/i.test(rawBody)) && item.link) {
-      setNewsLoading(true)
-      try {
-        const { data, error } = await supabase.functions.invoke('ai-import-article', {
-          body: { mode: 'extract_url', url: item.link },
-        })
-        if (!error && data?.bodyText && data.bodyText.length > rawBody.length) {
-          rawBody = cleanArticleText(data.bodyText)
-        }
-        if (!error && data?.coverImage) {
-          resolvedCover = data.coverImage
-        }
-      } catch {
-        // keep RSS summary if extraction fails
-      } finally {
-        setNewsLoading(false)
-      }
-    }
-    rawBody = rawBody.replace(/\s*Continue reading\s*\.{0,3}\s*$/i, '').trim()
-
-    let formattedBody = rawBody
-    if (rawBody && !rawBody.includes('\n\n')) {
-      const sents = rawBody
-        .split(/(?<=[.!?])\s+/)
-        .filter((s: string) => s && !/addEventListener|querySelector|innerHTML|navigator\.clipboard|classList\.toggle/i.test(s))
-      const paras: string[] = []
-      for (let i = 0; i < sents.length; i += 3) {
-        paras.push(sents.slice(i, i + 3).join(' '))
-      }
-      formattedBody = paras.slice(0, 6).join('\n\n')
-    } else if (rawBody) {
-      formattedBody = rawBody
-        .split(/\n\s*\n/)
-        .filter((p: string) => !/addEventListener|querySelector|innerHTML|navigator\.clipboard|classList\.toggle/i.test(p))
-        .join('\n\n')
-    }
-
-    const parsedPubDate = item.webPublicationDate ? new Date(item.webPublicationDate) : null
+  const handleLoadNewsIntoEditor = (item: LiveNewsArticle) => {
+    const parsedPubDate = item.publishedAt ? new Date(item.publishedAt) : null
     const safeDate =
       parsedPubDate && !isNaN(parsedPubDate.getTime())
-        ? parsedPubDate.toISOString().split('T')[0]
-        : new Date().toISOString().split('T')[0]
+        ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(parsedPubDate)
+        : new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(new Date())
 
     setSection('newspaper')
     setLevel('bcs')
-    setTitle(f.headline || item.webTitle || '')
-    setSubtitle(cleanSubtitle)
-    setSource(item.sourceName || 'International Desk')
-    setAuthor(f.byline || 'News Desk')
-    setCoverImage(resolvedCover)
+    setTitle(item.title || '')
+    setSubtitle(item.summary || '')
+    setSource(item.sourceName || 'The Guardian')
+    setAuthor(item.byline || 'The Guardian')
+    setCoverImage(item.thumbnail || '')
     setPublishedAt(safeDate)
-    setReadMinutes(Math.max(2, Math.min(8, Math.round(formattedBody.split(/\s+/).length / 150))))
-    setBodyMd(formattedBody)
+    setReadMinutes(Math.max(2, Math.min(12, Math.round(item.wordCount / 180))))
+    setBodyMd(item.content || '')
     setBanglaBody('')
     setSentences([])
     setExtractedWords([])
@@ -570,7 +504,7 @@ export default function AdminArticlesTab({
         </div>
       </div>
 
-      {/* ── 1A. 1-Click Live Newspaper Fetcher (With Real Photos) ─────── */}
+      {/* ── 1A. 1-Click Live Newspaper Fetcher (The Guardian) ─────────── */}
       <div className="card-plain space-y-3">
         <div className="flex items-center gap-2">
           <div className="p-2 rounded-xl bg-emerald-50 text-[#0A5C46] border border-emerald-200">
@@ -581,28 +515,21 @@ export default function AdminArticlesTab({
               ১-ক্লিক লাইভ পত্রিকা (আসল ছবি ও নিউজ)
             </h2>
             <p className="text-[11px] text-slate-500">
-              The Guardian থেকে আসল ছবিসহ আন্তর্জাতিক নিউজ এনে সরাসরি এডিটরে লোড করুন (কোনো Gemini 503 ঝামেলা নেই!)।
+              আসল ছবিসহ সম্পূর্ণ আন্তর্জাতিক আর্টিকেল ও সম্পাদকীয় সরাসরি এডিটরে আনুন।
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none text-[11px]">
-          {[
-            { id: 'bangladesh',  label: 'Daily Star (BD)' },
-            { id: 'world',       label: 'BBC World' },
-            { id: 'business',    label: 'BBC Business' },
-            { id: 'technology',  label: 'BBC Tech' },
-            { id: 'environment', label: 'BBC Science' },
-            { id: 'guardian',    label: 'The Guardian' },
-          ].map(t => (
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          {GUARDIAN_SECTIONS.map(t => (
             <button
               key={t.id}
               type="button"
               onClick={() => setNewsSection(t.id)}
-              className={`px-3 py-1 rounded-full font-bold border shrink-0 ${
+              className={`px-3 py-1.5 rounded-full font-bold border transition-colors ${
                 newsSection === t.id
                   ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
-                  : 'bg-white text-slate-600 border-[#E8E3DA]'
+                  : 'bg-white text-slate-600 border-[#E8E3DA] hover:border-[#0A5C46]'
               }`}
             >
               {t.label}
@@ -610,54 +537,101 @@ export default function AdminArticlesTab({
           ))}
         </div>
 
-        <div className="flex gap-2">
-          <input
-            type="text"
-            value={newsQuery}
-            onChange={e => setNewsQuery(e.target.value)}
-            placeholder="ঐচ্ছিক সার্চ (যেমন: Bangladesh, AI, Economy)..."
-            className="flex-1 p-2.5 rounded-xl border border-[#E8E3DA] bg-white text-xs focus:outline-none focus:border-[#0A5C46]"
-          />
-          <button
-            type="button"
-            onClick={handleFetchGuardianNews}
-            disabled={newsLoading}
-            className="btn-primary text-xs py-2 px-4 shrink-0"
-          >
-            {newsLoading ? <Loader2 size={14} className="animate-spin" /> : <Globe size={14} />}
-            <span>{newsLoading ? 'লোড হচ্ছে...' : 'খবর আনুন'}</span>
-          </button>
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newsQuery}
+              onChange={e => setNewsQuery(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void handleFetchGuardianNews()
+                }
+              }}
+              placeholder="ঐচ্ছিক সার্চ (ইংরেজিতে লিখুন, যেমন: Bangladesh, AI, Economy)..."
+              className="flex-1 p-2.5 rounded-xl border border-[#E8E3DA] bg-white text-xs focus:outline-none focus:border-[#0A5C46]"
+            />
+            <button
+              type="button"
+              onClick={() => void handleFetchGuardianNews()}
+              disabled={newsLoading}
+              className="btn-primary text-xs py-2 px-4 shrink-0"
+            >
+              {newsLoading ? <Loader2 size={14} className="animate-spin" /> : <Globe size={14} />}
+              <span>{newsLoading ? 'লোড হচ্ছে...' : 'খবর আনুন'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-bold text-slate-400 mr-0.5">দ্রুত সার্চ:</span>
+            {QUICK_NEWS_CHIPS.map(chip => (
+              <button
+                key={chip}
+                type="button"
+                disabled={newsLoading}
+                onClick={() => {
+                  setNewsQuery(chip)
+                  void handleFetchGuardianNews(chip)
+                }}
+                className="px-2.5 py-1 rounded-full bg-[#FAF9F5] hover:bg-[#E8F5EE] border border-[#E8E3DA] hover:border-[#0A5C46] text-[11px] font-semibold text-[#0B2A22] transition-colors disabled:opacity-50"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
         </div>
 
         {newsError && (
-          <p className="text-xs text-red-600">{newsError}</p>
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+            <AlertCircle size={15} className="shrink-0 mt-0.5" />
+            <span>{newsError}</span>
+          </div>
         )}
 
         {newsResults.length > 0 && (
-          <div className="grid sm:grid-cols-2 gap-2.5 pt-1 max-h-80 overflow-y-auto">
-            {newsResults.map(item => (
-              <div key={item.id} className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 flex flex-col justify-between gap-2">
-                <div>
-                  {item.fields?.thumbnail && (
-                    <img
-                      src={item.fields.thumbnail}
-                      alt={item.webTitle}
-                      className="w-full h-28 object-cover rounded-xl mb-2"
-                    />
-                  )}
-                  <p className="font-bold text-xs text-[#0B2A22] line-clamp-2 leading-snug">
-                    {item.fields?.headline || item.webTitle}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleLoadNewsIntoEditor(item)}
-                  className="w-full py-1.5 px-3 rounded-xl bg-[#0A5C46] text-white text-[11px] font-bold hover:bg-[#084837]"
+          <div className="grid sm:grid-cols-2 gap-2.5 pt-1 max-h-96 overflow-y-auto">
+            {newsResults.map(item => {
+              const dateLabel = formatDhakaDisplayDate(item.publishedAt)
+              const hasThumb = Boolean(item.thumbnail) && !brokenThumbs.has(item.id)
+              return (
+                <div
+                  key={item.id}
+                  className="p-2.5 rounded-2xl border border-slate-200 bg-slate-50 flex flex-col justify-between gap-2"
                 >
-                  এডিটরে লোড করুন
-                </button>
-              </div>
-            ))}
+                  <div>
+                    {hasThumb ? (
+                      <img
+                        src={item.thumbnail}
+                        alt={item.title}
+                        loading="lazy"
+                        onError={() =>
+                          setBrokenThumbs(prev => new Set([...prev, item.id]))
+                        }
+                        className="w-full h-28 object-cover rounded-xl mb-2 bg-slate-200"
+                      />
+                    ) : (
+                      <div className="w-full h-28 rounded-xl mb-2 bg-[#E8F5EE] border border-emerald-100 flex items-center justify-center text-[#0A5C46]">
+                        <Newspaper size={24} />
+                      </div>
+                    )}
+                    <p className="font-bold text-xs text-[#0B2A22] line-clamp-2 leading-snug">
+                      {item.title}
+                    </p>
+                    <p className="text-[10px] font-semibold text-slate-500 mt-1">
+                      {dateLabel ? `${dateLabel} · ` : ''}{item.wordCount} শব্দ
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadNewsIntoEditor(item)}
+                    className="w-full py-1.5 px-3 rounded-xl bg-[#0A5C46] text-white text-[11px] font-bold hover:bg-[#084837]"
+                  >
+                    এডিটরে লোড করুন
+                  </button>
+                </div>
+              )
+            })}
           </div>
         )}
       </div>
