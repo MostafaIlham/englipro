@@ -14,10 +14,12 @@ import {
   Eye,
   Plus,
   ChevronUp,
+  Flame,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import type { Article, DictionaryWord } from '../types'
+import WordPopup from '../components/WordPopup'
 import AdminArticlesTab from './admin/AdminArticlesTab'
 import AdminBookTab from './admin/AdminBookTab'
 
@@ -105,6 +107,8 @@ export default function Home() {
   })
   const [dueReviewCount, setDueReviewCount] = useState(0)
   const [catCounts, setCatCounts] = useState<Record<string, number>>({})
+  const [wotdPopupOpen, setWotdPopupOpen] = useState(false)
+  const [wotdContextSentence, setWotdContextSentence] = useState<string | null>(null)
 
   // Inline Admin Quick-Add state
   const [showAdminUploader, setShowAdminUploader] = useState(false)
@@ -143,8 +147,15 @@ export default function Home() {
 
       if (wotdRow?.word) {
         const w = Array.isArray(wotdRow.word) ? wotdRow.word[0] : wotdRow.word
-        if (w) setFeaturedWord(w as DictionaryWord)
+        if (w) {
+          const dictWord = w as DictionaryWord
+          setFeaturedWord(dictWord)
+          setWotdContextSentence(dictWord.example_en || null)
+        } else {
+          setWotdContextSentence(null)
+        }
       } else {
+        setWotdContextSentence(null)
         const { data: dictData } = await supabase
           .from('dictionary')
           .select('*')
@@ -187,36 +198,37 @@ export default function Home() {
     if (!isAdmin) setShowAdminUploader(false)
   }, [isAdmin])
 
-  useEffect(() => {
+  const loadDripProgress = useCallback(async () => {
     if (!user) {
       setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
       setDueReviewCount(0)
       return
     }
-    async function loadDripProgress() {
-      const { data } = await supabase
-        .from('user_words')
-        .select('drip_set, is_seen, next_review')
-        .eq('user_id', user!.id)
+    const { data } = await supabase
+      .from('user_words')
+      .select('drip_set, is_seen, next_review')
+      .eq('user_id', user.id)
 
-      if (data && data.length > 0) {
-        const dripRows = data.filter(r => r.drip_set != null)
-        if (dripRows.length > 0) {
-          const maxSet = Math.max(...dripRows.map(r => r.drip_set || 1))
-          const inSet = dripRows.filter(r => r.drip_set === maxSet)
-          const learned = inSet.filter(r => r.is_seen).length
-          setDailyProgress({ learned, total: inSet.length, setNum: maxSet })
-        }
-        const today = new Date().toISOString().split('T')[0]
-        const due = data.filter(r => r.next_review && r.next_review <= today).length
-        setDueReviewCount(due)
-      } else {
-        setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
-        setDueReviewCount(0)
+    if (data && data.length > 0) {
+      const dripRows = data.filter(r => r.drip_set != null)
+      if (dripRows.length > 0) {
+        const maxSet = Math.max(...dripRows.map(r => r.drip_set || 1))
+        const inSet = dripRows.filter(r => r.drip_set === maxSet)
+        const learned = inSet.filter(r => r.is_seen).length
+        setDailyProgress({ learned, total: inSet.length, setNum: maxSet })
       }
+      const today = new Date().toISOString().split('T')[0]
+      const due = data.filter(r => r.next_review && r.next_review <= today).length
+      setDueReviewCount(due)
+    } else {
+      setDailyProgress({ learned: 0, total: profile?.daily_goal || 10, setNum: 1 })
+      setDueReviewCount(0)
     }
-    loadDripProgress()
   }, [user, profile?.daily_goal])
+
+  useEffect(() => {
+    loadDripProgress()
+  }, [loadDripProgress])
 
   const playPronunciation = (text: string) => {
     if ('speechSynthesis' in window) {
@@ -413,11 +425,11 @@ export default function Home() {
 
       {/* ── 2-Column Bento Grid ────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-3.5 items-stretch">
-        {/* Left: Daily Word Goal / Today's Review (Lime) */}
+        {/* Left: Daily Word Goal (Lime) */}
         <div className="bg-[#DCF69A] hover:bg-[#d4f387] rounded-[26px] p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_12px_26px_rgba(17,35,29,0.1)]">
           <div>
             <p className="text-xs font-bold text-[#11231D]/80">
-              {dueReviewCount > 0 ? 'আজকের রিভিউ' : 'আজকের শব্দ লক্ষ্য'}
+              আজকের শব্দ লক্ষ্য
             </p>
             <div className="mt-2 flex items-baseline gap-0.5">
               <span className="font-display text-4xl font-extrabold text-[#11231D] tracking-tight">
@@ -437,38 +449,72 @@ export default function Home() {
                 style={{ width: `${Math.max(progressPct, 6)}%` }}
               />
             </div>
+
+            <p className="text-[11px] font-semibold text-[#11231D]/75 mt-2">
+              {dailyProgress.total > dailyProgress.learned
+                ? `আর ${dailyProgress.total - dailyProgress.learned}টি শব্দ বাকি · Set #${dailyProgress.setNum}`
+                : `Set #${dailyProgress.setNum} সম্পন্ন!`}
+            </p>
           </div>
 
-          <Link
-            to="/daily-words"
-            className="mt-4 w-full py-2.5 px-3 rounded-full bg-[#11231D] hover:bg-[#1a332b] text-white text-xs font-bold text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
-          >
-            {dueReviewCount > 0 ? `রিভিউ (${dueReviewCount}টি কার্ড)` : 'শব্দ শুরু করুন'}
-          </Link>
+          <div className="mt-3 flex flex-col gap-2">
+            {dueReviewCount > 0 && (
+              <span className="inline-block self-start px-2.5 py-0.5 rounded-full bg-[#11231D]/10 text-[#11231D] text-[10px] font-extrabold">
+                {dueReviewCount}টি রিভিউ বাকি
+              </span>
+            )}
+            <Link
+              to="/daily-words"
+              className="w-full py-2.5 px-3 rounded-full bg-[#11231D] hover:bg-[#1a332b] text-white text-xs font-bold text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              {dueReviewCount > 0 ? `রিভিউ (${dueReviewCount}টি)` : 'শব্দ শুরু করুন'}
+            </Link>
+          </div>
         </div>
 
         {/* Right: Streak + Word of the Day */}
         <div className="flex flex-col gap-3.5">
           {/* Streak (Warm Amber) */}
-          <div className="bg-[#FFD466] hover:bg-[#ffcb47] rounded-[24px] p-4 flex-1 flex flex-col justify-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_12px_24px_rgba(17,35,29,0.09)]">
-            <p className="text-xs font-bold text-[#11231D]/80">ধারাবাহিকতা</p>
+          <Link
+            to="/progress"
+            className="bg-[#FFD466] hover:bg-[#ffcb47] rounded-[24px] p-4 flex-1 flex flex-col justify-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_12px_24px_rgba(17,35,29,0.09)] block"
+          >
+            <div className="flex items-center gap-1.5">
+              <Flame size={15} className="text-[#92580A] shrink-0" />
+              <p className="text-xs font-bold text-[#11231D]/80">ধারাবাহিকতা</p>
+            </div>
             <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#11231D] mt-1 leading-none">
               {profile?.streak || 0} দিন
             </p>
             <p className="text-[11px] font-semibold text-[#11231D]/70 mt-1.5">
               {profile?.streak ? 'দারুণ অগ্রগতি!' : 'আজ শুরু করুন!'}
             </p>
-          </div>
+          </Link>
 
           {/* Word of the Day (Crisp White) */}
-          <div className="bg-white rounded-[24px] p-4 border border-[#EAE6DC] hover:border-[#08543F]/40 shadow-sm flex-1 flex flex-col justify-center transition-all duration-200 hover:-translate-y-1 hover:shadow-md">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => setWotdPopupOpen(true)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                setWotdPopupOpen(true)
+              }
+            }}
+            className="bg-white rounded-[24px] p-4 border border-[#EAE6DC] hover:border-[#08543F]/40 shadow-sm flex-1 flex flex-col justify-center transition-all duration-200 hover:-translate-y-1 hover:shadow-md cursor-pointer text-left"
+          >
             <div className="flex items-center justify-between gap-1">
               <span className="text-[10px] font-extrabold tracking-wider uppercase text-slate-400">
                 WORD OF THE DAY
               </span>
               {featuredWord && (
                 <button
-                  onClick={() => playPronunciation(featuredWord.word)}
+                  type="button"
+                  onClick={e => {
+                    e.stopPropagation()
+                    playPronunciation(featuredWord.word)
+                  }}
                   title="উচ্চারণ শুনুন"
                   className="p-1 rounded-full bg-[#E8F5EE] text-[#08543F] hover:scale-105 active:scale-95 transition-transform"
                 >
@@ -482,6 +528,9 @@ export default function Home() {
             <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 leading-snug">
               {featuredWord?.bangla_meaning || 'বাগ্মী, প্রাঞ্জল ও সুবক্তা'}
             </p>
+            <span className="text-[10px] font-bold text-[#08543F] mt-1">
+              ট্যাপে বিস্তারিত →
+            </span>
           </div>
         </div>
       </div>
@@ -593,6 +642,16 @@ export default function Home() {
           ))}
         </div>
       </div>
+
+      <WordPopup
+        word={featuredWord?.word || 'eloquent'}
+        contextSentence={wotdContextSentence || featuredWord?.example_en || null}
+        isOpen={wotdPopupOpen}
+        onClose={() => setWotdPopupOpen(false)}
+        onWordSaved={() => {
+          loadDripProgress()
+        }}
+      />
 
     </div>
   )
