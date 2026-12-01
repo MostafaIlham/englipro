@@ -171,33 +171,21 @@ export default function AdminIeltsTab({
       return
     }
 
-    // Process ALL unique words in batches of 25, updating the preview list live after each batch
+    // Process ALL unique words in batches of 40, updating the preview list live after each batch
     const collected: ExtractedIeltsWord[] = []
     const seenWords = new Set<string>(existingSet)
-    const batchSize = 25
+    const batchSize = 40
     let lastErrorText = ''
+    let rateLimitHits = 0
+    const rateLimitRe = /429|quota|rate.?limit|resource.?exhausted/i
+    const authErrorRe = /Unauthorized|Admin|GEMINI_API_KEY|401|403/i
 
-    for (let i = 0; i < freshCandidates.length; i += batchSize) {
-      const batch = freshCandidates.slice(i, i + batchSize)
-      setProgressMsg(
-        `AI প্রসেসিং চলছে... (${Math.min(i + batch.length, freshCandidates.length)}/${freshCandidates.length} শব্দ · প্রস্তুত ${collected.length}টি)`
-      )
-      let res = await supabase.functions.invoke('ai-import-article', {
-        body: { mode: 'ielts_vocab', rawText: batch.join(', '), filterMode },
-      })
-      if (res.error || res.data?.error) {
-        // Retry once after 3s on transient 429/503
-        await new Promise(r => setTimeout(r, 3000))
-        res = await supabase.functions.invoke('ai-import-article', {
-          body: { mode: 'ielts_vocab', rawText: batch.join(', '), filterMode },
-        })
-      }
-      const { data, error } = res
-      if (error) {
-        console.warn('AI batch error:', error)
-        let detail = error.message || 'Edge function error'
+    const extractInvokeError = async (res: { data: any; error: any }): Promise<string | null> => {
+      if (res.error) {
+        console.warn('AI batch error:', res.error)
+        let detail = res.error.message || 'Edge function error'
         try {
-          const ctx = (error as { context?: Response }).context
+          const ctx = (res.error as { context?: Response }).context
           if (ctx && typeof ctx.text === 'function') {
             const rawErr = await ctx.text()
             try {
@@ -211,16 +199,63 @@ export default function AdminIeltsTab({
         } catch {
           // ignore parse error
         }
-        lastErrorText = detail
-        if (/Unauthorized|Admin|GEMINI_API_KEY|401|403|429|quota/i.test(detail)) break
+        return detail
+      }
+      if (res.data?.error) {
+        return String(res.data.error)
+      }
+      return null
+    }
+
+    const invokeBatch = async (batch: string[]) => {
+      const res = await supabase.functions.invoke('ai-import-article', {
+        body: { mode: 'ielts_vocab', rawText: batch.join(', '), filterMode },
+      })
+      const errDetail = await extractInvokeError(res)
+      return { res, errDetail }
+    }
+
+    for (let i = 0; i < freshCandidates.length; i += batchSize) {
+      const batch = freshCandidates.slice(i, i + batchSize)
+      setProgressMsg(
+        `AI প্রসেসিং চলছে... (${Math.min(i + batch.length, freshCandidates.length)}/${freshCandidates.length} শব্দ · প্রস্তুত ${collected.length}টি)`
+      )
+      let { res, errDetail } = await invokeBatch(batch)
+
+      if (errDetail && !authErrorRe.test(errDetail) && !rateLimitRe.test(errDetail)) {
+        // Retry once after 3s on transient non-rate-limit error
+        await new Promise(r => setTimeout(r, 3000))
+        ;({ res, errDetail } = await invokeBatch(batch))
+      }
+
+      if (errDetail && rateLimitRe.test(errDetail)) {
+        rateLimitHits++
+        if (rateLimitHits === 1) {
+          setProgressMsg(
+            `রেট লিমিট হয়েছে — ১০ সেকেন্ড পর আবার চেষ্টা করা হচ্ছে... (প্রস্তুত ${collected.length}টি)`
+          )
+          await new Promise(r => setTimeout(r, 10000))
+          ;({ res, errDetail } = await invokeBatch(batch))
+          if (errDetail && rateLimitRe.test(errDetail)) {
+            rateLimitHits++
+          }
+        }
+        if (errDetail && rateLimitHits >= 2) {
+          lastErrorText = `AI কোটা/রেট লিমিট পূর্ণ হয়েছে (${errDetail})`
+          break
+        }
+      }
+
+      if (errDetail) {
+        if (authErrorRe.test(errDetail)) {
+          lastErrorText = errDetail
+          break
+        }
+        if (collected.length === 0) lastErrorText = errDetail
         continue
       }
-      if (data?.error) {
-        lastErrorText = String(data.error)
-        if (/429|quota/i.test(lastErrorText)) break
-        continue
-      }
-      const list = Array.isArray(data?.words) ? data.words : []
+
+      const list = Array.isArray(res.data?.words) ? res.data.words : []
       for (const item of list) {
         const w = String(item?.word || '').trim().toLowerCase()
         if (!w || seenWords.has(w) || !item?.bangla_meaning) continue
@@ -240,8 +275,8 @@ export default function AdminIeltsTab({
       if (collected.length > 0) {
         setWords([...collected])
       }
-      if (i + batchSize < freshCandidates.length) {
-        await new Promise(r => setTimeout(r, 1200))
+      if (freshCandidates.length > batchSize && i + batchSize < freshCandidates.length) {
+        await new Promise(r => setTimeout(r, 1500))
       }
     }
 
@@ -250,7 +285,9 @@ export default function AdminIeltsTab({
       collected.length > 0
         ? {
             type: 'ok',
-            text: `${collected.length}টি ইউনিক ${topicLabel} শব্দ বাংলা অর্থ, Synonym ও Antonym সহ প্রস্তুত!`,
+            text: lastErrorText
+              ? `${collected.length}টি শব্দ প্রস্তুত! (কোটা/রেট লিমিটে থেমেছে — আগে এগুলো সেভ করে বাকিগুলো পরে আবার প্রসেস করুন)`
+              : `${collected.length}টি ইউনিক ${topicLabel} শব্দ বাংলা অর্থ, Synonym ও Antonym সহ প্রস্তুত!`,
           }
         : {
             type: 'err',
