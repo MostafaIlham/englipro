@@ -65,6 +65,47 @@ function LevelBadge({ level }: { level?: string | null }) {
   return null
 }
 
+function BookCoverThumb({
+  src,
+  title,
+  author,
+}: {
+  src?: string | null
+  title: string
+  author?: string | null
+}) {
+  const [broken, setBroken] = useState(false)
+  const resolved = upgradeCoverUrl(src)
+  if (resolved && !broken) {
+    return (
+      <img
+        src={resolved}
+        alt={title}
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+        loading="lazy"
+      />
+    )
+  }
+  return (
+    <div className="w-full h-full bg-gradient-to-br from-[#08543F] via-[#0B3F31] to-[#11231D] p-3.5 flex flex-col justify-between text-white relative overflow-hidden">
+      <div className="absolute left-0 top-0 bottom-0 w-2 bg-[#C6F36B]/85" />
+      <span className="pl-2 text-[10px] font-extrabold uppercase tracking-wider text-[#C6F36B]">
+        EngliPro Book
+      </span>
+      <div className="pl-2 space-y-1">
+        <p className="font-display text-sm sm:text-base font-extrabold leading-snug line-clamp-3">
+          {title}
+        </p>
+        <p className="text-[11px] text-white/75 truncate">
+          {author || 'EngliPro Library'}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export default function ReadingPortal() {
   const [searchParams] = useSearchParams()
   const { user, isAdmin, setViewerMode } = useAuth()
@@ -125,7 +166,7 @@ export default function ReadingPortal() {
     try {
       let query = supabase
         .from('articles')
-        .select('*')
+        .select('id, title, subtitle, source, author, section, level, cover_image, read_minutes, published_at, created_at, is_published, body_md')
         .order('published_at', { ascending: false })
         .order('created_at', { ascending: false })
 
@@ -197,45 +238,53 @@ export default function ReadingPortal() {
     return true
   })
 
-  // Featured article (prefer first published item so drafts don't hijack hero)
-  const featured = articles.find(a => a.is_published) || articles[0]
+  // Featured article (exclude storybooks so uploading a book never hijacks it)
+  const featured = articles.find(
+    a => a.is_published && (a.section || '').toLowerCase() !== 'story'
+  )
 
-  const coverageMap = useMemo(() => {
-    const m: Record<string, { matchPct: number; newCount: number }> = {}
-    articles.forEach(a => {
-      m[a.id] = computeArticleCoverage(a.body_md, knownWords)
-    })
-    return m
-  }, [articles, knownWords])
-
-  // Group multi-chapter books (section === 'story' with shared source) into 1 single Book card
+  // Group multi-chapter books across all sections into 1 single Book card
   const displayItems = useMemo(() => {
     const bookGroups = new Map<string, Article[]>()
     for (const art of filteredArticles) {
-      if ((art.section || '').toLowerCase() === 'story' && art.source) {
-        const list = bookGroups.get(art.source) || []
+      if (art.source) {
+        const sec = (art.section || 'newspaper').toLowerCase()
+        const key = `${sec}::${art.source}`
+        const list = bookGroups.get(key) || []
         list.push(art)
-        bookGroups.set(art.source, list)
+        bookGroups.set(key, list)
       }
     }
 
     const seenBooks = new Set<string>()
-    const items: { article: Article; chapterCount: number; resumeChapterId?: string; resumeIndex?: number }[] = []
+    const items: {
+      article: Article
+      chapterCount: number
+      isBook: boolean
+      resumeChapterId?: string
+      resumeIndex?: number
+    }[] = []
 
     for (const art of filteredArticles) {
-      const sec = (art.section || '').toLowerCase()
-      if (sec === 'story' && art.source) {
-        if (seenBooks.has(art.source)) continue
-        seenBooks.add(art.source)
+      const sec = (art.section || 'newspaper').toLowerCase()
+      const key = art.source ? `${sec}::${art.source}` : ''
+      const group = key ? bookGroups.get(key) || [art] : [art]
+      const isGroupedBook =
+        Boolean(art.source) &&
+        (sec === 'story' ||
+          (group.length > 1 && group.every(c => c.title.startsWith(`${c.source} — `))))
 
-        const group = bookGroups.get(art.source) || [art]
+      if (isGroupedBook && key) {
+        if (seenBooks.has(key)) continue
+        seenBooks.add(key)
+
         const sorted = [...group].sort((a, b) => a.published_at.localeCompare(b.published_at))
         const target = sorted[0]
         let resumeChapterId: string | undefined
         let resumeIndex: number | undefined
 
         try {
-          const raw = localStorage.getItem(`englipro_book_resume_${encodeURIComponent(art.source)}`)
+          const raw = localStorage.getItem(`englipro_book_resume_${encodeURIComponent(art.source!)}`)
           const parsed = raw ? JSON.parse(raw) : null
           if (parsed?.chapterId && sorted.some(c => c.id === parsed.chapterId)) {
             resumeChapterId = parsed.chapterId
@@ -246,16 +295,26 @@ export default function ReadingPortal() {
         items.push({
           article: target,
           chapterCount: sorted.length,
+          isBook: true,
           resumeChapterId,
           resumeIndex,
         })
       } else {
-        items.push({ article: art, chapterCount: 1 })
+        items.push({ article: art, chapterCount: 1, isBook: sec === 'story' })
       }
     }
 
     return items
   }, [filteredArticles])
+
+  const coverageMap = useMemo(() => {
+    const m: Record<string, { matchPct: number; newCount: number }> = {}
+    displayItems.forEach(({ article: a, chapterCount, isBook }) => {
+      if (isBook || chapterCount > 1) return
+      m[a.id] = computeArticleCoverage(a.body_md, knownWords)
+    })
+    return m
+  }, [displayItems, knownWords])
 
   return (
     <div className="max-w-2xl mx-auto px-4 pt-5 pb-28 animate-fade-in font-ui space-y-6">
@@ -480,11 +539,58 @@ export default function ReadingPortal() {
             সবগুলো দেখুন (Reset Filter)
           </button>
         </div>
+      ) : activeCategory === 'story' ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+          {displayItems.map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
+            const targetId = resumeChapterId || art.id
+            const bookTitle = art.source || art.title
+            const safeTotal = Math.max(1, chapterCount)
+            const pct = resumeIndex ? Math.min(100, Math.round((resumeIndex / safeTotal) * 100)) : 0
+
+            return (
+              <Link
+                key={art.id}
+                to={`/article/${targetId}`}
+                className="group bg-white rounded-3xl p-2.5 border border-[#EAE6DC] hover:border-[#08543F] shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-200 flex flex-col justify-between"
+              >
+                <div>
+                  <div className="aspect-[2/3] rounded-2xl overflow-hidden border border-[#EAE6DC] relative bg-slate-100">
+                    <BookCoverThumb src={art.cover_image} title={bookTitle} author={art.author} />
+                    <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-[#11231D]/85 text-[#C6F36B] text-[10px] font-extrabold backdrop-blur-sm">
+                      {chapterCount} অধ্যায়
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 px-1 space-y-0.5">
+                    <h3 className="font-display text-sm font-extrabold text-[#11231D] group-hover:text-[#08543F] line-clamp-2 leading-snug">
+                      {bookTitle}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {art.author || 'EngliPro Library'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 px-1 space-y-1">
+                  <div className="h-1.5 rounded-full bg-[#EAE6DC] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#08543F] transition-all duration-300"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <p className="text-[10px] font-bold text-[#08543F]">
+                    {resumeIndex ? `অধ্যায় ${resumeIndex}/${chapterCount} · ${pct}%` : 'পড়া শুরু করুন'}
+                  </p>
+                </div>
+              </Link>
+            )
+          })}
+        </div>
       ) : (
         <div className="space-y-4">
-          {displayItems.map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
+          {displayItems.map(({ article: art, chapterCount, isBook, resumeChapterId, resumeIndex }) => {
             const sec = art.section?.toLowerCase() || 'newspaper'
-            const isMultiChapterBook = sec === 'story' && chapterCount > 1 && Boolean(art.source)
+            const isMultiChapterBook = (isBook || sec === 'story') && chapterCount > 1 && Boolean(art.source)
             const targetId = resumeChapterId || art.id
 
             const tagInfo = {

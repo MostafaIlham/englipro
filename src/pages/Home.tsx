@@ -155,14 +155,22 @@ export default function Home() {
 
       const { data: allArts } = await supabase
         .from('articles')
-        .select('section')
+        .select('id, section, source')
         .eq('is_published', true)
 
       if (allArts) {
         const counts: Record<string, number> = {}
-        allArts.forEach(a => {
+        const seenStoryBooks = new Set<string>()
+        allArts.forEach((a: any) => {
           const sec = a.section?.toLowerCase() || 'newspaper'
-          counts[sec] = (counts[sec] || 0) + 1
+          if (sec === 'story') {
+            const bookKey = (a.source || a.id).trim().toLowerCase()
+            if (seenStoryBooks.has(bookKey)) return
+            seenStoryBooks.add(bookKey)
+            counts.story = (counts.story || 0) + 1
+          } else {
+            counts[sec] = (counts[sec] || 0) + 1
+          }
         })
         setCatCounts(counts)
       }
@@ -540,7 +548,7 @@ export default function Home() {
                     </span>
                   ) : (
                     <span className="text-[11px] font-bold text-[#08543F] bg-[#E8F5EE] rounded-full px-2.5 py-1 whitespace-nowrap">
-                      {count}টি
+                      {cat.id === 'story' ? `${count}টি বই` : `${count}টি`}
                     </span>
                   )}
                   <ChevronRight size={15} className="text-slate-400 group-hover:text-[#08543F] group-hover:translate-x-0.5 transition-all" />

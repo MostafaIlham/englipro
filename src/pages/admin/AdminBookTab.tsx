@@ -1,4 +1,4 @@
-import { useState, useMemo, type ChangeEvent } from 'react'
+import { useState, useMemo, useEffect, useCallback, type ChangeEvent } from 'react'
 import {
   BookOpen,
   Upload,
@@ -12,11 +12,18 @@ import {
   ImagePlus,
   ArrowUp,
   ArrowDown,
+  Pencil,
+  RefreshCw,
+  Image as ImageIcon,
 } from 'lucide-react'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { extractPdfBookWithGeometry, type PdfExtractSummary } from '../../lib/pdfBookExtractor'
-import { compressImageToWebP, uploadBookImageToStorage } from '../../lib/bookImageHelper'
+import {
+  compressImageToWebP,
+  uploadBookImageToStorage,
+  uploadBookCoverToStorage,
+} from '../../lib/bookImageHelper'
 import { serializeBoxBlock } from '../../lib/bookCallouts'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -369,8 +376,76 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
   const [expandedPreviewIdx, setExpandedPreviewIdx] = useState<number | null>(null)
   const [placingImage, setPlacingImage] = useState<{ chapterIndex: number; imageId: string } | null>(null)
   const [boxParagraphs, setBoxParagraphs] = useState<Record<string, { enabled: boolean; title: string }>>({})
+  const [coverBlob, setCoverBlob] = useState<Blob | null>(null)
+  const [coverPreview, setCoverPreview] = useState('')
+  const [chapterTitleOverrides, setChapterTitleOverrides] = useState<Record<number, string>>({})
+  const [chapterBodyOverrides, setChapterBodyOverrides] = useState<Record<number, string>>({})
+  const [editingChapterIdx, setEditingChapterIdx] = useState<number | null>(null)
+  const [publishProgress, setPublishProgress] = useState('')
+
+  interface PublishedBookGroup {
+    source: string
+    section: string
+    author: string
+    cover_image: string | null
+    chapterCount: number
+    latestAt: string
+  }
+  const [publishedBooks, setPublishedBooks] = useState<PublishedBookGroup[]>([])
+  const [loadingBooks, setLoadingBooks] = useState(true)
+  const [updatingBookKey, setUpdatingBookKey] = useState<string | null>(null)
+
   const [publishing, setPublishing] = useState(false)
   const [resultMsg, setResultMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
+
+  const fetchPublishedBooks = useCallback(async () => {
+    setLoadingBooks(true)
+    try {
+      const { data } = await supabase
+        .from('articles')
+        .select('id, title, source, author, cover_image, section, published_at')
+        .not('source', 'is', null)
+        .order('published_at', { ascending: false })
+        .limit(500)
+
+      if (!data) return
+      const groups = new Map<string, PublishedBookGroup>()
+      const rawCounts = new Map<string, number>()
+
+      for (const row of data as any[]) {
+        const src = String(row.source || '').trim()
+        if (!src) continue
+        const sec = String(row.section || 'story').toLowerCase()
+        const key = `${sec}::${src}`
+        rawCounts.set(key, (rawCounts.get(key) || 0) + 1)
+        const existing = groups.get(key)
+        if (!existing) {
+          groups.set(key, {
+            source: src,
+            section: sec,
+            author: row.author || 'EngliPro Library',
+            cover_image: row.cover_image || null,
+            chapterCount: 1,
+            latestAt: row.published_at,
+          })
+        } else {
+          existing.chapterCount += 1
+          if (!existing.cover_image && row.cover_image) existing.cover_image = row.cover_image
+        }
+      }
+
+      const list = Array.from(groups.values()).filter(
+        g => g.section === 'story' || g.chapterCount > 1
+      )
+      setPublishedBooks(list)
+    } finally {
+      setLoadingBooks(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    fetchPublishedBooks()
+  }, [fetchPublishedBooks])
 
   const parsed = useMemo(() => {
     if (pdfSummary && pdfSummary.usedBookmarks) {
@@ -415,6 +490,11 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
     setExcludedIndices(new Set())
     setPdfSummary(null)
     setExpandedPreviewIdx(null)
+    setChapterTitleOverrides({})
+    setChapterBodyOverrides({})
+    setEditingChapterIdx(null)
+    setCoverBlob(null)
+    setCoverPreview('')
 
     if (!bookTitle.trim()) {
       setBookTitle(cleanBookTitle(file.name.replace(/\.(pdf|txt|md|html|htm)$/i, '').replace(/[_-]+/g, ' ')))
@@ -453,6 +533,10 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
         })
       } else {
         setPdfSummary(summary)
+        if (summary.coverBlob && summary.coverPreviewUrl && !coverImage.trim()) {
+          setCoverBlob(summary.coverBlob)
+          setCoverPreview(summary.coverPreviewUrl)
+        }
         const seededImages: typeof chapterImages = {}
         let hasKeptImages = false
         for (const ch of summary.chapters) {
@@ -511,10 +595,22 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
       const baseTime = Date.now()
       const cleanTitle = cleanBookTitle(bookTitle.trim())
 
+      let finalCoverUrl: string | null = coverImage.trim() || null
+      if (coverBlob) {
+        setPublishProgress('বইয়ের কভার আপলোড হচ্ছে...')
+        finalCoverUrl = await uploadBookCoverToStorage(coverBlob, cleanTitle)
+      }
+
       const rows = []
       for (let idx = 0; idx < activeChapters.length; idx++) {
         const ch = activeChapters[idx]
-        const baseParas = ch.body.split(/\n\s*\n/).map((p, pIdx) => {
+        const chTitle = (chapterTitleOverrides[ch.index] ?? ch.title).trim() || ch.title
+        const chBody = chapterBodyOverrides[ch.index] ?? ch.body
+        const chWords = countWords(chBody)
+        const readMins = Math.max(1, Math.round(chWords / 180))
+        setPublishProgress(`অধ্যায় ${idx + 1}/${activeChapters.length} প্রস্তুত হচ্ছে...`)
+
+        const baseParas = chBody.split(/\n\s*\n/).map((p, pIdx) => {
           const boxCfg = boxParagraphs[`${ch.index}:${pIdx}`]
           return boxCfg?.enabled ? serializeBoxBlock(p, boxCfg.title) : p
         })
@@ -527,6 +623,9 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
 
             for (let j = 0; j < imgs.length; j++) {
               const im = imgs[j]
+              setPublishProgress(
+                `অধ্যায় ${idx + 1}/${activeChapters.length} · ছবি ${j + 1}/${imgs.length} আপলোড হচ্ছে...`
+              )
               const url = await uploadBookImageToStorage(im.blob, cleanTitle, ch.index, j + 1)
               const safeCap = im.caption.replace(/[\[\]]/g, '').trim()
               const mdImg = `![${safeCap}](${url})`
@@ -547,13 +646,14 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
         }
 
         rows.push({
-          title: `${cleanTitle} — ${ch.title}`,
-          subtitle: ch.title,
+          title: `${cleanTitle} — ${chTitle}`,
+          subtitle: chTitle,
           source: cleanTitle,
           author: author.trim() || 'EngliPro Library',
           section,
           level,
-          cover_image: coverImage.trim() || null,
+          read_minutes: readMins,
+          cover_image: finalCoverUrl,
           body_md: finalBody,
           bangla_body: null,
           is_published: true,
@@ -562,6 +662,7 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
         })
       }
 
+      setPublishProgress('ডাটাবেজে সেভ হচ্ছে...')
       const { error } = await supabase.from('articles').insert(rows)
       if (error) throw error
 
@@ -572,9 +673,17 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
       setBookTitle('')
       setAuthor('')
       setCoverImage('')
+      setCoverBlob(null)
+      setCoverPreview('')
       setRawText('')
       setChapterImages({})
+      setBoxParagraphs({})
       setExcludedIndices(new Set())
+      setChapterTitleOverrides({})
+      setChapterBodyOverrides({})
+      setEditingChapterIdx(null)
+      setPublishProgress('')
+      fetchPublishedBooks()
       onPublished?.()
     } catch (err: any) {
       setResultMsg({
@@ -583,6 +692,7 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
       })
     } finally {
       setPublishing(false)
+      setPublishProgress('')
     }
   }
 
@@ -649,13 +759,60 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
           </div>
           <div>
             <label className="text-xs font-bold text-slate-600 block mb-1">কভার ইমেজ URL (ঐচ্ছিক)</label>
-            <input
-              type="url"
-              value={coverImage}
-              onChange={e => setCoverImage(e.target.value)}
-              placeholder="https://..."
-              className="w-full p-2.5 rounded-xl border border-[#EAE6DC] text-sm focus:outline-none focus:border-[#08543F]"
-            />
+            <div className="flex items-center gap-1.5">
+              <input
+                type="url"
+                value={coverImage}
+                onChange={e => {
+                  const val = e.target.value
+                  setCoverImage(val)
+                  if (val.trim()) {
+                    setCoverBlob(null)
+                    setCoverPreview('')
+                  }
+                }}
+                placeholder="https://..."
+                className="w-full p-2.5 rounded-xl border border-[#EAE6DC] text-sm focus:outline-none focus:border-[#08543F]"
+              />
+              <label className="shrink-0 px-3 py-2.5 rounded-xl bg-[#EEF8D6] hover:bg-[#DCF69A] border border-[#C6F36B] text-[#11231D] text-xs font-extrabold cursor-pointer inline-flex items-center gap-1">
+                <ImageIcon size={13} />
+                <span>ফাইল আপলোড</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async ev => {
+                    const f = ev.target.files?.[0]
+                    if (!f) return
+                    const comp = await compressImageToWebP(f, 600, 120 * 1024)
+                    setCoverBlob(comp.blob)
+                    setCoverPreview(comp.previewUrl)
+                    setCoverImage('')
+                    ev.target.value = ''
+                  }}
+                />
+              </label>
+            </div>
+            {(coverPreview || coverImage.trim()) && (
+              <div className="mt-2 flex items-center gap-2.5">
+                <img
+                  src={coverPreview || coverImage.trim()}
+                  alt="Cover preview"
+                  className="w-16 h-24 rounded-xl object-cover border border-[#EAE6DC] bg-slate-100 shrink-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoverBlob(null)
+                    setCoverPreview('')
+                    setCoverImage('')
+                  }}
+                  className="px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold hover:bg-red-100"
+                >
+                  বাদ দিন
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -814,7 +971,10 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
                 const hasFlags = (ch.flags?.length || 0) > 0
                 const chImgs = chapterImages[ch.index] || []
                 const keptCount = chImgs.filter(im => im.keep).length
-                const paras = ch.body.split(/\n\s*\n/).filter(Boolean)
+                const effectiveBody = chapterBodyOverrides[ch.index] ?? ch.body
+                const paras = effectiveBody.split(/\n\s*\n/).filter(Boolean)
+                const effectiveTitle = chapterTitleOverrides[ch.index] ?? ch.title
+                const isEditingBody = editingChapterIdx === ch.index
 
                 const renderInlineImgCard = (im: (typeof chImgs)[number]) => (
                   <div
@@ -929,13 +1089,20 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
                         isExcluded ? 'opacity-40 line-through' : ''
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => setExpandedPreviewIdx(isExpanded ? null : ch.index)}
-                        className="font-bold text-[#11231D] truncate text-left hover:text-[#08543F]"
-                      >
-                        {ch.index}. {ch.title}
-                      </button>
+                      <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                        <span className="font-bold text-slate-400 shrink-0">{ch.index}.</span>
+                        <input
+                          type="text"
+                          value={effectiveTitle}
+                          onChange={ev =>
+                            setChapterTitleOverrides(prev => ({
+                              ...prev,
+                              [ch.index]: ev.target.value,
+                            }))
+                          }
+                          className="font-bold text-[#11231D] bg-transparent border border-transparent hover:border-[#EAE6DC] focus:border-[#08543F] focus:bg-white rounded-md px-1.5 py-0.5 text-xs w-full min-w-0 focus:outline-none"
+                        />
+                      </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {hasFlags && (
                           <span className="px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 text-[10px] font-bold">
@@ -978,6 +1145,38 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
 
                     {isExpanded && (
                       <div className="p-2.5 rounded-xl bg-white border border-[#EAE6DC] text-[11px] text-slate-700 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-bold text-slate-500">
+                            শব্দ সংখ্যা: {countWords(effectiveBody).toLocaleString()} words
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditingChapterIdx(isEditingBody ? null : ch.index)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors ${
+                              isEditingBody
+                                ? 'bg-[#08543F] text-white border-[#08543F]'
+                                : 'bg-[#FAF9F5] text-[#11231D] border-[#EAE6DC] hover:border-[#08543F]'
+                            }`}
+                          >
+                            <Pencil size={11} />
+                            <span>{isEditingBody ? 'এডিট শেষ' : 'টেক্সট এডিট'}</span>
+                          </button>
+                        </div>
+
+                        {isEditingBody && (
+                          <textarea
+                            rows={6}
+                            value={effectiveBody}
+                            onChange={ev =>
+                              setChapterBodyOverrides(prev => ({
+                                ...prev,
+                                [ch.index]: ev.target.value,
+                              }))
+                            }
+                            className="w-full p-2.5 rounded-xl border border-[#08543F]/40 bg-[#FAF9F5] text-xs font-mono text-[#11231D] focus:outline-none focus:border-[#08543F]"
+                          />
+                        )}
+
                         {hasFlags && (
                           <div className="text-red-700 font-bold">
                             সতর্কতা: {ch.flags!.join(' · ')}
@@ -1142,10 +1341,153 @@ export default function AdminBookTab({ onPublished }: AdminBookTabProps = {}) {
           {publishing ? <Loader2 size={16} className="animate-spin" /> : <BookOpen size={16} />}
           <span>
             {publishing
-              ? 'পাবলিশ হচ্ছে...'
+              ? publishProgress || 'পাবলিশ হচ্ছে...'
               : `নির্বাচিত অধ্যায় পাবলিশ করুন (${activeChapters.length}টি)`}
           </span>
         </button>
+      </div>
+
+      {/* ── Published Books Management Card ───────────────────────────── */}
+      <div className="card-plain space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-extrabold text-[#11231D]">
+              প্রকাশিত বইসমূহ (Manage Books)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              সব বইয়ের কভার পরিবর্তন বা পুরো বই ডিলিট করুন।
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={fetchPublishedBooks}
+            disabled={loadingBooks}
+            className="p-2 rounded-full border border-[#EAE6DC] bg-white hover:border-[#08543F] text-slate-600"
+            title="রিফ্রেশ করুন"
+          >
+            <RefreshCw size={13} className={loadingBooks ? 'animate-spin' : ''} />
+          </button>
+        </div>
+
+        {loadingBooks ? (
+          <div className="py-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+            <Loader2 size={15} className="animate-spin text-[#08543F]" />
+            <span>বইয়ের তালিকা লোড হচ্ছে...</span>
+          </div>
+        ) : publishedBooks.length === 0 ? (
+          <p className="text-xs text-slate-500 py-4 text-center">
+            এখনো কোনো বই প্রকাশিত হয়নি।
+          </p>
+        ) : (
+          <div className="divide-y divide-[#EAE6DC]">
+            {publishedBooks.map(book => {
+              const bKey = `${book.section}::${book.source}`
+              const isBusy = updatingBookKey === bKey
+              return (
+                <div key={bKey} className="py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {book.cover_image ? (
+                      <img
+                        src={book.cover_image}
+                        alt={book.source}
+                        className="w-10 h-14 rounded-lg object-cover border border-[#EAE6DC] shrink-0 bg-slate-100"
+                      />
+                    ) : (
+                      <div className="w-10 h-14 rounded-lg bg-[#08543F] text-[#C6F36B] font-display font-extrabold text-sm flex items-center justify-center shrink-0">
+                        {book.source.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-[#11231D] truncate">
+                        {book.source}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {book.author} · {book.section} · {book.chapterCount}টি অধ্যায়
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label
+                      className={`px-2.5 py-1.5 rounded-full bg-[#EEF8D6] hover:bg-[#DCF69A] border border-[#C6F36B] text-[#11231D] text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                        isBusy ? 'opacity-50 pointer-events-none' : ''
+                      }`}
+                    >
+                      {isBusy ? <Loader2 size={11} className="animate-spin" /> : <ImageIcon size={11} />}
+                      <span>কভার বদলান</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={isBusy}
+                        className="hidden"
+                        onChange={async ev => {
+                          const f = ev.target.files?.[0]
+                          if (!f) return
+                          setUpdatingBookKey(bKey)
+                          try {
+                            const comp = await compressImageToWebP(f, 600, 120 * 1024)
+                            const url = await uploadBookCoverToStorage(comp.blob, book.source)
+                            const { error } = await supabase
+                              .from('articles')
+                              .update({ cover_image: url })
+                              .eq('source', book.source)
+                              .eq('section', book.section)
+                            if (error) throw error
+                            await fetchPublishedBooks()
+                            onPublished?.()
+                          } catch (err: any) {
+                            setResultMsg({
+                              type: 'err',
+                              text: err?.message || 'কভার আপডেট করা যায়নি।',
+                            })
+                          } finally {
+                            setUpdatingBookKey(null)
+                            ev.target.value = ''
+                          }
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `"${book.source}" বইয়ের সব ${book.chapterCount}টি অধ্যায় স্থায়ীভাবে মুছে ফেলতে চান?`
+                          )
+                        ) {
+                          return
+                        }
+                        setUpdatingBookKey(bKey)
+                        try {
+                          const { error } = await supabase
+                            .from('articles')
+                            .delete()
+                            .eq('source', book.source)
+                            .eq('section', book.section)
+                          if (error) throw error
+                          await fetchPublishedBooks()
+                          onPublished?.()
+                        } catch (err: any) {
+                          setResultMsg({
+                            type: 'err',
+                            text: err?.message || 'বইটি ডিলিট করা যায়নি।',
+                          })
+                        } finally {
+                          setUpdatingBookKey(null)
+                        }
+                      }}
+                      title="পুরো বই মুছে ফেলুন"
+                      className="p-1.5 rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 disabled:opacity-50"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

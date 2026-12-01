@@ -61,6 +61,8 @@ export interface PdfExtractSummary {
   frontMatterText: string
   backMatterText: string
   importReport: PdfImportReport
+  coverBlob?: Blob | null
+  coverPreviewUrl?: string | null
 }
 
 interface RawSpan {
@@ -762,6 +764,33 @@ function attachImagesToChapter(
   }
 }
 
+async function extractPdfFirstPageCover(
+  pdf: pdfjsLib.PDFDocumentProxy
+): Promise<{ blob: Blob; previewUrl: string } | null> {
+  try {
+    if (pdf.numPages < 1) return null
+    const page = await pdf.getPage(1)
+    const viewport = page.getViewport({ scale: 1.2 })
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(viewport.width)
+    canvas.height = Math.round(viewport.height)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+
+    await Promise.race([
+      page.render({ canvasContext: ctx, viewport, canvas } as any).promise,
+      new Promise<void>(resolve => setTimeout(resolve, 3500)),
+    ])
+
+    const rawBlob = await new Promise<Blob | null>(res => canvas.toBlob(b => res(b), 'image/png'))
+    if (!rawBlob) return null
+    const compressed = await compressImageToWebP(rawBlob, 600, 120 * 1024)
+    return { blob: compressed.blob, previewUrl: compressed.previewUrl }
+  } catch {
+    return null
+  }
+}
+
 export async function extractPdfBookWithGeometry(
   arrayBuffer: ArrayBuffer,
   options: {
@@ -774,6 +803,7 @@ export async function extractPdfBookWithGeometry(
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
   const totalPages = pdf.numPages
   const outlineEntries = await resolveOutlineEntries(pdf)
+  const autoCover = await extractPdfFirstPageCover(pdf)
 
   const allLines: PdfLine[] = []
   const rawImagesByPage = new Map<number, RawExtractedPageImage[]>()
@@ -961,6 +991,8 @@ export async function extractPdfBookWithGeometry(
       frontMatterText: '',
       backMatterText: '',
       importReport: report,
+      coverBlob: autoCover?.blob ?? null,
+      coverPreviewUrl: autoCover?.previewUrl ?? null,
     }
   }
 
@@ -1200,6 +1232,8 @@ export async function extractPdfBookWithGeometry(
           frontMatterText,
           backMatterText,
           importReport: report,
+          coverBlob: autoCover?.blob ?? null,
+          coverPreviewUrl: autoCover?.previewUrl ?? null,
         }
       }
     }
@@ -1242,5 +1276,7 @@ export async function extractPdfBookWithGeometry(
     frontMatterText: '',
     backMatterText: '',
     importReport: report,
+    coverBlob: autoCover?.blob ?? null,
+    coverPreviewUrl: autoCover?.previewUrl ?? null,
   }
 }

@@ -91,3 +91,37 @@ export async function uploadBookImageToStorage(
   const { data } = supabase.storage.from('book-images').getPublicUrl(path)
   return data.publicUrl
 }
+
+/**
+ * Uploads a compressed WebP book cover image to Supabase Storage `book-images` bucket
+ * and returns its public URL.
+ */
+export async function uploadBookCoverToStorage(
+  blob: Blob,
+  bookSlug: string
+): Promise<string> {
+  const safeSlug =
+    bookSlug
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40) || 'book'
+  const path = `books/${safeSlug}/cover-${Date.now()}.webp`
+
+  const { error } = await supabase.storage.from('book-images').upload(path, blob, {
+    contentType: 'image/webp',
+    cacheControl: '31536000',
+    upsert: true,
+  })
+
+  if (error) {
+    throw new Error(
+      error.message.includes('Bucket not found')
+        ? 'Supabase Storage-এ "book-images" বাকেট তৈরি করা নেই। SQL মাইগ্রেশনটি চালিয়ে নিন।'
+        : error.message
+    )
+  }
+
+  const { data } = supabase.storage.from('book-images').getPublicUrl(path)
+  return data.publicUrl
+}
