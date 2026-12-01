@@ -82,6 +82,7 @@ export function useDailySummary(): DailySummary {
           .select('id', { count: 'exact', head: true })
           .eq('user_id', user.id)
           .eq('is_seen', true)
+          .not('next_review', 'is', null)
           .lte('next_review', today),
         supabase
           .from('profiles')

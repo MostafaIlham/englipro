@@ -12,10 +12,9 @@ import {
   loadUserDripState,
   assignDripSet,
   LEITNER_INTERVAL_DAYS,
-  addDaysISO,
-  todayISO,
   type JoinedDailyWord,
 } from '../../lib/dailyDrip'
+import { addDhakaDaysISO, getDhakaTodayISO } from '../../lib/dhakaDate'
 import { reviewWordWithFSRS, isWordLeech } from '../../lib/fsrsScheduler'
 import { useDailySummary } from '../../hooks/useDailySummary'
 
@@ -111,8 +110,9 @@ export default function DailyWords() {
 
   const handleMarkLearned = async (item: JoinedDailyWord) => {
     if (!user) return
-    const today = todayISO()
-    const nextReview = addDaysISO(today, LEITNER_INTERVAL_DAYS[item.leitner_box || 1])
+    const today = getDhakaTodayISO()
+    const intervalDays = Math.max(1, LEITNER_INTERVAL_DAYS[item.leitner_box || 1] || 1)
+    const nextReview = addDhakaDaysISO(today, intervalDays)
     try {
       const { error } = await supabase
         .from('user_words')
@@ -201,11 +201,12 @@ export default function DailyWords() {
 
     setUpdatingCard(true)
     try {
-      const today = todayISO()
+      const today = getDhakaTodayISO()
+      const minTomorrow = addDhakaDaysISO(today, 1)
       const responseMs = Date.now() - cardShownAt
       const fsrsResult = await reviewWordWithFSRS(current.word_id || current.id, gotIt, responseMs)
       const nextBox = fsrsResult.leitnerBox
-      const nextReview = fsrsResult.nextReviewISO
+      const nextReview = fsrsResult.nextReviewISO < minTomorrow ? minTomorrow : fsrsResult.nextReviewISO
 
       const { error } = await supabase
         .from('user_words')
@@ -233,9 +234,7 @@ export default function DailyWords() {
         const exists = prev.some(w => w.id === current.id)
         return exists ? prev.map(w => (w.id === current.id ? updated : w)) : [...prev, updated]
       })
-      if (gotIt) {
-        setDueReviewWords(prev => prev.filter(w => w.id !== current.id))
-      }
+      setDueReviewWords(prev => prev.filter(w => w.id !== current.id))
       await refreshSummary()
 
       if (flashIndex + 1 < flashcardQueue.length) {
@@ -511,23 +510,25 @@ export default function DailyWords() {
             <button
               onClick={() => handleFlashcardResult(false)}
               disabled={updatingCard}
-              className="flex flex-col items-center gap-1.5 group"
+              className="flex flex-col items-center gap-1 group"
             >
               <div className="w-16 h-16 rounded-full bg-[#E13838] hover:bg-[#c82d2d] text-white shadow-lg flex items-center justify-center transition-transform group-active:scale-90">
                 <X size={28} strokeWidth={2.8} />
               </div>
               <span className="text-xs font-extrabold text-[#11231D]">আবার</span>
+              <span className="text-[10px] font-semibold text-slate-500">কাল দেখাব</span>
             </button>
 
             <button
               onClick={() => handleFlashcardResult(true)}
               disabled={updatingCard}
-              className="flex flex-col items-center gap-1.5 group"
+              className="flex flex-col items-center gap-1 group"
             >
               <div className="w-16 h-16 rounded-full bg-[#08543F] hover:bg-[#064030] text-white shadow-lg flex items-center justify-center transition-transform group-active:scale-90">
                 <Check size={28} strokeWidth={2.8} />
               </div>
               <span className="text-xs font-extrabold text-[#11231D]">জানি</span>
+              <span className="text-[10px] font-semibold text-[#08543F]">আরও পরে দেখাব</span>
             </button>
           </div>
 
@@ -587,7 +588,7 @@ export default function DailyWords() {
             onClick={() => startFlashcards(dueReviewWords.slice(0, 20))}
             className="px-3.5 py-2 rounded-full bg-[#11231D] text-white text-xs font-bold shrink-0"
           >
-            ২০টি রিভিউ
+            ২০টি রিভিশন
           </button>
         </div>
       )}
@@ -801,7 +802,7 @@ export default function DailyWords() {
             <div className="space-y-4">
               <div className="card-plain space-y-3">
                 <h2 className="font-display text-xl font-bold text-[#0B2A22]">
-                  আজকের রিভিশন (Leitner Spaced Repetition)
+                  রিভিশন — আগে শেখা শব্দ
                 </h2>
                 <p className="text-xs text-slate-600 leading-relaxed">
                   ভুলে যাওয়া শব্দগুলো ১ দিন পরপর এবং মনে থাকা শব্দগুলো ২, ৪, ৮ ও ১৬ দিন পরপর এখানে রিভিশনের জন্য আসে।
@@ -818,7 +819,7 @@ export default function DailyWords() {
                 ) : (
                   <div className="p-5 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0] text-center space-y-1">
                     <CheckCircle2 size={24} className="text-[#0A5C46] mx-auto" />
-                    <p className="text-sm font-bold text-[#0B2A22]">আজকের সব রিভিশন শেষ!</p>
+                    <p className="text-sm font-bold text-[#0B2A22]">আজকের রিভিশন শেষ ✓</p>
                     <p className="text-xs text-slate-600">আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।</p>
                   </div>
                 )}

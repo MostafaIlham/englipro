@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import type { DictionaryWord, UserWord } from '../types'
+import { addDhakaDaysISO, getDhakaTodayISO } from './dhakaDate'
 
 export const LEITNER_INTERVAL_DAYS: Record<number, number> = {
   1: 1,
@@ -16,13 +17,11 @@ const DIFFICULTY_RANK: Record<string, number> = {
 }
 
 export function addDaysISO(baseDateStr: string, days: number): string {
-  const d = new Date(baseDateStr + 'T00:00:00')
-  d.setDate(d.getDate() + days)
-  return d.toISOString().split('T')[0]
+  return addDhakaDaysISO(baseDateStr, days)
 }
 
 export function todayISO(): string {
-  return new Date().toISOString().split('T')[0]
+  return getDhakaTodayISO()
 }
 
 export interface JoinedDailyWord extends Omit<UserWord, 'word'> {

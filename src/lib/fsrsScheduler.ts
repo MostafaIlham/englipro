@@ -1,4 +1,5 @@
 import { DefaultScheduler, Rating, type DefaultSchedulerCard } from 'ts-fsrs'
+import { addDhakaDaysISO, getDhakaTodayISO } from './dhakaDate'
 
 const STORAGE_KEY = 'englipro_fsrs_cards_v1'
 const EXAM_DATE_KEY = 'englipro_exam_date'
@@ -165,14 +166,11 @@ export async function reviewWordWithFSRS(
   }
   writeAllCards(all)
 
-  // Ensure at least +1 day if gotIt, or today/tomorrow if Again
-  let nextISO = dueDate.toISOString().split('T')[0]
-  const todayStr = now.toISOString().split('T')[0]
-  if (gotIt && nextISO <= todayStr) {
-    const tmr = new Date(now)
-    tmr.setDate(tmr.getDate() + 1)
-    nextISO = tmr.toISOString().split('T')[0]
-  }
+  // Never Due Today: every reviewed/learned word is scheduled for tomorrow or later in Asia/Dhaka
+  const todayDhaka = getDhakaTodayISO()
+  const minTomorrowDhaka = addDhakaDaysISO(todayDhaka, 1)
+  const dueDhaka = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(dueDate)
+  const nextISO = dueDhaka < minTomorrowDhaka ? minTomorrowDhaka : dueDhaka
 
   return {
     nextReviewISO: nextISO,

@@ -442,14 +442,18 @@ export default function Home() {
           <div className="mt-3 flex flex-col gap-2">
             {!summaryLoading && dueReviewsCount > 0 && (
               <span className="inline-block self-start px-2.5 py-0.5 rounded-full bg-[#11231D]/10 text-[#11231D] text-[10px] font-extrabold">
-                {dueReviewsCount}টি রিভিউ বাকি
+                আগের {dueReviewsCount}টি শব্দ রিভিশন বাকি
               </span>
             )}
             <Link
               to="/daily-words"
               className="w-full py-2.5 px-3 rounded-full bg-[#11231D] hover:bg-[#1a332b] text-white text-xs font-bold text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
             >
-              {!summaryLoading && dueReviewsCount > 0 ? `রিভিউ (${dueReviewsCount}টি)` : 'শব্দ শুরু করুন'}
+              {!summaryLoading && dueReviewsCount > 0
+                ? `রিভিশন করুন (${Math.min(dueReviewsCount, 10)}টি)`
+                : !summaryLoading && doneToday
+                  ? 'আজকের লক্ষ্য সম্পন্ন ✓'
+                  : 'শব্দ শুরু করুন'}
             </Link>
           </div>
         </div>
