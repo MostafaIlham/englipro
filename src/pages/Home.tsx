@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ChevronRight,
@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
 import type { Article, DictionaryWord } from '../types'
 import { useDailySummary } from '../hooks/useDailySummary'
+import { recordStreakIfEligible } from '../lib/streak'
 import WordPopup from '../components/WordPopup'
 import AdminArticlesTab from './admin/AdminArticlesTab'
 import AdminBookTab from './admin/AdminBookTab'
@@ -113,6 +114,17 @@ export default function Home() {
   const [catCounts, setCatCounts] = useState<Record<string, number>>({})
   const [wotdPopupOpen, setWotdPopupOpen] = useState(false)
   const [wotdContextSentence, setWotdContextSentence] = useState<string | null>(null)
+  const streakSyncRef = useRef(false)
+
+  useEffect(() => {
+    if (!user || summaryLoading || !doneToday || streak !== 0 || streakSyncRef.current) return
+    streakSyncRef.current = true
+    void recordStreakIfEligible(user.id).then(updatedStreak => {
+      if (updatedStreak !== null) {
+        void refreshSummary()
+      }
+    })
+  }, [user, summaryLoading, doneToday, streak, refreshSummary])
 
   // Inline Admin Quick-Add state
   const [showAdminUploader, setShowAdminUploader] = useState(false)
