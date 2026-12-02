@@ -7,6 +7,7 @@ import {
   type ChangeEvent,
   type MouseEvent,
 } from 'react'
+import { Link } from 'react-router-dom'
 import * as pdfjsLib from 'pdfjs-dist'
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
@@ -26,17 +27,26 @@ import {
   Image as ImageIcon,
   EyeOff,
   Square,
+  ExternalLink,
+  BookOpen,
+  ShieldCheck,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { countWordsInBlocks } from '../../lib/bookBlockCompiler'
 import {
+  applyCroppedFigureToBlocks,
+  uploadAndRecordFigureAsset,
+} from '../../lib/bookFigureAssets'
+import {
   buildDraftChaptersFromPages,
-  type BuiltDraftChapter,
   type ChapterHint,
 } from '../../lib/bookPostProcessor'
+import { cropPdfPageRegion } from '../../components/admin/PdfPageCanvasCropper'
+import BookChapterReviewEditor from '../../components/admin/BookChapterReviewEditor'
 import type {
   BookCategory,
+  BookChapterRecord,
   BookLevel,
   BookPageRecord,
   BookPageStatus,
@@ -55,26 +65,26 @@ type BookPageStatusRow = Pick<
   'book_id' | 'page' | 'status' | 'error' | 'updated_at'
 >
 
-interface ChapterSummaryItem {
-  idx: number
-  title: string
-  startPage: number | null
-  endPage: number | null
-  wordCount: number
+interface StudioChapterEntry {
+  chapter: BookChapterRecord
+  draftBlocks: DraftContentBlock[]
   visibleCount: number
   quarantinedCount: number
   figureCount: number
+  uncroppedFigureCount: number
 }
 
 interface ExistingChapterJoin {
   id: string
+  book_id: string
   idx: number
   title: string
   start_page: number | null
   end_page: number | null
+  published_blocks: BookChapterRecord['published_blocks']
   word_count: number
   published_at: string | null
-  published_blocks: unknown
+  created_at: string
   draft: { blocks: DraftContentBlock[] } | Array<{ blocks: DraftContentBlock[] }> | null
 }
 
@@ -82,30 +92,34 @@ function summarizeBlocks(blocks: DraftContentBlock[]): {
   visibleCount: number
   quarantinedCount: number
   figureCount: number
+  uncroppedFigureCount: number
 } {
   let visibleCount = 0
   let quarantinedCount = 0
   let figureCount = 0
+  let uncroppedFigureCount = 0
   for (const b of blocks) {
     if (b.hidden) {
       quarantinedCount += 1
     } else {
       visibleCount += 1
-      if (b.type === 'figure') figureCount += 1
+      if (b.type === 'figure') {
+        figureCount += 1
+        if (!b.imageUrl) uncroppedFigureCount += 1
+      }
     }
   }
-  return { visibleCount, quarantinedCount, figureCount }
+  return { visibleCount, quarantinedCount, figureCount, uncroppedFigureCount }
 }
 
-function summarizeBuiltChapter(ch: BuiltDraftChapter): ChapterSummaryItem {
-  const counts = summarizeBlocks(ch.blocks)
+function buildStudioEntry(
+  chapter: BookChapterRecord,
+  draftBlocks: DraftContentBlock[],
+): StudioChapterEntry {
   return {
-    idx: ch.idx,
-    title: ch.title,
-    startPage: ch.startPage,
-    endPage: ch.endPage,
-    wordCount: countWordsInBlocks(ch.blocks),
-    ...counts,
+    chapter,
+    draftBlocks,
+    ...summarizeBlocks(draftBlocks),
   }
 }
 
@@ -125,7 +139,10 @@ function parseChapterHints(raw: string): ChapterHint[] {
   return hints
 }
 
-function groupErrorSpans(errorPages: number[], maxChunk = OCR_CHUNK_SIZE): Array<{ from: number; to: number }> {
+function groupErrorSpans(
+  errorPages: number[],
+  maxChunk = OCR_CHUNK_SIZE,
+): Array<{ from: number; to: number }> {
   const sorted = Array.from(new Set(errorPages)).sort((a, b) => a - b)
   const spans: Array<{ from: number; to: number }> = []
   for (const p of sorted) {
@@ -234,7 +251,7 @@ function PdfPageThumb({
           setRendered(true)
         }
       } catch {
-        // Ignore transient cancellation/destroy errors during pagination switches
+        // Ignore transient cancellation/cleanup errors during pagination switches
       }
     }
 
@@ -311,6 +328,7 @@ export default function AdminBookStudioTab() {
   const [books, setBooks] = useState<BookRecord[]>([])
   const [loadingBooks, setLoadingBooks] = useState(true)
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null)
+  const [reviewingChapterId, setReviewingChapterId] = useState<string | null>(null)
 
   // New Book Drawer state
   const [showNewBookDrawer, setShowNewBookDrawer] = useState(false)
@@ -343,10 +361,12 @@ export default function AdminBookStudioTab() {
   const [ocrTotalChunks, setOcrTotalChunks] = useState(0)
   const abortOcrRef = useRef(false)
 
-  // Step 3: Draft chapter builder state
+  // Step 3 & Step 4: Draft chapter builder, batch figure cropper & book visibility
   const [chapterHintsText, setChapterHintsText] = useState('')
   const [buildingChapters, setBuildingChapters] = useState(false)
-  const [chapterSummaries, setChapterSummaries] = useState<ChapterSummaryItem[]>([])
+  const [studioChapters, setStudioChapters] = useState<StudioChapterEntry[]>([])
+  const [autoCroppingAll, setAutoCroppingAll] = useState(false)
+  const [togglingBookLive, setTogglingBookLive] = useState(false)
 
   // Status banner
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null)
@@ -419,32 +439,38 @@ export default function AdminBookStudioTab() {
     }
   }, [])
 
-  const fetchExistingChapterSummaries = useCallback(async (bookId: string) => {
+  const fetchExistingChapterEntries = useCallback(async (bookId: string) => {
     const { data, error } = await supabase
       .from('book_chapters')
-      .select('id, idx, title, start_page, end_page, word_count, published_at, published_blocks, draft:book_chapter_drafts(blocks)')
+      .select(
+        'id, book_id, idx, title, start_page, end_page, word_count, published_at, published_blocks, created_at, draft:book_chapter_drafts(blocks)',
+      )
       .eq('book_id', bookId)
       .order('idx', { ascending: true })
 
     if (error || !data) {
-      setChapterSummaries([])
+      setStudioChapters([])
       return
     }
 
-    const mapped: ChapterSummaryItem[] = (data as ExistingChapterJoin[]).map((row) => {
+    const mapped: StudioChapterEntry[] = (data as ExistingChapterJoin[]).map((row) => {
       const draftObj = Array.isArray(row.draft) ? row.draft[0] : row.draft
       const blocks = Array.isArray(draftObj?.blocks) ? draftObj.blocks : []
-      const counts = summarizeBlocks(blocks)
-      return {
+      const chapterRecord: BookChapterRecord = {
+        id: row.id,
+        book_id: row.book_id,
         idx: row.idx,
         title: row.title,
-        startPage: row.start_page,
-        endPage: row.end_page,
-        wordCount: row.word_count,
-        ...counts,
+        start_page: row.start_page,
+        end_page: row.end_page,
+        published_blocks: row.published_blocks,
+        word_count: row.word_count,
+        published_at: row.published_at,
+        created_at: row.created_at,
       }
+      return buildStudioEntry(chapterRecord, blocks)
     })
-    setChapterSummaries(mapped)
+    setStudioChapters(mapped)
   }, [])
 
   // Sync range & book sub-data whenever selectedBookId or source_path changes
@@ -455,6 +481,7 @@ export default function AdminBookStudioTab() {
 
     async function loadSelectedBookDetails() {
       const targetBook = booksRef.current.find((b) => b.id === targetBookId)
+      setReviewingChapterId(null)
       setThumbBatchIdx(0)
       setPickTarget('start')
       const maxP = Math.max(1, targetBook?.page_count ?? 1)
@@ -465,7 +492,7 @@ export default function AdminBookStudioTab() {
 
       await Promise.all([
         fetchBookPagesStatus(targetBookId),
-        fetchExistingChapterSummaries(targetBookId),
+        fetchExistingChapterEntries(targetBookId),
       ])
 
       if (cancelled) return
@@ -522,7 +549,7 @@ export default function AdminBookStudioTab() {
     selectedBookId,
     selectedSourcePath,
     fetchBookPagesStatus,
-    fetchExistingChapterSummaries,
+    fetchExistingChapterEntries,
     replacePdfDoc,
   ])
 
@@ -877,23 +904,23 @@ export default function AdminBookStudioTab() {
           })),
           { onConflict: 'book_id,idx' },
         )
-        .select('id, idx')
+        .select('*')
 
       if (chapErr || !upsertedChapters) {
         throw chapErr || new Error('book_chapters সেভ করা যায়নি')
       }
 
-      const idByIdx = new Map<number, string>()
-      for (const row of upsertedChapters as Array<{ id: string; idx: number }>) {
-        idByIdx.set(row.idx, row.id)
+      const chapterRecordByIdx = new Map<number, BookChapterRecord>()
+      for (const row of upsertedChapters as BookChapterRecord[]) {
+        chapterRecordByIdx.set(row.idx, row)
       }
 
       const draftRows = builtChapters
         .map((ch) => {
-          const cid = idByIdx.get(ch.idx)
-          if (!cid) return null
+          const rec = chapterRecordByIdx.get(ch.idx)
+          if (!rec) return null
           return {
-            chapter_id: cid,
+            chapter_id: rec.id,
             blocks: ch.blocks,
             updated_at: nowIso,
           }
@@ -916,9 +943,12 @@ export default function AdminBookStudioTab() {
         .gt('idx', builtChapters.length)
         .is('published_at', null)
 
+      const nextStatus: BookRecord['status'] =
+        selectedBook.status === 'published' ? 'published' : 'review'
+
       const { data: updatedBook } = await supabase
         .from('books')
-        .update({ status: 'review', updated_at: nowIso })
+        .update({ status: nextStatus, updated_at: nowIso })
         .eq('id', selectedBook.id)
         .select('*')
         .single()
@@ -929,10 +959,17 @@ export default function AdminBookStudioTab() {
         )
       }
 
-      setChapterSummaries(builtChapters.map(summarizeBuiltChapter))
+      const entries: StudioChapterEntry[] = builtChapters
+        .map((ch) => {
+          const rec = chapterRecordByIdx.get(ch.idx)
+          return rec ? buildStudioEntry(rec, ch.blocks) : null
+        })
+        .filter((item): item is StudioChapterEntry => item !== null)
+      setStudioChapters(entries)
+
       setFeedback({
         ok: true,
-        msg: `${builtChapters.length}টি চ্যাপ্টার ড্রাফট তৈরি ও সেভ হয়েছে!`,
+        msg: `${builtChapters.length}টি চ্যাপ্টার ড্রাফট তৈরি ও সেভ হয়েছে! নিচে "Review & Publish" দিয়ে সম্পাদনা ও প্রকাশ করুন।`,
       })
     } catch (err) {
       setFeedback({
@@ -943,6 +980,193 @@ export default function AdminBookStudioTab() {
       setBuildingChapters(false)
     }
   }
+
+  const totalUncroppedFigures = useMemo(
+    () => studioChapters.reduce((sum, ch) => sum + ch.uncroppedFigureCount, 0),
+    [studioChapters],
+  )
+
+  const publishedChapterCount = useMemo(
+    () => studioChapters.filter((ch) => Boolean(ch.chapter.published_at)).length,
+    [studioChapters],
+  )
+
+  const handleAutoCropAllFigures = async () => {
+    if (!selectedBook || !pdfDoc || totalUncroppedFigures === 0) return
+    setAutoCroppingAll(true)
+    setFeedback(null)
+    let croppedTotal = 0
+    let quarantinedTotal = 0
+
+    try {
+      const updatedEntries: StudioChapterEntry[] = []
+
+      for (const entry of studioChapters) {
+        if (entry.uncroppedFigureCount === 0) {
+          updatedEntries.push(entry)
+          continue
+        }
+
+        let nextBlocks = [...entry.draftBlocks]
+        let modified = false
+
+        for (let idx = 0; idx < nextBlocks.length; idx++) {
+          const b = nextBlocks[idx]
+          if (b.hidden || b.type !== 'figure' || b.imageUrl || !b.src?.bbox) {
+            continue
+          }
+
+          const { page, bbox } = b.src
+          const { blob, width, height } = await cropPdfPageRegion(pdfDoc, page, bbox, 2.5)
+          const publicUrl = await uploadAndRecordFigureAsset({
+            bookId: selectedBook.id,
+            chapterId: entry.chapter.id,
+            page,
+            blob,
+            width,
+            height,
+            bbox,
+            suffix: String(croppedTotal),
+          })
+
+          const applied = applyCroppedFigureToBlocks({
+            blocks: nextBlocks,
+            targetFigureId: b.id,
+            imageUrl: publicUrl,
+            width,
+            height,
+            page,
+            bbox,
+          })
+          nextBlocks = applied.blocks
+          quarantinedTotal += applied.quarantinedCount
+          croppedTotal += 1
+          modified = true
+        }
+
+        if (modified) {
+          const { error: saveErr } = await supabase
+            .from('book_chapter_drafts')
+            .upsert(
+              {
+                chapter_id: entry.chapter.id,
+                blocks: nextBlocks,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: 'chapter_id' },
+            )
+          if (saveErr) throw saveErr
+        }
+
+        updatedEntries.push(buildStudioEntry(entry.chapter, nextBlocks))
+      }
+
+      setStudioChapters(updatedEntries)
+      setFeedback({
+        ok: true,
+        msg: `${croppedTotal}টি ফিগার ২.৫× রেজুলেশনে ক্রপ হয়েছে এবং ${quarantinedTotal}টি ওভারল্যাপিং লেবেল কোয়ারেন্টাইন করা হয়েছে!`,
+      })
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Auto-crop ব্যর্থ হয়েছে।',
+      })
+    } finally {
+      setAutoCroppingAll(false)
+    }
+  }
+
+  const handleConfirmRightsFromHeader = async (checked: boolean) => {
+    if (!selectedBook || !checked || selectedBook.rights_confirmed) return
+    try {
+      const { data, error } = await supabase
+        .from('books')
+        .update({
+          rights_confirmed: true,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', selectedBook.id)
+        .select('*')
+        .single()
+
+      if (error) throw error
+      if (data) {
+        setBooks((prev) =>
+          prev.map((b) => (b.id === selectedBook.id ? (data as BookRecord) : b)),
+        )
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Rights আপডেট করা যায়নি।',
+      })
+    }
+  }
+
+  const handleToggleBookLive = async () => {
+    if (!selectedBook) return
+    const nextPublished = selectedBook.status !== 'published'
+    if (nextPublished) {
+      if (!selectedBook.rights_confirmed) {
+        setFeedback({
+          ok: false,
+          msg: 'বই লাইভ করার আগে নিচের Rights Confirmation চেকবক্সে টিক দিন।',
+        })
+        return
+      }
+      if (publishedChapterCount === 0) {
+        setFeedback({
+          ok: false,
+          msg: 'বই লাইভ করার আগে কমপক্ষে ১টি অধ্যায় Review & Publish করুন।',
+        })
+        return
+      }
+    }
+
+    setTogglingBookLive(true)
+    setFeedback(null)
+    try {
+      const nowIso = new Date().toISOString()
+      const { data, error } = await supabase
+        .from('books')
+        .update({
+          status: nextPublished ? 'published' : 'review',
+          published_at: nextPublished ? selectedBook.published_at || nowIso : null,
+          updated_at: nowIso,
+        })
+        .eq('id', selectedBook.id)
+        .select('*')
+        .single()
+
+      if (error) throw error
+      if (data) {
+        setBooks((prev) =>
+          prev.map((b) => (b.id === selectedBook.id ? (data as BookRecord) : b)),
+        )
+      }
+      setFeedback({
+        ok: true,
+        msg: nextPublished
+          ? `"${selectedBook.title}" এখন পাঠাগারে লাইভ হয়েছে!`
+          : `"${selectedBook.title}" Unpublish করে Draft/Review মোডে নেওয়া হয়েছে।`,
+      })
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'বইয়ের স্ট্যাটাস পরিবর্তন করা যায়নি।',
+      })
+    } finally {
+      setTogglingBookLive(false)
+    }
+  }
+
+  const reviewingEntry = useMemo(
+    () =>
+      reviewingChapterId
+        ? studioChapters.find((entry) => entry.chapter.id === reviewingChapterId) ?? null
+        : null,
+    [studioChapters, reviewingChapterId],
+  )
 
   const totalBatches = Math.max(1, Math.ceil(totalPdfPages / THUMBS_PER_PAGE))
   const safeBatchIdx = Math.min(thumbBatchIdx, totalBatches - 1)
@@ -957,6 +1181,35 @@ export default function AdminBookStudioTab() {
     return arr
   }, [pdfDoc, totalPdfPages, batchStartPage, batchEndPage])
 
+  if (selectedBook && reviewingEntry) {
+    return (
+      <BookChapterReviewEditor
+        key={reviewingEntry.chapter.id}
+        book={selectedBook}
+        chapter={reviewingEntry.chapter}
+        initialBlocks={reviewingEntry.draftBlocks}
+        pdfDoc={pdfDoc}
+        loadingPdf={loadingPdf}
+        publishedChapterCount={publishedChapterCount}
+        onBack={() => setReviewingChapterId(null)}
+        onChapterUpdated={(updatedChapter, latestDraftBlocks) => {
+          setStudioChapters((prev) =>
+            prev.map((entry) =>
+              entry.chapter.id === updatedChapter.id
+                ? buildStudioEntry(updatedChapter, latestDraftBlocks)
+                : entry,
+            ),
+          )
+        }}
+        onBookUpdated={(updatedBook) => {
+          setBooks((prev) =>
+            prev.map((b) => (b.id === updatedBook.id ? updatedBook : b)),
+          )
+        }}
+      />
+    )
+  }
+
   return (
     <div className="space-y-4">
       {/* ── Book Selector & New Book Header ─────────────────────────────── */}
@@ -964,10 +1217,10 @@ export default function AdminBookStudioTab() {
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <h2 className="font-serif text-xl font-semibold text-ink">
-              Book Studio (OCR Pipeline)
+              Book Studio (OCR & Review Pipeline)
             </h2>
             <p className="text-xs text-ink-3 mt-0.5">
-              প্রাইভেট PDF থেকে Mistral OCR চালিয়ে স্ট্রাকচার্ড চ্যাপ্টার ড্রাফট তৈরি করুন।
+              প্রাইভেট PDF থেকে Mistral OCR চালিয়ে ব্লক রিভিউ, ডায়াগ্রাম ক্রপ ও পাবলিশ করুন।
             </p>
           </div>
           <button
@@ -1103,6 +1356,74 @@ export default function AdminBookStudioTab() {
             })}
           </div>
         )}
+
+        {/* Selected Book Publish Live / Rights Controls */}
+        {selectedBook && (
+          <div className="pt-3 border-t border-ink/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedBook.rights_confirmed ? (
+                <span className="inline-flex items-center gap-1 text-brand font-semibold">
+                  <ShieldCheck size={14} />
+                  <span>Rights confirmed</span>
+                </span>
+              ) : (
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gold-soft/70 border border-gold/30 text-ink font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={false}
+                    onChange={(e) => handleConfirmRightsFromHeader(e.target.checked)}
+                    className="rounded border-ink/30 text-brand"
+                  />
+                  <span>Publish rights confirmed</span>
+                </label>
+              )}
+
+              {(selectedBook.status === 'published' || publishedChapterCount > 0) && (
+                <Link
+                  to={`/book/${selectedBook.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-leaf-soft text-brand-900 border border-brand/20 font-semibold press"
+                >
+                  <span>Open Reader</span>
+                  <ExternalLink size={12} />
+                </Link>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleToggleBookLive}
+              disabled={
+                togglingBookLive ||
+                (selectedBook.status !== 'published' &&
+                  (!selectedBook.rights_confirmed || publishedChapterCount === 0))
+              }
+              title={
+                selectedBook.status !== 'published' &&
+                (!selectedBook.rights_confirmed || publishedChapterCount === 0)
+                  ? 'Rights confirm করুন এবং কমপক্ষে ১টি অধ্যায় পাবলিশ করুন'
+                  : undefined
+              }
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border font-semibold press disabled:opacity-45 ${
+                selectedBook.status === 'published'
+                  ? 'bg-terra-soft border-terra/30 text-terra'
+                  : 'bg-brand text-white border-brand shadow-e1'
+              }`}
+            >
+              {togglingBookLive ? (
+                <Loader2 size={13} className="animate-spin" />
+              ) : (
+                <BookOpen size={13} />
+              )}
+              <span>
+                {selectedBook.status === 'published'
+                  ? 'Unpublish to Draft'
+                  : 'Publish Book Live'}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Feedback Banner */}
@@ -1169,7 +1490,6 @@ export default function AdminBookStudioTab() {
 
             {!loadingPdf && totalPdfPages > 0 && (
               <>
-                {/* Manual Inputs + Mobile Pick Toggle */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-surface-2/60 border border-ink/10">
                   <div className="flex items-center gap-1.5">
                     <span className="text-[11px] font-semibold text-ink-3 mr-1">
@@ -1234,7 +1554,6 @@ export default function AdminBookStudioTab() {
                   </div>
                 </div>
 
-                {/* Paginated Lazy Thumbnail Grid (24/view) */}
                 {pdfDoc && visibleBatchPages.length > 0 && (
                   <div className="space-y-3">
                     <div className="flex items-center justify-between text-xs">
@@ -1289,7 +1608,6 @@ export default function AdminBookStudioTab() {
                   </div>
                 )}
 
-                {/* Live Range & Cost Summary Bar */}
                 <div className="p-3.5 rounded-xl bg-brand-50 border border-brand/20 flex flex-wrap items-center justify-between gap-2.5">
                   <p className="text-xs font-semibold text-brand tabular-nums">
                     Selected: Page {normalizedRange.from} – {normalizedRange.to} (
@@ -1418,14 +1736,14 @@ export default function AdminBookStudioTab() {
             )}
           </section>
 
-          {/* ── STEP 3: Build Draft Chapters ─────────────────────────────── */}
+          {/* ── STEP 3 & 4: Build Draft Chapters + Review & Publish List ───── */}
           <section className="bg-surface border border-ink/10 rounded-card p-4 sm:p-5 space-y-4 shadow-e1">
             <div>
               <span className="text-[11px] font-semibold uppercase tracking-wider text-brand">
-                Step 3 · Build Draft Chapters
+                Step 3 & 4 · Draft Chapters, Review & Publish
               </span>
               <h3 className="font-serif text-base font-semibold text-ink">
-                কাঁচা OCR থেকে চ্যাপ্টার ড্রাফট তৈরি
+                চ্যাপ্টার ড্রাফট তৈরি, রিভিউ ও পাবলিশ
               </h3>
             </div>
 
@@ -1460,51 +1778,108 @@ export default function AdminBookStudioTab() {
               </span>
             </button>
 
-            {chapterSummaries.length > 0 && (
-              <div className="space-y-2.5 pt-2">
-                <div className="flex items-center justify-between gap-2">
+            {studioChapters.length > 0 && (
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-ink-2 flex items-center gap-1.5">
                     <FileText size={14} className="text-brand" />
-                    <span>তৈরি করা অধ্যায়সমূহ ({chapterSummaries.length}টি)</span>
+                    <span>
+                      অধ্যায় তালিকা ({studioChapters.length}টি · {publishedChapterCount} Published)
+                    </span>
                   </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-leaf-soft text-brand-900 text-[11px] font-semibold inline-flex items-center gap-1">
-                    <Sparkles size={11} />
-                    <span>Ready for Step 4 Review & Figure Cropper</span>
-                  </span>
+
+                  {totalUncroppedFigures > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleAutoCropAllFigures}
+                      disabled={autoCroppingAll || !pdfDoc}
+                      className="px-3 py-1.5 rounded-full bg-gold-soft border border-gold/30 text-gold-ink text-xs font-semibold inline-flex items-center gap-1.5 press disabled:opacity-50"
+                    >
+                      {autoCroppingAll ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Sparkles size={12} />
+                      )}
+                      <span>
+                        Auto-Crop All Figures ({totalUncroppedFigures})
+                      </span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="divide-y divide-ink/10 rounded-xl border border-ink/10 overflow-hidden">
-                  {chapterSummaries.map((ch) => (
-                    <div
-                      key={ch.idx}
-                      className="p-3 bg-surface-2/30 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-serif font-semibold text-ink truncate">
-                          {ch.idx}. {ch.title}
-                        </p>
-                        <p className="text-[11px] text-ink-3 tabular-nums">
-                          {ch.startPage && ch.endPage
-                            ? `Page ${ch.startPage}–${ch.endPage}`
-                            : 'Page range N/A'}{' '}
-                          · {ch.wordCount} শব্দ
-                        </p>
+                  {studioChapters.map((entry) => {
+                    const { chapter } = entry
+                    const isPublished = Boolean(chapter.published_at)
+                    return (
+                      <div
+                        key={chapter.id}
+                        className="p-3 bg-surface-2/30 flex flex-col gap-2.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-serif font-semibold text-ink truncate">
+                                {chapter.idx}. {chapter.title}
+                              </p>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                                  isPublished
+                                    ? 'bg-leaf-soft text-brand-900 border-brand/25'
+                                    : 'bg-surface border-ink/15 text-ink-3'
+                                }`}
+                              >
+                                {isPublished ? 'Published ✓' : 'Draft'}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-ink-3 tabular-nums mt-0.5">
+                              {chapter.start_page && chapter.end_page
+                                ? `Page ${chapter.start_page}–${chapter.end_page}`
+                                : 'Page range N/A'}{' '}
+                              · {chapter.word_count} শব্দ
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {isPublished && (
+                              <Link
+                                to={`/book/${selectedBook.id}?chapter=${chapter.idx}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2.5 py-1.5 rounded-full bg-surface border border-ink/15 text-ink-2 hover:text-brand font-semibold inline-flex items-center gap-1 press"
+                              >
+                                <span>Read</span>
+                                <ExternalLink size={11} />
+                              </Link>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setReviewingChapterId(chapter.id)}
+                              className="px-3.5 py-1.5 rounded-full bg-brand text-white font-semibold inline-flex items-center gap-1 press shadow-e1"
+                            >
+                              <span>Review & Publish</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold tabular-nums">
+                          <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand">
+                            {entry.visibleCount} visible
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-gold-soft text-gold-ink inline-flex items-center gap-1">
+                            <EyeOff size={11} />
+                            {entry.quarantinedCount} hidden
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-surface border border-ink/15 text-ink-2 inline-flex items-center gap-1">
+                            <ImageIcon size={11} />
+                            {entry.figureCount} figures
+                            {entry.uncroppedFigureCount > 0 &&
+                              ` (${entry.uncroppedFigureCount} uncropped)`}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold tabular-nums">
-                        <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand">
-                          {ch.visibleCount} visible
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-gold-soft text-gold-ink inline-flex items-center gap-1">
-                          <EyeOff size={11} />
-                          {ch.quarantinedCount} hidden
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full bg-surface border border-ink/15 text-ink-2 inline-flex items-center gap-1">
-                          <ImageIcon size={11} />
-                          {ch.figureCount} figures
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )}
