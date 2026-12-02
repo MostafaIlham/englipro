@@ -94,16 +94,54 @@ export function isWordLeech(wordId: string): boolean {
   return (cards[wordId]?.lapses || 0) >= 8
 }
 
-export async function reviewWordWithFSRS(
-  wordId: string,
-  gotIt: boolean,
-  responseMs?: number
-): Promise<{
-  nextReviewISO: string
-  leitnerBox: 1 | 2 | 3 | 4 | 5
+export interface ScheduledReviewResult {
+  leitner_box: 1 | 2 | 3 | 4 | 5
+  next_review: string
   stability: number
   isLeech: boolean
-}> {
+}
+
+const LEITNER_DAYS: Record<number, number> = {
+  1: 1,
+  2: 2,
+  3: 4,
+  4: 8,
+  5: 16,
+}
+
+function clampLeitnerBox(box?: number | null): 1 | 2 | 3 | 4 | 5 {
+  if (!box || box <= 1) return 1
+  if (box === 2) return 2
+  if (box === 3) return 3
+  if (box === 4) return 4
+  return 5
+}
+
+/**
+ * Single unified review scheduler used by both `handleMarkLearned` and `handleFlashcardResult`.
+ * Computes `{ leitner_box, next_review }` in Asia/Dhaka dates and always enforces `Math.max(1, days)`.
+ */
+export async function scheduleReview(params: {
+  wordId: string
+  gotIt: boolean
+  responseMs?: number
+  currentBox?: number | null
+  mode?: 'mark_learned' | 'flashcard'
+}): Promise<ScheduledReviewResult> {
+  const { wordId, gotIt, responseMs, currentBox, mode = 'flashcard' } = params
+  const todayDhaka = getDhakaTodayISO()
+
+  if (mode === 'mark_learned') {
+    const safeBox = clampLeitnerBox(currentBox)
+    const days = Math.max(1, LEITNER_DAYS[safeBox] || 1)
+    return {
+      leitner_box: safeBox,
+      next_review: addDhakaDaysISO(todayDhaka, days),
+      stability: getWordStability(wordId),
+      isLeech: isWordLeech(wordId),
+    }
+  }
+
   const now = new Date()
   const scheduler = await DefaultScheduler({
     version: 'FSRS-6',
@@ -142,11 +180,12 @@ export async function reviewWordWithFSRS(
   })
 
   const nextCard = result.card
-  const stability = Number((nextCard as any).stability ?? (gotIt ? 2 : 0.5))
-  const difficulty = Number((nextCard as any).difficulty ?? 5)
-  const lapses = Number((nextCard as any).lapses ?? (gotIt ? 0 : 1))
-  const reps = Number((nextCard as any).reps ?? 1)
-  const state = Number((nextCard as any).state ?? 1)
+  const cardMetrics = nextCard as unknown as Record<string, unknown>
+  const stability = Number(cardMetrics.stability ?? (gotIt ? 2 : 0.5))
+  const difficulty = Number(cardMetrics.difficulty ?? 5)
+  const lapses = Number(cardMetrics.lapses ?? (gotIt ? 0 : 1))
+  const reps = Number(cardMetrics.reps ?? 1)
+  const state = Number(cardMetrics.state ?? 1)
   const dueDate = nextCard.dueAt instanceof Date ? nextCard.dueAt : new Date(nextCard.dueAt)
   const lastRev = nextCard.lastReviewAt instanceof Date ? nextCard.lastReviewAt.toISOString() : now.toISOString()
 
@@ -159,23 +198,44 @@ export async function reviewWordWithFSRS(
     dueAt: dueDate.toISOString(),
     lastReviewAt: lastRev,
     raw: {
-      ...(nextCard as unknown as Record<string, unknown>),
+      ...cardMetrics,
       dueAt: dueDate.toISOString(),
       lastReviewAt: lastRev,
     },
   }
   writeAllCards(all)
 
-  // Never Due Today: every reviewed/learned word is scheduled for tomorrow or later in Asia/Dhaka
-  const todayDhaka = getDhakaTodayISO()
-  const minTomorrowDhaka = addDhakaDaysISO(todayDhaka, 1)
+  const leitner_box: 1 | 2 | 3 | 4 | 5 = gotIt ? stabilityToBox(stability) : 1
   const dueDhaka = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(dueDate)
-  const nextISO = dueDhaka < minTomorrowDhaka ? minTomorrowDhaka : dueDhaka
+  const todayMs = new Date(`${todayDhaka}T00:00:00Z`).getTime()
+  const dueMs = new Date(`${dueDhaka}T00:00:00Z`).getTime()
+  const rawDays = Math.round((dueMs - todayMs) / (1000 * 60 * 60 * 24))
+  const days = gotIt ? Math.max(1, rawDays) : 1
+  const next_review = addDhakaDaysISO(todayDhaka, days)
 
   return {
-    nextReviewISO: nextISO,
-    leitnerBox: gotIt ? stabilityToBox(stability) : 1,
+    leitner_box,
+    next_review,
     stability,
     isLeech: lapses >= 8,
+  }
+}
+
+export async function reviewWordWithFSRS(
+  wordId: string,
+  gotIt: boolean,
+  responseMs?: number
+): Promise<{
+  nextReviewISO: string
+  leitnerBox: 1 | 2 | 3 | 4 | 5
+  stability: number
+  isLeech: boolean
+}> {
+  const scheduled = await scheduleReview({ wordId, gotIt, responseMs, mode: 'flashcard' })
+  return {
+    nextReviewISO: scheduled.next_review,
+    leitnerBox: scheduled.leitner_box,
+    stability: scheduled.stability,
+    isLeech: scheduled.isLeech,
   }
 }

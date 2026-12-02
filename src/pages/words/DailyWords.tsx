@@ -11,12 +11,12 @@ import Logo from '../../components/Logo'
 import {
   loadUserDripState,
   assignDripSet,
-  LEITNER_INTERVAL_DAYS,
   type JoinedDailyWord,
 } from '../../lib/dailyDrip'
-import { addDhakaDaysISO, dhakaDayStartISO, getDhakaTodayISO } from '../../lib/dhakaDate'
-import { reviewWordWithFSRS, isWordLeech } from '../../lib/fsrsScheduler'
+import { dhakaDayStartISO, getDhakaTodayISO } from '../../lib/dhakaDate'
+import { scheduleReview, isWordLeech } from '../../lib/fsrsScheduler'
 import { recordStreakIfEligible } from '../../lib/streak'
+import { VOCAB_TRACKS, getVocabTrack } from '../../lib/vocabTracks'
 import { useDailySummary } from '../../hooks/useDailySummary'
 
 type DailyTab = 'current' | 'review' | 'learned'
@@ -30,7 +30,7 @@ function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
 }
 
 export default function DailyWords() {
-  const { user, profile, loading: authLoading } = useAuth()
+  const { user, profile, loading: authLoading, refreshProfile } = useAuth()
   const dailyGoal = profile?.daily_goal || 10
   const {
     goal,
@@ -42,6 +42,10 @@ export default function DailyWords() {
     refresh: refreshSummary,
   } = useDailySummary()
 
+  const [activeTrack, setActiveTrack] = useState<string>(() =>
+    getVocabTrack(profile?.daily_track).id
+  )
+  const [switchingTrack, setSwitchingTrack] = useState(false)
   const [activeTab, setActiveTab] = useState<DailyTab>('current')
   const [loading, setLoading] = useState(true)
   const [unlocking, setUnlocking] = useState(false)
@@ -66,11 +70,12 @@ export default function DailyWords() {
   // Learned filter
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
 
-  const refreshState = async () => {
+  const refreshState = async (trackOverride?: string) => {
     if (!user) return
+    const targetTrack = trackOverride || activeTrack
     setLoading(true)
     try {
-      const state = await loadUserDripState(user.id, dailyGoal)
+      const state = await loadUserDripState(user.id, dailyGoal, targetTrack)
       setCurrentSetNumber(state.currentSetNumber)
       setCurrentSetWords(state.currentSetWords)
       setLearnedWords(state.learnedWords)
@@ -87,13 +92,40 @@ export default function DailyWords() {
   }
 
   useEffect(() => {
+    if (profile?.daily_track) {
+      setActiveTrack(getVocabTrack(profile.daily_track).id)
+    }
+  }, [profile?.daily_track])
+
+  useEffect(() => {
     if (authLoading) return
     if (!user) {
       setLoading(false)
       return
     }
-    refreshState()
-  }, [user, authLoading, dailyGoal])
+    refreshState(activeTrack)
+  }, [user, authLoading, dailyGoal, activeTrack])
+
+  const handleSwitchTrack = async (nextTrackId: string) => {
+    if (!user || switchingTrack || nextTrackId === activeTrack) return
+    setSwitchingTrack(true)
+    setActiveTrack(nextTrackId)
+    setLearnedFilterSet('all')
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ daily_track: nextTrackId })
+        .eq('id', user.id)
+      if (error) throw error
+      await refreshState(nextTrackId)
+      await refreshProfile()
+      await refreshSummary()
+    } catch (err) {
+      console.error('Error switching vocab track:', err)
+    } finally {
+      setSwitchingTrack(false)
+    }
+  }
 
   const playAudio = (text: string) => {
     if ('speechSynthesis' in window && text) {
@@ -112,18 +144,24 @@ export default function DailyWords() {
   const handleMarkLearned = async (item: JoinedDailyWord) => {
     if (!user) return
     const today = getDhakaTodayISO()
-    const intervalDays = Math.max(1, LEITNER_INTERVAL_DAYS[item.leitner_box || 1] || 1)
-    const nextReview = addDhakaDaysISO(today, intervalDays)
+    const scheduled = await scheduleReview({
+      wordId: item.word_id || item.id,
+      gotIt: true,
+      currentBox: item.leitner_box,
+      mode: 'mark_learned',
+    })
     const nowISO = new Date().toISOString()
     const updatePayload: {
       is_seen: boolean
+      leitner_box: 1 | 2 | 3 | 4 | 5
       last_reviewed: string
       next_review: string
       seen_at?: string
     } = {
       is_seen: true,
+      leitner_box: scheduled.leitner_box,
       last_reviewed: today,
-      next_review: nextReview,
+      next_review: scheduled.next_review,
     }
     if (!item.is_seen) {
       updatePayload.seen_at = nowISO
@@ -137,7 +175,13 @@ export default function DailyWords() {
         .eq('user_id', user.id)
 
       if (error) throw error
-      const updated = { ...item, is_seen: true, last_reviewed: today, next_review: nextReview }
+      const updated: JoinedDailyWord = {
+        ...item,
+        is_seen: true,
+        leitner_box: scheduled.leitner_box,
+        last_reviewed: today,
+        next_review: scheduled.next_review,
+      }
       setCurrentSetWords(prev => prev.map(w => (w.id === item.id ? updated : w)))
       setLearnedWords(prev => {
         const exists = prev.some(w => w.id === item.id)
@@ -185,7 +229,7 @@ export default function DailyWords() {
     setUnlocking(true)
     try {
       const nextNum = currentSetNumber + 1
-      const nextWords = await assignDripSet(user.id, nextNum, dailyGoal)
+      const nextWords = await assignDripSet(user.id, nextNum, dailyGoal, undefined, activeTrack)
       if (nextWords.length === 0) {
         setBankExhausted(true)
       } else {
@@ -221,11 +265,16 @@ export default function DailyWords() {
     setUpdatingCard(true)
     try {
       const today = getDhakaTodayISO()
-      const minTomorrow = addDhakaDaysISO(today, 1)
       const responseMs = Date.now() - cardShownAt
-      const fsrsResult = await reviewWordWithFSRS(current.word_id || current.id, gotIt, responseMs)
-      const nextBox = fsrsResult.leitnerBox
-      const nextReview = fsrsResult.nextReviewISO < minTomorrow ? minTomorrow : fsrsResult.nextReviewISO
+      const scheduled = await scheduleReview({
+        wordId: current.word_id || current.id,
+        gotIt,
+        responseMs,
+        currentBox: current.leitner_box,
+        mode: 'flashcard',
+      })
+      const nextBox = scheduled.leitner_box
+      const nextReview = scheduled.next_review
       const nowISO = new Date().toISOString()
 
       const updatePayload: {
@@ -635,6 +684,28 @@ export default function DailyWords() {
                 : `আজকের লক্ষ্য: ${learnedToday}/${goal}`}
           </span>
         </div>
+      </div>
+
+      {/* Extensible Daily Track Pill Switcher */}
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="শব্দভাণ্ডার ট্র্যাক">
+        {VOCAB_TRACKS.map(track => {
+          const isActive = activeTrack === track.id
+          return (
+            <button
+              key={track.id}
+              type="button"
+              disabled={switchingTrack}
+              onClick={() => void handleSwitchTrack(track.id)}
+              className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-all disabled:opacity-60 ${
+                isActive
+                  ? 'bg-[#08543F] text-white border-[#08543F] shadow-sm'
+                  : 'bg-white text-[#11231D] border-[#EAE6DC] hover:border-[#08543F]'
+              }`}
+            >
+              {track.labelBn}
+            </button>
+          )
+        })}
       </div>
 
       {/* 1.5x Backlog Auto-Throttle & Smart Catch-Up Banner */}

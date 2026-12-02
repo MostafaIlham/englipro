@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import type { DictionaryWord, UserWord } from '../types'
 import { addDhakaDaysISO, getDhakaTodayISO } from './dhakaDate'
+import { getDedicatedTrackTopics, getVocabTrack, matchesVocabTrackSource } from './vocabTracks'
 
 export const LEITNER_INTERVAL_DAYS: Record<number, number> = {
   1: 1,
@@ -28,20 +29,41 @@ export interface JoinedDailyWord extends Omit<UserWord, 'word'> {
   word: DictionaryWord | null
 }
 
+type RawJoinedRow = Omit<JoinedDailyWord, 'word'> & {
+  word: DictionaryWord | DictionaryWord[] | null
+}
+
+function normalizeJoinedRows(rows: RawJoinedRow[] | null): JoinedDailyWord[] {
+  return (rows || []).map(row => ({
+    ...row,
+    word: Array.isArray(row.word) ? row.word[0] || null : row.word,
+  }))
+}
+
 /**
- * Fetches all dictionary words ordered strictly:
+ * Fetches dictionary words filtered by the active track's `topicFilter` and ordered strictly:
  * basic -> bcs -> advanced, then oldest created_at, then alphabetical.
  */
-async function fetchOrderedWordBank(): Promise<DictionaryWord[]> {
-  const { data, error } = await supabase
-    .from('dictionary')
-    .select('*')
+async function fetchOrderedWordBank(topicFilter: string | null): Promise<DictionaryWord[]> {
+  let query = supabase.from('dictionary').select('*')
+
+  if (topicFilter && topicFilter !== 'general') {
+    query = query.eq('topic', topicFilter)
+  }
+
+  const { data, error } = await query
     .order('created_at', { ascending: true })
     .order('word', { ascending: true })
 
   if (error || !data) return []
 
-  return [...(data as DictionaryWord[])].sort((a, b) => {
+  let rows = data as DictionaryWord[]
+  if (topicFilter === 'general') {
+    const dedicatedTopics = new Set(getDedicatedTrackTopics().map(t => t.toLowerCase()))
+    rows = rows.filter(w => !w.topic || !dedicatedTopics.has(w.topic.toLowerCase()))
+  }
+
+  return [...rows].sort((a, b) => {
     const rankA = DIFFICULTY_RANK[a.difficulty] || 99
     const rankB = DIFFICULTY_RANK[b.difficulty] || 99
     if (rankA !== rankB) return rankA - rankB
@@ -50,10 +72,15 @@ async function fetchOrderedWordBank(): Promise<DictionaryWord[]> {
 }
 
 /**
- * Loads the user's drip words and learned words.
- * If the user has 0 drip sets yet, automatically assigns Set 1 (sized to dailyGoal).
+ * Loads the user's drip words for the active `track` and due review words.
+ * If the user has 0 drip sets in `track`, automatically assigns Set 1 (sized to dailyGoal).
  */
-export async function loadUserDripState(userId: string, dailyGoal: number) {
+export async function loadUserDripState(
+  userId: string,
+  dailyGoal: number,
+  track = 'general'
+) {
+  const activeTrack = getVocabTrack(track).id
   const { data: existingRows, error } = await supabase
     .from('user_words')
     .select(`
@@ -68,30 +95,34 @@ export async function loadUserDripState(userId: string, dailyGoal: number) {
 
   if (error) throw error
 
-  const normalized = ((existingRows || []) as any[]).map(row => ({
-    ...row,
-    word: Array.isArray(row.word) ? row.word[0] || null : row.word,
-  })) as JoinedDailyWord[]
+  const normalized = normalizeJoinedRows(existingRows as RawJoinedRow[] | null)
+  const trackDripRows = normalized.filter(
+    r =>
+      r.drip_set !== null &&
+      r.drip_set !== undefined &&
+      matchesVocabTrackSource(r.source, activeTrack)
+  )
 
-  const dripRows = normalized.filter(r => r.drip_set !== null && r.drip_set !== undefined)
+  const today = todayISO()
+  const dueReviewWords = normalized.filter(
+    r => r.is_seen && r.next_review && r.next_review <= today
+  )
 
-  // If brand new user (no drip set yet), assign Set 1 automatically
-  if (dripRows.length === 0) {
-    const created = await assignDripSet(userId, 1, dailyGoal, normalized)
+  // If user has no drip set for this track yet, assign Set 1 automatically
+  if (trackDripRows.length === 0) {
+    const created = await assignDripSet(userId, 1, dailyGoal, normalized, activeTrack)
     return {
       currentSetNumber: created.length > 0 ? 1 : 0,
       currentSetWords: created,
       learnedWords: [] as JoinedDailyWord[],
-      dueReviewWords: [] as JoinedDailyWord[],
+      dueReviewWords,
       allBankExhausted: created.length === 0,
     }
   }
 
-  const maxSet = Math.max(...dripRows.map(r => r.drip_set || 1))
-  const currentSetWords = dripRows.filter(r => r.drip_set === maxSet)
-  const learnedWords = dripRows.filter(r => r.is_seen)
-  const today = todayISO()
-  const dueReviewWords = learnedWords.filter(r => r.next_review <= today)
+  const maxSet = Math.max(...trackDripRows.map(r => r.drip_set || 1))
+  const currentSetWords = trackDripRows.filter(r => r.drip_set === maxSet)
+  const learnedWords = trackDripRows.filter(r => r.is_seen)
 
   return {
     currentSetNumber: maxSet,
@@ -103,54 +134,48 @@ export async function loadUserDripState(userId: string, dailyGoal: number) {
 }
 
 /**
- * Assigns the next set of `dailyGoal` words in basic -> bcs -> advanced order.
- * Preserves existing `is_saved` and `note` if the word was already saved from an article.
+ * Assigns the next set of `dailyGoal` words in basic -> bcs -> advanced order
+ * filtered by `track`'s topicFilter, excluding words already in `user_words`.
  */
 export async function assignDripSet(
   userId: string,
   setNumber: number,
   dailyGoal: number,
-  existingUserWords?: JoinedDailyWord[]
+  existingUserWords?: JoinedDailyWord[],
+  track = 'general'
 ): Promise<JoinedDailyWord[]> {
+  const trackCfg = getVocabTrack(track)
   let existing = existingUserWords
   if (!existing) {
     const { data } = await supabase
       .from('user_words')
       .select('*, word:dictionary(*)')
       .eq('user_id', userId)
-    existing = ((data || []) as any[]).map(r => ({
-      ...r,
-      word: Array.isArray(r.word) ? r.word[0] || null : r.word,
-    }))
+    existing = normalizeJoinedRows(data as RawJoinedRow[] | null)
   }
 
-  const alreadyDrippedIds = new Set(
-    existing.filter(r => r.drip_set !== null && r.drip_set !== undefined).map(r => r.word_id)
-  )
-  const existingByWordId = new Map(existing.map(r => [r.word_id, r]))
-
-  const orderedBank = await fetchOrderedWordBank()
-  const candidates = orderedBank.filter(w => !alreadyDrippedIds.has(w.id)).slice(0, dailyGoal)
+  const alreadyInUserWordsIds = new Set(existing.map(r => r.word_id))
+  const orderedBank = await fetchOrderedWordBank(trackCfg.topicFilter)
+  const candidates = orderedBank
+    .filter(w => !alreadyInUserWordsIds.has(w.id))
+    .slice(0, dailyGoal)
 
   if (candidates.length === 0) return []
 
   const today = todayISO()
-  const payload = candidates.map(w => {
-    const prev = existingByWordId.get(w.id)
-    return {
-      user_id: userId,
-      word_id: w.id,
-      source: prev?.source || 'daily',
-      is_saved: prev?.is_saved ?? false,
-      note: prev?.note ?? null,
-      saved_at: prev?.saved_at ?? null,
-      assigned_date: today,
-      drip_set: setNumber,
-      is_seen: false,
-      leitner_box: prev?.leitner_box || 1,
-      next_review: today,
-    }
-  })
+  const payload = candidates.map(w => ({
+    user_id: userId,
+    word_id: w.id,
+    source: trackCfg.id,
+    is_saved: false,
+    note: null,
+    saved_at: null,
+    assigned_date: today,
+    drip_set: setNumber,
+    is_seen: false,
+    leitner_box: 1,
+    next_review: today,
+  }))
 
   const { data: upserted, error } = await supabase
     .from('user_words')
@@ -164,8 +189,5 @@ export async function assignDripSet(
 
   if (error) throw error
 
-  return ((upserted || []) as any[]).map(row => ({
-    ...row,
-    word: Array.isArray(row.word) ? row.word[0] || null : row.word,
-  })) as JoinedDailyWord[]
+  return normalizeJoinedRows(upserted as RawJoinedRow[] | null)
 }

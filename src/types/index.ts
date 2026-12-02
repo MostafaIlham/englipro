@@ -10,6 +10,8 @@ export interface Profile {
   daily_goal:   5 | 10 | 20
   difficulty:   'basic' | 'bcs' | 'advanced'
   streak:       number
+  last_streak_date?: string | null
+  daily_track?: string | null
   last_active:  string | null   // ISO date string
   created_at:   string
 }
@@ -61,7 +63,7 @@ export interface UserWord {
   id:            string
   user_id:       string
   word_id:       string
-  source:        'daily' | 'saved' | 'article'
+  source:        string | null
   is_saved:      boolean
   note:          string | null
   saved_at:      string | null

@@ -2,17 +2,20 @@ import { useState, useEffect, useCallback, useRef, useId } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { dhakaDayStartISO, getDhakaTodayISO } from '../lib/dhakaDate'
+import { getVocabTrack, matchesVocabTrackSource } from '../lib/vocabTracks'
 
 const DAILY_SUMMARY_REFRESH_EVENT = 'daily-summary:refresh'
 
 interface DripProgressRow {
   drip_set: number | null
   is_seen: boolean
+  source: string | null
 }
 
 interface ProfileSummaryRow {
   streak: number | null
   daily_goal: number | null
+  daily_track: string | null
 }
 
 export interface DailySummary {
@@ -33,6 +36,7 @@ export function useDailySummary(): DailySummary {
 
   const defaultGoal = profile?.daily_goal || 10
   const fallbackStreak = profile?.streak ?? 0
+  const fallbackTrack = getVocabTrack(profile?.daily_track).id
 
   const [state, setState] = useState<{
     goal: number
@@ -75,7 +79,7 @@ export function useDailySummary(): DailySummary {
       const [dripRes, dueRes, reviewsDoneRes, profileRes] = await Promise.all([
         supabase
           .from('user_words')
-          .select('drip_set, is_seen')
+          .select('drip_set, is_seen, source')
           .eq('user_id', user.id)
           .not('drip_set', 'is', null),
         supabase
@@ -92,7 +96,7 @@ export function useDailySummary(): DailySummary {
           .gte('last_reviewed_at', todayStartISO),
         supabase
           .from('profiles')
-          .select('streak, daily_goal')
+          .select('streak, daily_goal, daily_track')
           .eq('id', user.id)
           .maybeSingle(),
       ])
@@ -102,8 +106,10 @@ export function useDailySummary(): DailySummary {
       const profRow = profileRes.data as ProfileSummaryRow | null
       const baseGoal = profRow?.daily_goal || defaultGoal
       const streak = profRow?.streak ?? fallbackStreak
+      const activeTrack = getVocabTrack(profRow?.daily_track || fallbackTrack).id
 
-      const dripRows = (dripRes.data as DripProgressRow[] | null) || []
+      const allDripRows = (dripRes.data as DripProgressRow[] | null) || []
+      const dripRows = allDripRows.filter(r => matchesVocabTrackSource(r.source, activeTrack))
       let learnedToday = 0
       let goal = baseGoal
 
@@ -136,7 +142,7 @@ export function useDailySummary(): DailySummary {
       if (!mountedRef.current || reqId !== requestIdRef.current) return
       setState(prev => ({ ...prev, loading: false }))
     }
-  }, [authLoading, user, defaultGoal, fallbackStreak])
+  }, [authLoading, user, defaultGoal, fallbackStreak, fallbackTrack])
 
   useEffect(() => {
     mountedRef.current = true
