@@ -9,6 +9,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { Article } from '../../types'
+import type { BookRecord } from '../../types/bookBlocks'
 import Logo from '../../components/Logo'
 import { Skeleton } from '../../components/ui/Skeleton'
 import { EmptyState } from '../../components/ui/EmptyState'
@@ -132,6 +133,14 @@ export default function ReadingPortal() {
   const initialCat = (searchParams.get('category') as CategoryFilter) || 'all'
 
   const [articles, setArticles] = useState<Article[]>([])
+  const [publishedBooks, setPublishedBooks] = useState<
+    Array<
+      Pick<
+        BookRecord,
+        'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
+      >
+    >
+  >([])
   const [knownWords, setKnownWords] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>(
@@ -194,8 +203,24 @@ export default function ReadingPortal() {
         query = query.eq('is_published', true)
       }
 
-      const { data } = await query
+      const booksQuery = supabase
+        .from('books')
+        .select('id, title, author, category, level, cover_url, published_at')
+        .eq('status', 'published')
+        .order('published_at', { ascending: false })
+
+      const [{ data }, { data: booksData }] = await Promise.all([query, booksQuery])
       if (data) setArticles(data as Article[])
+      if (booksData) {
+        setPublishedBooks(
+          booksData as Array<
+            Pick<
+              BookRecord,
+              'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
+            >
+          >
+        )
+      }
     } catch (err) {
       console.error('Error fetching reading portal articles:', err)
     } finally {
@@ -335,6 +360,70 @@ export default function ReadingPortal() {
     })
     return m
   }, [displayItems, knownWords])
+
+  const filteredBooks = useMemo(() => {
+    if (publishedBooks.length === 0) return []
+    if (activeCategory !== 'all' && activeCategory !== 'story') return []
+
+    return publishedBooks.filter(book => {
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase()
+        const matchTitle = book.title.toLowerCase().includes(q)
+        const matchAuthor = book.author?.toLowerCase().includes(q)
+        if (!matchTitle && !matchAuthor) return false
+      }
+
+      if (selectedMonth !== 'all' && book.published_at) {
+        const pubMonth = new Date(book.published_at).getMonth()
+        const currentMonth = new Date().getMonth()
+        if (selectedMonth === 'this_month' && pubMonth !== currentMonth) return false
+        if (selectedMonth === 'past_3_months') {
+          const diff = (currentMonth - pubMonth + 12) % 12
+          if (diff > 3) return false
+        }
+      }
+
+      return true
+    })
+  }, [publishedBooks, activeCategory, searchQuery, selectedMonth])
+
+  const renderPublishedBookCard = (
+    book: Pick<
+      BookRecord,
+      'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
+    >
+  ) => (
+    <Link
+      key={`book-${book.id}`}
+      to={`/book/${book.id}`}
+      className="group bg-surface rounded-card p-2.5 border border-ink/10 hover:border-brand/40 card-elevated press flex flex-col justify-between"
+    >
+      <div>
+        <div className="aspect-[2/3] rounded-2xl overflow-hidden border border-ink/5 relative bg-surface-2">
+          <BookCoverThumb src={book.cover_url} title={book.title} author={book.author} />
+          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-nav/85 text-leaf text-[10px] font-semibold backdrop-blur-sm uppercase">
+            {book.category}
+          </span>
+        </div>
+
+        <div className="mt-2.5 px-1 space-y-0.5">
+          <h3 className="font-serif text-sm font-semibold text-ink group-hover:text-brand line-clamp-2 leading-snug">
+            {book.title}
+          </h3>
+          <p className="text-[11px] text-ink-3 truncate">
+            {book.author || 'EngliPro Library'}
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-3 px-1 flex items-center justify-between gap-1">
+        <LevelBadge level={book.level} />
+        <span className="text-[10px] font-semibold text-brand flex items-center gap-0.5">
+          পড়ুন <ChevronRight size={12} />
+        </span>
+      </div>
+    </Link>
+  )
 
   return (
     <div className="min-h-screen bg-paper">
@@ -501,7 +590,7 @@ export default function ReadingPortal() {
             </div>
 
             <span className="font-semibold text-ink-2 tabular-nums">
-              {displayItems.length} টি পঠন উপাদান পাওয়া গেছে
+              {displayItems.length + filteredBooks.length} টি পঠন উপাদান পাওয়া গেছে
             </span>
           </div>
         </div>
@@ -549,7 +638,7 @@ export default function ReadingPortal() {
             <Skeleton className="h-48 w-full rounded-card" />
             <Skeleton className="h-48 w-full rounded-card" />
           </div>
-        ) : filteredArticles.length === 0 ? (
+        ) : filteredArticles.length === 0 && filteredBooks.length === 0 ? (
           <EmptyState
             icon={<BookOpen size={24} />}
             title="কোনো উপাদান পাওয়া যায়নি"
@@ -566,6 +655,7 @@ export default function ReadingPortal() {
           />
         ) : activeCategory === 'story' ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+            {filteredBooks.map(renderPublishedBookCard)}
             {displayItems.map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
               const targetId = resumeChapterId || art.id
               const bookTitle = art.source || art.title
@@ -613,6 +703,21 @@ export default function ReadingPortal() {
           </div>
         ) : (
           <div className="space-y-4">
+            {filteredBooks.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-serif text-base font-semibold text-ink">
+                    প্রকাশিত বইসমূহ
+                  </h2>
+                  <span className="text-xs text-ink-3 tabular-nums">
+                    {filteredBooks.length}টি বই
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+                  {filteredBooks.map(renderPublishedBookCard)}
+                </div>
+              </div>
+            )}
             {displayItems.map(({ article: art, chapterCount, isBook, resumeChapterId, resumeIndex }) => {
               const sec = art.section?.toLowerCase() || 'newspaper'
               const isMultiChapterBook = (isBook || sec === 'story') && chapterCount > 1 && Boolean(art.source)

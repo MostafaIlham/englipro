@@ -9,6 +9,7 @@ const Login = lazy(() => import('./pages/auth/Login'))
 const Register = lazy(() => import('./pages/auth/Register'))
 const NewspaperPage = lazy(() => import('./pages/reader/NewspaperPage'))
 const ReadingPortal = lazy(() => import('./pages/reader/ReadingPortal'))
+const BookReaderPage = lazy(() => import('./pages/books/BookReaderPage'))
 const MyWords = lazy(() => import('./pages/words/MyWords'))
 const DailyWords = lazy(() => import('./pages/words/DailyWords'))
 const IeltsVocabPage = lazy(() => import('./pages/words/IeltsVocabPage'))
@@ -33,6 +34,7 @@ export default function App() {
           <Route element={<Layout />}>
             <Route path="/"              element={<Home />} />
             <Route path="/article/:id"   element={<NewspaperPage />} />
+            <Route path="/book/:bookId"  element={<BookReaderPage />} />
             <Route path="/articles"      element={<ReadingPortal />} />
             <Route path="/portal"        element={<ReadingPortal />} />
             <Route path="/login"         element={<Login />} />

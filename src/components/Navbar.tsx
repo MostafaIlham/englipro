@@ -11,8 +11,8 @@ const tabs = [
 
 export default function Navbar() {
   const { pathname } = useLocation()
-  // Hide main bottom nav inside distraction-free Reader (/article/*)
-  if (pathname.startsWith('/article/')) return null
+  // Hide main bottom nav inside distraction-free Reader (/article/* and /book/*)
+  if (pathname.startsWith('/article/') || pathname.startsWith('/book/')) return null
 
   return (
     <nav

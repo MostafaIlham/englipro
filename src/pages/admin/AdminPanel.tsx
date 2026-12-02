@@ -2,7 +2,7 @@ import { useState, useEffect, type ChangeEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, Upload, FileSpreadsheet, Calendar, Sparkles,
-  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen, Eye
+  CheckCircle2, AlertCircle, Loader2, ShieldAlert, Search, FileText, BookOpen, Eye, Wand2
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -10,8 +10,9 @@ import type { DictionaryWord, WordOfTheDay } from '../../types'
 import Logo from '../../components/Logo'
 import AdminArticlesTab from './AdminArticlesTab'
 import AdminBookTab from './AdminBookTab'
+import AdminBookStudioTab from './AdminBookStudioTab'
 
-type AdminTab = 'csv' | 'wotd' | 'articles' | 'books'
+type AdminTab = 'csv' | 'wotd' | 'articles' | 'books' | 'book-studio'
 
 interface ParsedCsvWord {
   word: string
@@ -322,7 +323,7 @@ export default function AdminPanel() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-4 gap-1 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
         <button
           onClick={() => setActiveTab('articles')}
           className={`py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 transition-all ${
@@ -340,6 +341,15 @@ export default function AdminPanel() {
         >
           <BookOpen size={14} />
           <span>Books</span>
+        </button>
+        <button
+          onClick={() => setActiveTab('book-studio')}
+          className={`py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+            activeTab === 'book-studio' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Wand2 size={14} />
+          <span>Book Studio</span>
         </button>
         <button
           onClick={() => setActiveTab('csv')}
@@ -366,6 +376,9 @@ export default function AdminPanel() {
 
       {/* ── TAB 0B: Books Auto-Chapter Uploader ────────────────────────── */}
       {activeTab === 'books' && <AdminBookTab />}
+
+      {/* ── TAB 0C: Book Studio OCR Pipeline ───────────────────────────── */}
+      {activeTab === 'book-studio' && <AdminBookStudioTab />}
 
       {/* ── TAB 1: CSV Import ──────────────────────────────────────────── */}
       {activeTab === 'csv' && (
