@@ -172,9 +172,9 @@ export default function TappableText({
       const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
       const underlineClass =
         selectedLower && clean === selectedLower
-          ? 'word-tapped'
+          ? 'bg-brand/15 rounded px-0.5'
           : savedWords?.has(clean)
-            ? 'word-saved'
+            ? 'underline decoration-leaf decoration-2 underline-offset-4'
             : ''
       const phraseClass = hasPhrase ? 'phrase-tagged' : ''
 
@@ -193,7 +193,7 @@ export default function TappableText({
                 data-word={token}
                 data-offset={tokenOffset}
                 data-phrase-idx={hasPhrase ? phraseIdx : undefined}
-                className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-colors select-text inline ${underlineClass} ${phraseClass}`}
+                className={`cursor-pointer rounded-sm hover:bg-brand/10 active:bg-brand/20 transition-colors select-text inline ${underlineClass} ${phraseClass}`}
               >
                 {restOfWord}
               </span>
@@ -208,7 +208,7 @@ export default function TappableText({
           data-word={token}
           data-offset={tokenOffset}
           data-phrase-idx={hasPhrase ? phraseIdx : undefined}
-          className={`cursor-pointer rounded-sm hover:bg-[#E3F7B5]/60 active:bg-[#C6F36B] transition-all select-text inline ${underlineClass} ${phraseClass}`}
+          className={`cursor-pointer rounded-sm hover:bg-brand/10 active:bg-brand/20 transition-all select-text inline ${underlineClass} ${phraseClass}`}
         >
           {token}
         </span>

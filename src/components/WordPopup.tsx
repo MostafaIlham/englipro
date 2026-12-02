@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { chunkEnglishSentence, type PhraseEntry } from '../lib/phraseTagger'
 import { getWordStability } from '../lib/fsrsScheduler'
+import { Skeleton } from './ui/Skeleton'
 import type { DictionaryWord } from '../types'
 
 interface WordSense {
@@ -118,7 +119,7 @@ function renderBoldWordInSentence(sentence: string, target: string) {
   const parts = sentence.split(regex)
   return parts.map((part, i) =>
     part.toLowerCase() === target.toLowerCase() ? (
-      <strong key={i} className="font-extrabold text-[#11231D]">
+      <strong key={i} className="font-semibold text-brand">
         {part}
       </strong>
     ) : (
@@ -775,13 +776,23 @@ export default function WordPopup({
   const showGuessGate =
     guessFirstEnabled && !guessRevealed && !isSaved && wordData && /[\u0980-\u09FF]/.test(wordData.bangla_meaning)
 
+  const englishDefText = wordData?.example_bn?.replace(/^English:\s*/i, '').trim() || ''
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#11231D]/45 backdrop-blur-[2px] animate-fade-in"
-      onClick={onClose}
-    >
+    <>
+      {/* Scrim */}
       <div
-        className="relative w-full max-w-lg bg-white rounded-t-[28px] sm:rounded-[28px] px-5 pt-3 sm:pt-5 pb-6 shadow-2xl border border-b-0 sm:border-b border-[#EAE6DC] z-10 animate-slide-up max-h-[60vh] sm:max-h-[75vh] overflow-y-auto overscroll-contain transition-transform"
+        className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[2px]"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      {/* Tactile Bottom Sheet Container */}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={wordData?.word || cleanWord || 'Word details'}
+        className="fixed inset-x-0 bottom-0 z-50 mx-auto max-w-lg rounded-t-[28px] bg-surface text-ink border-t border-ink/10 shadow-e3 max-h-[70vh] overflow-y-auto overscroll-contain px-5 pt-3 pb-[max(20px,env(safe-area-inset-bottom))] sheet-in transition-transform"
         style={dragY > 0 ? { transform: `translateY(${dragY}px)` } : undefined}
         onClick={e => e.stopPropagation()}
         onTouchStart={e => setDragStartY(e.touches[0].clientY)}
@@ -800,137 +811,161 @@ export default function WordPopup({
           setDragStartY(null)
         }}
       >
-        {/* Drag handle (mobile bottom sheet only) */}
-        <div className="w-11 h-1.5 bg-slate-300 rounded-full mx-auto mb-3 cursor-grab sm:hidden" />
-
-        {/* Close Button: top-right 44x44 touch target on all screens */}
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute right-3 top-3 w-11 h-11 rounded-full hover:bg-slate-100 active:bg-slate-200 text-slate-600 hover:text-[#11231D] flex items-center justify-center transition-colors z-20"
-          aria-label="Close"
-        >
-          <X size={20} />
-        </button>
+        {/* Grab Handle */}
+        <div className="w-10 h-1 rounded-full bg-ink/15 mx-auto mb-4 cursor-grab" />
 
         {loading ? (
-          <div className="py-10 flex flex-col items-center justify-center gap-3 text-slate-600 text-sm">
-            <Loader2 size={28} className="animate-spin text-[#08543F]" />
-            <span>শব্দের অর্থ খোঁজা হচ্ছে...</span>
+          <div className="py-2 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-2">
+                <Skeleton className="h-8 w-44" />
+                <Skeleton className="h-5 w-24 rounded-full" />
+              </div>
+              <div className="flex items-center gap-2">
+                <Skeleton className="w-11 h-11 rounded-full" />
+                <Skeleton className="w-10 h-10 rounded-full" />
+              </div>
+            </div>
+            <Skeleton className="h-7 w-3/4" />
+            <Skeleton className="h-14 w-full rounded-card" />
+            <Skeleton className="h-12 w-full rounded-full" />
           </div>
         ) : notFound ? (
-          <div className="py-6 text-center space-y-3 pr-8">
-            <div className="w-12 h-12 rounded-2xl bg-[#FFF5D6] text-[#92580A] flex items-center justify-center mx-auto">
+          <div className="py-4 space-y-4 text-center">
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-10 h-10 rounded-full hover:bg-surface-2 text-ink-3 hover:text-ink flex items-center justify-center press"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="w-12 h-12 rounded-2xl bg-gold-soft text-gold-ink flex items-center justify-center mx-auto">
               <Sparkles size={22} />
             </div>
-            <h3 className="font-display text-2xl font-extrabold text-[#11231D] capitalize">
+            <h3 className="font-serif text-2xl font-semibold text-ink capitalize">
               {cleanWord}
             </h3>
-            <p className="text-sm text-slate-600 max-w-xs mx-auto">
+            <p className="text-sm text-ink-2 max-w-xs mx-auto">
               এই শব্দটি এখনও ডিকশনারিতে পাওয়া যায়নি।
             </p>
             <button
+              type="button"
               onClick={() => playAudio()}
-              className="mx-auto px-4 py-2 rounded-full bg-[#DCF69A] text-[#11231D] text-xs font-bold inline-flex items-center gap-1.5"
+              className="mx-auto px-4 py-2 rounded-full bg-brand-50 text-brand text-xs font-semibold inline-flex items-center gap-1.5 press"
             >
               <Volume2 size={15} />
               <span>উচ্চারণ শুনুন</span>
             </button>
           </div>
         ) : wordData ? (
-          <div className="space-y-3.5">
-            {/* ── Header: Word + Inline Speaker + POS Pill + IPA (with right padding for 44x44 X button) ── */}
-            <div className="pr-12">
-              <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="font-display text-[26px] font-extrabold text-[#11231D] tracking-tight leading-none">
-                  {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase()
-                    ? tappedForm
-                    : wordData.word}
-                </h3>
+          <div>
+            {/* 1. Header Row */}
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-2.5 flex-wrap">
+                  <h3 className="font-serif font-semibold text-[28px] sm:text-[32px] leading-tight text-ink break-words">
+                    {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase()
+                      ? tappedForm
+                      : wordData.word}
+                  </h3>
+                  {senses.length > 1 ? (
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {senses.map((s, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            setActiveSenseIdx(idx)
+                            setWordData({
+                              ...wordData,
+                              part_of_speech: s.partOfSpeech,
+                              bangla_meaning: s.banglaMeaning,
+                              synonyms: s.synonyms ? s.synonyms.slice(0, 3) : null,
+                              antonyms: s.antonyms ? s.antonyms.slice(0, 2) : null,
+                              example_en: s.example || null,
+                              example_bn: s.englishDef ? `English: ${s.englishDef}` : null,
+                            })
+                          }}
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium lowercase transition-colors press ${
+                            activeSenseIdx === idx
+                              ? 'bg-brand text-white'
+                              : 'bg-surface-2 text-ink-2 hover:text-ink'
+                          }`}
+                        >
+                          {s.label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className="bg-surface-2 text-ink-2 text-xs font-medium px-2.5 py-0.5 rounded-full lowercase">
+                      {wordData.part_of_speech || 'word'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-ink-3">
+                  <span>{wordData.phonetic || `/${wordData.word}/`}</span>
+                  {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase() && (
+                    <span>
+                      · মূল শব্দ: <strong className="font-semibold text-ink">{wordData.word}</strong>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => playAudio(tappedForm || wordData.word)}
                   title="উচ্চারণ শুনুন"
                   aria-label="উচ্চারণ শুনুন"
-                  className="w-9 h-9 rounded-full bg-[#DCF69A] hover:bg-[#C6F36B] text-[#11231D] flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                  className="w-11 h-11 rounded-full bg-brand-50 text-brand flex items-center justify-center press shrink-0"
                 >
-                  <Volume2 size={17} />
+                  <Volume2 size={18} />
                 </button>
-                {senses.length > 1 ? (
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {senses.map((s, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setActiveSenseIdx(idx)
-                          setWordData({
-                            ...wordData,
-                            part_of_speech: s.partOfSpeech,
-                            bangla_meaning: s.banglaMeaning,
-                            synonyms: s.synonyms ? s.synonyms.slice(0, 3) : null,
-                            antonyms: s.antonyms ? s.antonyms.slice(0, 2) : null,
-                            example_en: s.example || null,
-                            example_bn: s.englishDef ? `English: ${s.englishDef}` : null,
-                          })
-                        }}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all lowercase ${
-                          activeSenseIdx === idx
-                            ? 'bg-[#08543F] text-white'
-                            : 'bg-[#F5F4EE] text-slate-700 border border-[#EAE6DC] hover:border-[#08543F]'
-                        }`}
-                      >
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#08543F] text-white lowercase">
-                    {wordData.part_of_speech || 'word'}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                <p className="text-xs text-slate-600 font-medium">
-                  {wordData.phonetic || `/${wordData.word}/`}
-                </p>
-                {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase() && (
-                  <span className="text-xs font-semibold text-slate-600">
-                    · মূল শব্দ: <strong className="text-[#11231D]">{wordData.word}</strong>
-                  </span>
-                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-10 h-10 rounded-full hover:bg-surface-2 text-ink-3 hover:text-ink flex items-center justify-center press shrink-0"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
               </div>
             </div>
 
-            {/* ── Tagged Phrase Banner ("Word Only" vs "Save Phrase") ── */}
+            {/* Tagged Phrase Banner ("Word Only" vs "Save Phrase") */}
             {matchedPhrase && (
-              <div className="p-3.5 rounded-2xl bg-[#E8F5EE] border border-[#BEE3CE] space-y-2.5">
+              <div className="mt-3 p-3.5 rounded-card bg-brand-50 border border-brand/20 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#08543F]">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-brand">
                       {matchedPhrase.tag}
                     </span>
-                    <p className="font-display text-base font-extrabold text-[#11231D]">
+                    <p className="font-serif text-base font-semibold text-ink">
                       {matchedPhrase.phrase}
                     </p>
-                    <p className="bn-sm text-xs font-bold text-[#08543F] mt-0.5">
+                    <p className="text-xs font-semibold text-brand mt-0.5">
                       {matchedPhrase.bangla}
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleSavePhrase(matchedPhrase.phrase)}
-                    className="px-3.5 py-2 rounded-full bg-[#08543F] text-white text-xs font-extrabold shrink-0 hover:bg-[#064030] transition-colors"
+                    className="px-3.5 py-2 rounded-full bg-brand text-white text-xs font-semibold shrink-0 press"
                   >
                     Save Phrase
                   </button>
                 </div>
-                <div className="inline-flex bg-white p-0.5 rounded-full border border-[#BEE3CE] text-[11px] font-bold">
+                <div className="inline-flex bg-surface p-0.5 rounded-full border border-brand/20 text-[11px] font-semibold">
                   <button
                     type="button"
                     onClick={() => setCaptureMode('phrase')}
                     className={`px-3 py-1 rounded-full transition-colors ${
-                      captureMode === 'phrase' ? 'bg-[#08543F] text-white' : 'text-slate-600'
+                      captureMode === 'phrase' ? 'bg-brand text-white' : 'text-ink-2'
                     }`}
                   >
                     Phrase
@@ -939,7 +974,7 @@ export default function WordPopup({
                     type="button"
                     onClick={() => setCaptureMode('word')}
                     className={`px-3 py-1 rounded-full transition-colors ${
-                      captureMode === 'word' ? 'bg-[#08543F] text-white' : 'text-slate-600'
+                      captureMode === 'word' ? 'bg-brand text-white' : 'text-ink-2'
                     }`}
                   >
                     Word Only
@@ -948,23 +983,24 @@ export default function WordPopup({
               </div>
             )}
 
-            {/* ── Guess-First 3-Option MCQ Gate ───────────────────────── */}
+            {/* Guess-First 3-Option MCQ Gate */}
             {showGuessGate ? (
-              <div className="p-4 rounded-2xl bg-[#FAF9F5] border border-[#EAE6DC] space-y-3">
+              <div className="mt-4 p-4 rounded-card bg-paper border border-ink/10 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-[#08543F]">
+                  <span className="text-xs font-semibold text-brand">
                     আগে অনুমান করুন (Guess First)
                   </span>
                   <button
+                    type="button"
                     onClick={() => setGuessRevealed(true)}
-                    className="text-[11px] font-bold text-slate-600 hover:text-[#11231D] underline"
+                    className="text-xs font-semibold text-ink-3 hover:text-ink underline"
                   >
                     সরাসরি দেখুন
                   </button>
                 </div>
 
                 {contextSentence && (
-                  <p className="text-xs text-slate-700 leading-relaxed bg-white p-2.5 rounded-xl border border-[#EAE6DC]">
+                  <p className="font-serif text-xs text-ink-2 leading-relaxed bg-surface p-3 rounded-xl border border-ink/10">
                     {renderBoldWordInSentence(contextSentence, tappedForm || wordData.word)}
                   </p>
                 )}
@@ -975,6 +1011,7 @@ export default function WordPopup({
                     const isRight = opt === wordData.bangla_meaning
                     return (
                       <button
+                        type="button"
                         key={opt}
                         onClick={() => {
                           setPickedGuess(opt)
@@ -982,17 +1019,17 @@ export default function WordPopup({
                             setTimeout(() => setGuessRevealed(true), 450)
                           }
                         }}
-                        className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-sm font-bold flex items-center justify-between transition-all ${
+                        className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-sm font-medium flex items-center justify-between transition-all press ${
                           isPicked && isRight
-                            ? 'bg-[#E8F5EE] border-[#08543F] text-[#08543F]'
+                            ? 'bg-leaf-soft border-brand text-brand-900'
                             : isPicked && !isRight
-                              ? 'bg-red-50 border-red-300 text-red-700'
-                              : 'bg-white border-[#EAE6DC] hover:border-[#08543F] text-[#11231D]'
+                              ? 'bg-terra-soft border-terra text-terra shake'
+                              : 'bg-surface border-ink/10 hover:border-brand/40 text-ink'
                         }`}
                       >
-                        <span className="bn-sm">{opt}</span>
-                        {isPicked && isRight && <CheckCircle2 size={16} className="text-[#08543F]" />}
-                        {isPicked && !isRight && <XCircle size={16} className="text-red-500" />}
+                        <span>{opt}</span>
+                        {isPicked && isRight && <CheckCircle2 size={16} className="text-brand shrink-0" />}
+                        {isPicked && !isRight && <XCircle size={16} className="text-terra shrink-0" />}
                       </button>
                     )
                   })}
@@ -1000,63 +1037,57 @@ export default function WordPopup({
               </div>
             ) : (
               <>
-                {/* ── Soft Lime Bangla Meaning Card (Adaptive Blur at high stability) ── */}
-                <div className="p-3.5 rounded-2xl bg-[#EEF8D6]">
-                  <span className="text-[11px] font-bold text-[#355013] block mb-1">
-                    {shouldBlurBangla ? 'ইংরেজি সংজ্ঞা (Consolidated · ট্যাপে বাংলা)' : 'এই বাক্যে বাংলা অর্থ'}
-                  </span>
-                  {shouldBlurBangla ? (
-                    <div className="space-y-2.5">
-                      <p className="text-sm font-bold text-[#11231D]">
-                        {wordData.example_bn || wordData.synonyms?.join(', ')}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setRevealBlurredBangla(true)}
-                        className="px-3.5 py-1.5 rounded-full bg-white/80 text-[#08543F] text-xs font-extrabold border border-[#C6F36B]"
-                      >
-                        বাংলা দেখুন (Tap to reveal)
-                      </button>
-                    </div>
-                  ) : (
-                    <p
-                      className={`${
-                        /[\u0980-\u09FF]/.test(wordData.bangla_meaning)
-                          ? 'bn text-xl'
-                          : 'font-serif text-base'
-                      } font-extrabold text-[#11231D] leading-snug`}
-                    >
-                      {wordData.bangla_meaning}
+                {/* 2. Bangla Meaning (Visual Hero) */}
+                {shouldBlurBangla ? (
+                  <div className="mt-3 p-3.5 rounded-card bg-paper border border-ink/10 space-y-2.5">
+                    <p className="text-sm font-medium text-ink-2">
+                      {englishDefText || wordData.synonyms?.join(', ')}
                     </p>
-                  )}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => setRevealBlurredBangla(true)}
+                      className="px-3.5 py-1.5 rounded-full bg-surface text-brand text-xs font-semibold border border-brand/20 press"
+                    >
+                      বাংলা দেখুন (Tap to reveal)
+                    </button>
+                  </div>
+                ) : (
+                  <p className="font-sans font-semibold text-xl sm:text-[22px] leading-[1.6] text-brand-900 mt-3">
+                    {wordData.bangla_meaning}
+                  </p>
+                )}
 
-                {/* ── Context Sentence ("এই বাক্যে") + Break Down Sentence ── */}
+                {/* 3. English Definition (if available) */}
+                {!shouldBlurBangla && englishDefText && (
+                  <p className="text-sm text-ink-2 leading-relaxed mt-1.5">
+                    {englishDefText}
+                  </p>
+                )}
+
+                {/* 4. Context Sentence (if available) */}
                 {(contextSentence || wordData.example_en) && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-slate-600">
-                        এই বাক্যে
-                      </span>
-                      {sentenceChunks.length > 1 && (
+                  <div className="mt-4">
+                    {sentenceChunks.length > 1 && (
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[11px] font-medium text-ink-3">এই বাক্যে</span>
                         <button
                           type="button"
                           onClick={() => setShowSentenceChunks(v => !v)}
-                          className="text-[11px] font-bold text-[#08543F] hover:underline"
+                          className="text-[11px] font-semibold text-brand hover:underline"
                         >
                           {showSentenceChunks ? 'সাধারণ বাক্য' : 'বাক্য ভেঙে দেখুন'}
                         </button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                     {showSentenceChunks && sentenceChunks.length > 1 ? (
                       <div className="flex flex-wrap gap-1.5">
                         {sentenceChunks.map((chunk, idx) => (
                           <span
                             key={idx}
-                            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold text-[#11231D] border ${
+                            className={`px-2.5 py-1 rounded-xl text-xs font-medium text-ink border ${
                               idx % 2 === 0
-                                ? 'bg-[#FAF9F5] border-[#EAE6DC]'
-                                : 'bg-[#E8F5EE]/60 border-[#BEE3CE]'
+                                ? 'bg-paper border-ink/10'
+                                : 'bg-brand-50 border-brand/20'
                             }`}
                           >
                             {chunk}
@@ -1064,7 +1095,7 @@ export default function WordPopup({
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[14px] text-slate-700 leading-relaxed">
+                      <p className="border-l-[3px] border-brand pl-3 py-0.5 font-serif text-[15px] leading-relaxed text-ink-2">
                         {renderBoldWordInSentence(
                           contextSentence || wordData.example_en || '',
                           tappedForm || wordData.word
@@ -1074,212 +1105,196 @@ export default function WordPopup({
                   </div>
                 )}
 
-                {/* ── Synonyms & Antonyms (Default Main View) ─────────── */}
-                {((wordData.synonyms && wordData.synonyms.length > 0) ||
-                  (wordData.antonyms && wordData.antonyms.length > 0)) && (
-                  <div className="space-y-1.5 pt-0.5">
-                    {wordData.synonyms && wordData.synonyms.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] font-bold text-slate-600 mr-0.5">
-                          সমার্থক (Synonyms):
-                        </span>
-                        {wordData.synonyms.slice(0, 3).map(s => (
-                          <span
-                            key={s}
-                            className="text-xs px-2.5 py-1 rounded-full bg-[#E8F5EE]/70 border border-[#BEE3CE] text-[#08543F] font-semibold"
-                          >
-                            {s}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {wordData.antonyms && wordData.antonyms.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-[11px] font-bold text-slate-600 mr-0.5">
-                          বিপরীত (Antonyms):
-                        </span>
-                        {wordData.antonyms.slice(0, 2).map(a => (
-                          <span
-                            key={a}
-                            className="text-xs px-2.5 py-1 rounded-full bg-[#F5F4EE] border border-[#DEDAD0] text-[#2F3E38] font-semibold"
-                          >
-                            {a}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                {/* 5. Synonyms (up to 4 chips) */}
+                {wordData.synonyms && wordData.synonyms.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-3">
+                    {wordData.synonyms.slice(0, 4).map(s => (
+                      <span
+                        key={s}
+                        className="bg-surface-2 text-ink-2 text-xs font-medium px-2.5 py-1 rounded-full"
+                      >
+                        {s}
+                      </span>
+                    ))}
                   </div>
                 )}
 
-                {/* ── Primary Action Row: "সেভ করুন" / "সেভ হয়েছে ✓ · পূর্বাবস্থা" + "আরও অর্থ" ── */}
                 {saveError && (
-                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                  <div className="mt-3 p-2.5 rounded-xl bg-terra-soft border border-terra/25 text-xs text-terra">
                     {saveError}
                   </div>
                 )}
 
-                <div className="flex items-center gap-2.5 pt-1">
-                  {user ? (
-                    isSaved ? (
-                      <div className="flex-1 py-3 px-4 rounded-full bg-[#DCF69A] text-[#11231D] text-sm font-extrabold flex items-center justify-center gap-2">
-                        {saveLoading ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <>
-                            <BookmarkCheck size={17} />
-                            <span>সেভ হয়েছে ✓</span>
-                            <span className="text-slate-500">·</span>
-                            <button
-                              type="button"
-                              onClick={handleToggleSave}
-                              className="text-xs font-extrabold text-[#08543F] underline hover:text-[#11231D]"
-                            >
-                              পূর্বাবস্থা
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleToggleSave}
-                        disabled={saveLoading}
-                        className="flex-1 py-3.5 px-5 rounded-full bg-[#08543F] hover:bg-[#064030] text-white text-sm font-extrabold flex items-center justify-center gap-2 transition-all active:scale-[0.98]"
-                      >
-                        {saveLoading ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <>
-                            <Bookmark size={17} />
-                            <span>সেভ করুন</span>
-                          </>
-                        )}
-                      </button>
-                    )
+                {/* 6. Primary Save Action (full-width, bottom) */}
+                {user ? (
+                  isSaved ? (
+                    <div className="mt-5 w-full h-12 rounded-full bg-leaf-soft text-brand-900 border border-brand/20 font-semibold flex items-center justify-center gap-2 text-sm">
+                      {saveLoading ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <>
+                          <BookmarkCheck size={17} />
+                          <span>সেভ হয়েছে ✓</span>
+                          <span className="opacity-50">·</span>
+                          <button
+                            type="button"
+                            onClick={handleToggleSave}
+                            className="text-xs font-semibold text-brand underline hover:text-brand-900"
+                          >
+                            পূর্বাবস্থা
+                          </button>
+                        </>
+                      )}
+                    </div>
                   ) : (
-                    <Link
-                      to="/login"
-                      onClick={onClose}
-                      className="flex-1 py-3.5 px-5 rounded-full bg-[#08543F] text-white text-sm font-extrabold text-center"
+                    <button
+                      type="button"
+                      onClick={handleToggleSave}
+                      disabled={saveLoading}
+                      className="mt-5 w-full h-12 rounded-full bg-brand text-white font-semibold shadow-e1 press flex items-center justify-center gap-2 text-sm disabled:opacity-60"
                     >
-                      সেভ করতে লগইন করুন
-                    </Link>
-                  )}
+                      {saveLoading ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <>
+                          <Bookmark size={17} />
+                          <span>সেভ করুন</span>
+                        </>
+                      )}
+                    </button>
+                  )
+                ) : (
+                  <Link
+                    to="/login"
+                    onClick={onClose}
+                    className="mt-5 w-full h-12 rounded-full bg-brand text-white font-semibold shadow-e1 press flex items-center justify-center text-sm"
+                  >
+                    সেভ করতে লগইন করুন
+                  </Link>
+                )}
 
-                  {(otherSenses.length > 0 ||
-                    collocations.length > 0 ||
-                    Boolean(wordData.example_bn) ||
-                    wordFamily.length > 0 ||
-                    Boolean(user && isSaved)) && (
+                {/* Collapsible "আরও অর্থ" / Collocations / Word Family / Personal Note */}
+                {(otherSenses.length > 0 ||
+                  collocations.length > 0 ||
+                  (wordData.antonyms && wordData.antonyms.length > 0) ||
+                  wordFamily.length > 0 ||
+                  Boolean(user && isSaved)) && (
+                  <div className="mt-3">
                     <button
                       type="button"
                       onClick={() => setShowMoreMeanings(v => !v)}
-                      className="px-4 py-3.5 rounded-full bg-[#F5F4EE] hover:bg-[#EAE6DC] text-[#11231D] text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition-colors"
+                      className="w-full py-2 text-xs font-semibold text-ink-2 hover:text-ink inline-flex items-center justify-center gap-1 press"
                     >
-                      <span>আরও অর্থ</span>
+                      <span>আরও অর্থ ও বিস্তারিত</span>
                       {showMoreMeanings ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                     </button>
-                  )}
-                </div>
 
-                {/* ── Collapsible "আরও অর্থ" Section ──────────────────── */}
-                {showMoreMeanings && (
-                  <div className="pt-3 border-t border-[#F2EFE7] space-y-3 animate-fade-in">
-                    {/* Other Bangla senses of the lemma */}
-                    {otherSenses.length > 0 && (
-                      <div className="space-y-1.5">
-                        <span className="text-[11px] font-bold text-slate-600 block">
-                          অন্যান্য অর্থ ({wordData.word}):
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {otherSenses.map((meaning, idx) => (
-                            <span
-                              key={idx}
-                              className="bn-sm text-xs px-2.5 py-1 rounded-full bg-[#FAF9F5] border border-[#EAE6DC] text-[#11231D] font-semibold"
-                            >
-                              {meaning}
+                    {showMoreMeanings && (
+                      <div className="pt-3 border-t border-ink/10 space-y-3">
+                        {wordData.antonyms && wordData.antonyms.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[11px] font-medium text-ink-3 mr-0.5">
+                              বিপরীত (Antonyms):
                             </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                            {wordData.antonyms.slice(0, 2).map(a => (
+                              <span
+                                key={a}
+                                className="bg-surface-2 text-ink-2 text-xs font-medium px-2.5 py-1 rounded-full"
+                              >
+                                {a}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
-                    {/* Collocations (sentence phrase + real lemma collocations) */}
-                    {collocations.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-slate-600">
-                            শব্দের সঙ্গী (Collocation) · ট্যাপ করলে সেভ হবে
-                          </span>
-                          {savedPhraseToast && (
-                            <span className="text-[11px] font-bold text-[#08543F]">
-                              {savedPhraseToast}
+                        {otherSenses.length > 0 && (
+                          <div className="space-y-1.5">
+                            <span className="text-[11px] font-medium text-ink-3 block">
+                              অন্যান্য অর্থ ({wordData.word}):
                             </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          {collocations.map(col => (
-                            <button
-                              key={col}
-                              type="button"
-                              onClick={() => handleSavePhrase(col)}
-                              className="px-3 py-1.5 rounded-full bg-white border border-[#EAE6DC] hover:border-[#08543F] hover:bg-[#FAF9F5] text-xs font-semibold text-[#11231D] transition-all active:scale-95"
-                            >
-                              {col}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                            <div className="flex flex-wrap gap-1.5">
+                              {otherSenses.map((meaning, idx) => (
+                                <span
+                                  key={idx}
+                                  className="text-xs px-2.5 py-1 rounded-full bg-paper border border-ink/10 text-ink font-medium"
+                                >
+                                  {meaning}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
-                    {wordData.example_bn && (
-                      <p className="text-xs text-slate-600 bg-[#FAF9F5] p-3 rounded-xl border border-[#EAE6DC]">
-                        {wordData.example_bn}
-                      </p>
-                    )}
+                        {collocations.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-medium text-ink-3">
+                                শব্দের সঙ্গী (Collocation) · ট্যাপ করলে সেভ হবে
+                              </span>
+                              {savedPhraseToast && (
+                                <span className="text-[11px] font-semibold text-brand">
+                                  {savedPhraseToast}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {collocations.map(col => (
+                                <button
+                                  key={col}
+                                  type="button"
+                                  onClick={() => handleSavePhrase(col)}
+                                  className="px-3 py-1 rounded-full bg-paper border border-ink/10 hover:border-brand/40 text-xs font-medium text-ink press"
+                                >
+                                  {col}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
-                    {/* Word Family */}
-                    {wordFamily.length > 0 && (
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="text-xs font-bold text-slate-500">Word family:</span>
-                        {wordFamily.map(f => (
-                          <span
-                            key={f}
-                            className="text-xs px-2.5 py-0.5 rounded-full bg-[#E8F5EE] text-[#08543F] font-semibold"
-                          >
-                            {f}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+                        {wordFamily.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-medium text-ink-3">Word family:</span>
+                            {wordFamily.map(f => (
+                              <span
+                                key={f}
+                                className="text-xs px-2.5 py-0.5 rounded-full bg-brand-50 text-brand font-medium"
+                              >
+                                {f}
+                              </span>
+                            ))}
+                          </div>
+                        )}
 
-                    {/* Personal Note */}
-                    {user && isSaved && (
-                      <div className="space-y-2">
-                        {!showNoteInput && !note ? (
-                          <button
-                            onClick={() => setShowNoteInput(true)}
-                            className="text-xs font-bold text-[#08543F] inline-flex items-center gap-1"
-                          >
-                            <Plus size={14} />
-                            <span>ব্যক্তিগত নোট যুক্ত করুন</span>
-                          </button>
-                        ) : (
-                          <div className="p-3 rounded-xl bg-[#FAF9F5] border border-[#EAE6DC] space-y-2">
-                            <textarea
-                              value={note}
-                              onChange={e => setNote(e.target.value)}
-                              placeholder="যেমন: এই শব্দটি BCS প্রিলিমিনারিতে এসেছিল..."
-                              rows={2}
-                              className="w-full p-2.5 rounded-lg border border-[#EAE6DC] text-xs text-slate-800 focus:outline-none focus:border-[#08543F] bg-white"
-                            />
-                            <button
-                              onClick={handleUpdateNote}
-                              className="w-full py-2 rounded-full bg-[#08543F] text-white text-xs font-bold"
-                            >
-                              নোট সেভ করুন
-                            </button>
+                        {user && isSaved && (
+                          <div className="space-y-2">
+                            {!showNoteInput && !note ? (
+                              <button
+                                type="button"
+                                onClick={() => setShowNoteInput(true)}
+                                className="text-xs font-semibold text-brand inline-flex items-center gap-1 press"
+                              >
+                                <Plus size={14} />
+                                <span>ব্যক্তিগত নোট যুক্ত করুন</span>
+                              </button>
+                            ) : (
+                              <div className="p-3 rounded-xl bg-paper border border-ink/10 space-y-2">
+                                <textarea
+                                  value={note}
+                                  onChange={e => setNote(e.target.value)}
+                                  placeholder="যেমন: এই শব্দটি BCS প্রিলিমিনারিতে এসেছিল..."
+                                  rows={2}
+                                  className="w-full p-2.5 rounded-lg border border-ink/10 text-xs text-ink focus:outline-none focus:border-brand bg-surface"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={handleUpdateNote}
+                                  className="w-full py-2 rounded-full bg-brand text-white text-xs font-semibold press"
+                                >
+                                  নোট সেভ করুন
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1291,6 +1306,6 @@ export default function WordPopup({
           </div>
         ) : null}
       </div>
-    </div>
+    </>
   )
 }

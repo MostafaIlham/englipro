@@ -5,6 +5,30 @@
 /* ─── EngliPro Official Theme (Warm Creamy White / Ivory Paper) ──────────── */
 
 :root {
+  /* Phase A Semantic RGB-Channel Design Tokens */
+  --paper: 246 242 233;
+  --surface: 255 253 248;
+  --surface-2: 240 235 223;
+  --ink: 27 31 28;
+  --ink-2: 62 71 66;
+  --ink-3: 95 105 95;
+  --brand: 10 92 70;
+  --brand-50: 238 247 242;
+  --brand-100: 220 239 231;
+  --brand-600: 15 122 93;
+  --brand-800: 8 75 58;
+  --brand-900: 6 61 47;
+  --leaf: 217 249 157;
+  --leaf-soft: 236 252 203;
+  --gold: 201 154 46;
+  --gold-soft: 251 241 211;
+  --gold-ink: 107 74 11;
+  --terra: 180 69 47;
+  --terra-soft: 251 231 225;
+  --nav: 20 27 24;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+
+  /* Legacy aliases preserved for existing components */
   --ep-brand:         #08543F;
   --ep-brand-hover:   #064030;
   --ep-brand-subtle:  #E8F5EE;
@@ -34,11 +58,15 @@
 
 /* ─── Base Styles ────────────────────────────────────────────────────────── */
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html, body, #root {
     @apply min-h-screen;
-    background-color: #FAF9F5 !important;
-    color: var(--ep-primary);
-    font-family: "Plus Jakarta Sans", "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
+    background-color: rgb(var(--paper));
+    color: rgb(var(--ink));
+    font-family: 'Inter', 'Hind Siliguri', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -49,7 +77,9 @@
 
   body {
     padding-bottom: env(safe-area-inset-bottom);
-    background-color: #FAF9F5 !important;
+    background-color: rgb(var(--paper));
+    color: rgb(var(--ink));
+    font-family: 'Inter', 'Hind Siliguri', system-ui, sans-serif;
   }
 }
 
@@ -88,14 +118,14 @@
 
   /* Bangla font class + Android/WebKit ি vowel clipping protection */
   .bn {
-    font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, sans-serif;
+    font-family: 'Hind Siliguri', 'Inter', system-ui, sans-serif;
     font-size: 1.125rem;
     line-height: 1.7;
     letter-spacing: 0 !important;
   }
 
   .bn-sm {
-    font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, sans-serif;
+    font-family: 'Hind Siliguri', 'Inter', system-ui, sans-serif;
     font-size: 0.95rem;
     line-height: 1.6;
     letter-spacing: 0 !important;
@@ -142,9 +172,9 @@
     @apply h-full rounded-full transition-all duration-500 bg-[#0A5C46];
   }
 
-  /* ── Reader Article Body: Literata editorial reading typography ──────────── */
+  /* ── Reader Article Body: Source Serif 4 editorial reading typography ────── */
   .reader-body {
-    font-family: "Literata", Georgia, "Noto Sans", "Noto Sans Bengali", serif;
+    font-family: "Source Serif 4", "Hind Siliguri", Georgia, serif;
     font-size: 19px;
     line-height: 1.7;
     max-width: 65ch;
@@ -217,4 +247,156 @@
 }
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+
+/* ─── Phase A Micro-interactions & 3D Flashcards (transform/opacity-only) ─ */
+
+.card-elevated {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.7),
+    0 1px 2px rgb(20 40 30 / 0.06),
+    0 1px 1px rgb(20 40 30 / 0.04);
+}
+
+.press {
+  transition: transform .12s var(--ease);
+}
+
+.press:active {
+  transform: scale(.97);
+}
+
+/* 3D Flashcard Flip */
+.flip {
+  perspective: 1000px;
+}
+
+.flip-inner {
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform .5s var(--ease);
+}
+
+.flip.is-flipped .flip-inner {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-back {
+  transform: rotateY(180deg);
+}
+
+/* Progress Bar Fill */
+@keyframes barFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.bar-fill {
+  transform-origin: left center;
+  animation: barFill .7s var(--ease) both;
+}
+
+/* Streak Done Subtle Gold Ring Pulse */
+@keyframes streakRingPulse {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.08);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.08);
+    opacity: 0;
+  }
+}
+
+.streak-done {
+  position: relative;
+}
+
+.streak-done::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 2px solid rgb(var(--gold) / 0.55);
+  pointer-events: none;
+  animation: streakRingPulse 1.8s var(--ease) 1;
+}
+
+/* Quiz Wrong Answer Shake */
+@keyframes shakeX {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20%, 60% {
+    transform: translateX(-4px);
+  }
+  40%, 80% {
+    transform: translateX(4px);
+  }
+}
+
+.shake {
+  animation: shakeX .24s var(--ease);
+}
+
+/* Bottom Sheet / Card Reveal */
+@keyframes sheetIn {
+  from {
+    transform: translateY(16px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.sheet-in {
+  animation: sheetIn .28s var(--ease) both;
+}
+
+/* SVG Checkmark Stroke Draw */
+@keyframes checkDraw {
+  from {
+    stroke-dashoffset: var(--check-length, 48);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.check-draw {
+  stroke-dasharray: var(--check-length, 48);
+  stroke-dashoffset: var(--check-length, 48);
+  animation: checkDraw .42s var(--ease) forwards;
+}
+
+/* Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .streak-done::after {
+    display: none;
+  }
 }

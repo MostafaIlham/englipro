@@ -15,42 +15,32 @@ export default function Navbar() {
   if (pathname.startsWith('/article/')) return null
 
   return (
-    <div
-      className="fixed bottom-0 left-0 right-0 z-50 px-4 pb-3 pt-1 pointer-events-none"
-      style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+    <nav
+      aria-label="প্রধান নেভিগেশন"
+      className="fixed inset-x-4 mx-auto max-w-md h-16 rounded-full bg-nav/90 backdrop-blur-xl border border-white/10 shadow-e3 px-2 flex items-center justify-around z-40"
+      style={{ bottom: 'max(12px, env(safe-area-inset-bottom))' }}
     >
-      <nav className="max-w-md mx-auto bg-[#11231D] rounded-full px-2 py-2 shadow-[0_12px_32px_rgba(17,35,29,0.28)] border border-white/10 pointer-events-auto">
-        <div className="flex items-center justify-between gap-1">
-          {tabs.map(({ to, icon: Icon, label }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={to === '/'}
-              className={({ isActive }) =>
-                `flex items-center justify-center gap-1.5 rounded-full transition-all duration-200 select-none ${
-                  isActive
-                    ? 'bg-[#C6F36B] text-[#11231D] font-bold px-4 py-2.5 shadow-sm'
-                    : 'text-white/65 hover:text-white hover:bg-white/10 hover:scale-105 px-3.5 py-2.5'
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <Icon size={20} strokeWidth={isActive ? 2.4 : 2} />
-                  {isActive && (
-                    <span
-                      className="text-xs font-extrabold leading-none whitespace-nowrap"
-                      style={{ fontFamily: '"Noto Sans Bengali", "Plus Jakarta Sans", sans-serif' }}
-                    >
-                      {label}
-                    </span>
-                  )}
-                </>
-              )}
-            </NavLink>
-          ))}
-        </div>
-      </nav>
-    </div>
+      {tabs.map(({ to, icon: Icon, label }) => (
+        <NavLink
+          key={to}
+          to={to}
+          end={to === '/'}
+          aria-label={label}
+          title={label}
+          className={({ isActive }) =>
+            isActive
+              ? 'bg-leaf text-brand-900 rounded-full px-3.5 py-2 font-semibold text-xs flex items-center gap-1.5 press shadow-e1 select-none'
+              : 'w-11 h-11 rounded-full flex items-center justify-center text-white/60 hover:text-white press select-none transition-colors'
+          }
+        >
+          {({ isActive }) => (
+            <>
+              <Icon size={20} strokeWidth={isActive ? 2.3 : 2} />
+              {isActive && <span className="leading-none whitespace-nowrap">{label}</span>}
+            </>
+          )}
+        </NavLink>
+      ))}
+    </nav>
   )
 }

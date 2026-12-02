@@ -22,6 +22,8 @@ import type { Article, DictionaryWord } from '../types'
 import { useDailySummary } from '../hooks/useDailySummary'
 import { recordStreakIfEligible } from '../lib/streak'
 import WordPopup from '../components/WordPopup'
+import { ProgressRing } from '../components/ui/ProgressRing'
+import { Skeleton } from '../components/ui/Skeleton'
 import AdminArticlesTab from './admin/AdminArticlesTab'
 import AdminBookTab from './admin/AdminBookTab'
 
@@ -51,7 +53,7 @@ function HeroLevelBadge({ level }: { level?: string | null }) {
           ? 'Advanced'
           : level
   return (
-    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-[#C6F36B] text-[#11231D] tracking-wide">
+    <span className="bg-nav/55 backdrop-blur-md text-white border border-white/15 text-xs font-medium px-3 py-1 rounded-full">
       {label}
     </span>
   )
@@ -110,11 +112,20 @@ export default function Home() {
   } = useDailySummary()
 
   const [article, setArticle] = useState<Article | null>(null)
+  const [articleLoading, setArticleLoading] = useState(true)
+  const [scrolled, setScrolled] = useState(false)
   const [featuredWord, setFeaturedWord] = useState<DictionaryWord | null>(null)
   const [catCounts, setCatCounts] = useState<Record<string, number>>({})
   const [wotdPopupOpen, setWotdPopupOpen] = useState(false)
   const [wotdContextSentence, setWotdContextSentence] = useState<string | null>(null)
   const streakSyncRef = useRef(false)
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 8)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [])
 
   useEffect(() => {
     if (!user || summaryLoading || !doneToday || streak !== 0 || streakSyncRef.current) return
@@ -203,6 +214,8 @@ export default function Home() {
       }
     } catch (err) {
       console.error('Error fetching live data:', err)
+    } finally {
+      setArticleLoading(false)
     }
   }, [])
 
@@ -227,30 +240,32 @@ export default function Home() {
   const countFor = (cat: typeof READING_CATS[0]) =>
     cat.sections.reduce((sum, sec) => sum + (catCounts[sec] || 0), 0)
 
-  const progressPct = !summaryLoading && goal > 0
-    ? Math.min(100, Math.round((learnedToday / goal) * 100))
-    : 0
-
   return (
-    <div className="max-w-lg mx-auto px-4 pt-4 pb-28 space-y-5 animate-fade-in">
+    <div className="max-w-lg mx-auto bg-paper px-4 pt-2 pb-28 space-y-6 animate-fade-in">
 
-      {/* ── Top Header ─────────────────────────────────────────────────── */}
-      <header className="flex items-center justify-between gap-2">
-        <Link to="/" className="flex items-center gap-2.5 shrink-0">
-          <div className="w-9 h-9 rounded-xl bg-[#08543F] text-white flex items-center justify-center font-display font-extrabold text-lg shadow-sm">
+      {/* ── Top Header (Editorial Wordmark) ───────────────────────────────── */}
+      <header
+        className={`sticky top-0 z-30 -mx-4 px-4 py-3 flex items-center justify-between gap-2 transition-all duration-200 ${
+          scrolled
+            ? 'bg-paper/85 backdrop-blur-md border-b border-ink/5'
+            : 'bg-transparent border-b border-transparent'
+        }`}
+      >
+        <Link to="/" className="flex items-center gap-2.5 shrink-0 press">
+          <div className="w-9 h-9 rounded-xl bg-brand text-white flex items-center justify-center font-serif font-semibold text-lg shadow-e1">
             E
           </div>
-          <span className="font-display font-extrabold text-lg text-[#11231D] tracking-tight">
+          <span className="font-serif font-semibold text-xl tracking-tight text-ink">
             EngliPro
           </span>
         </Link>
 
         <div className="flex items-center gap-1.5">
           {isAdmin && (
-            <div className="inline-flex items-center rounded-full bg-amber-50 border border-amber-200 p-0.5">
+            <div className="inline-flex items-center rounded-full bg-gold-soft border border-gold/25 p-0.5">
               <Link
                 to="/admin"
-                className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[#08543F] text-white transition-colors"
+                className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-brand text-white transition-colors"
               >
                 Admin
               </Link>
@@ -258,7 +273,7 @@ export default function Home() {
                 type="button"
                 onClick={() => setViewerMode(true)}
                 title="সাধারণ ইউজার ভিউ দেখুন"
-                className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-full text-amber-900 hover:bg-amber-100 transition-colors"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-full text-gold-ink hover:bg-gold/15 transition-colors"
               >
                 <Eye size={12} />
                 <span>Viewer</span>
@@ -267,8 +282,8 @@ export default function Home() {
           )}
           {user ? (
             <div className="flex items-center gap-1.5">
-              <span className="text-xs font-bold px-2.5 py-1.5 rounded-full bg-white text-[#08543F] border border-[#EAE6DC] flex items-center gap-1.5 shadow-sm">
-                <User size={13} className="text-[#08543F]" />
+              <span className="text-xs font-semibold px-3 py-1.5 rounded-full bg-surface text-brand border border-ink/10 flex items-center gap-1.5 shadow-e1">
+                <User size={13} className="text-brand" />
                 <span className="max-w-[72px] truncate">
                   {profile?.display_name || user.email?.split('@')[0]}
                 </span>
@@ -276,7 +291,7 @@ export default function Home() {
               <button
                 onClick={() => signOut()}
                 title="লগআউট করুন"
-                className="p-2 rounded-full border border-[#EAE6DC] hover:border-red-300 text-slate-500 hover:text-red-600 bg-white shadow-sm transition-colors"
+                className="p-2 rounded-full border border-ink/10 hover:border-terra/40 text-ink-3 hover:text-terra bg-surface shadow-e1 press transition-colors"
               >
                 <LogOut size={14} />
               </button>
@@ -284,7 +299,7 @@ export default function Home() {
           ) : (
             <Link
               to="/login"
-              className="text-xs font-bold px-4 py-2 rounded-full bg-white text-[#11231D] border border-[#EAE6DC] hover:border-[#08543F] flex items-center gap-1.5 shadow-sm transition-all active:scale-95"
+              className="text-xs font-semibold px-4 py-2 rounded-full bg-surface text-ink border border-ink/10 hover:border-brand/40 flex items-center gap-1.5 shadow-e1 press transition-colors"
             >
               <LogIn size={13} />
               <span>লগইন</span>
@@ -294,8 +309,8 @@ export default function Home() {
       </header>
 
       {/* ── Page Greeting ──────────────────────────────────────────────── */}
-      <div className="pt-1 flex items-center justify-between gap-2">
-        <h1 className="font-display text-[26px] sm:text-3xl font-extrabold text-[#11231D] tracking-tight leading-tight">
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="font-serif text-[26px] sm:text-3xl font-semibold text-ink tracking-tight leading-tight">
           আজ কী পড়বেন?
         </h1>
       </div>
@@ -306,29 +321,29 @@ export default function Home() {
           <button
             type="button"
             onClick={() => setShowAdminUploader(v => !v)}
-            className="w-full py-3 px-4 rounded-2xl bg-[#EEF8D6] hover:bg-[#DCF69A] border border-[#C6F36B] text-[#11231D] text-xs font-extrabold flex items-center justify-between transition-colors shadow-sm"
+            className="w-full py-3 px-4 rounded-card bg-leaf-soft hover:bg-leaf border border-brand/20 text-ink text-xs font-semibold flex items-center justify-between transition-colors shadow-e1 press"
           >
             <span className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded-full bg-[#08543F] text-white flex items-center justify-center">
+              <span className="w-6 h-6 rounded-full bg-brand text-white flex items-center justify-center">
                 {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
               </span>
               <span>নতুন পত্রিকা, গল্পের বই বা প্যাসেজ যোগ করুন (Admin)</span>
             </span>
-            <span className="text-[11px] font-bold text-[#08543F]">
+            <span className="text-[11px] font-semibold text-brand">
               {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
             </span>
           </button>
 
           {showAdminUploader && (
             <div className="space-y-3 animate-fade-in">
-              <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#EAE6DC] text-xs font-bold shadow-sm">
+              <div className="grid grid-cols-2 gap-1.5 bg-surface p-1.5 rounded-card border border-ink/10 text-xs font-semibold shadow-e1">
                 <button
                   type="button"
                   onClick={() => setAdminUploadMode('article')}
                   className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
                     adminUploadMode === 'article'
-                      ? 'bg-[#08543F] text-white'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      ? 'bg-brand text-white'
+                      : 'text-ink-2 hover:bg-surface-2'
                   }`}
                 >
                   <Newspaper size={14} />
@@ -339,8 +354,8 @@ export default function Home() {
                   onClick={() => setAdminUploadMode('book')}
                   className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
                     adminUploadMode === 'book'
-                      ? 'bg-[#08543F] text-white'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      ? 'bg-brand text-white'
+                      : 'text-ink-2 hover:bg-surface-2'
                   }`}
                 >
                   <BookOpen size={14} />
@@ -358,108 +373,133 @@ export default function Home() {
         </div>
       )}
 
-      {/* ── Hero Editorial Card (Deep Emerald) ─────────────────────────── */}
-      <div className="group bg-[#08543F] rounded-[28px] p-5 sm:p-6 text-white shadow-[0_14px_34px_rgba(8,84,63,0.22)] relative overflow-hidden transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_20px_44px_rgba(8,84,63,0.3)]">
-        <div className="flex items-center gap-2 mb-3.5">
-          <span className="px-3 py-1 rounded-full text-[11px] font-bold bg-white/15 text-white backdrop-blur-sm">
-            আজকের সম্পাদকীয়
-          </span>
-          <HeroLevelBadge level={article?.level} />
+      {/* ── A. Hero Editorial Card ("আজকের সম্পাদকীয়") ───────────────── */}
+      {articleLoading && !article ? (
+        <div className="rounded-hero overflow-hidden shadow-e2 border border-ink/10 bg-surface p-4 space-y-3.5">
+          <Skeleton className="aspect-[16/10] w-full rounded-card" />
+          <Skeleton className="h-6 w-4/5" />
+          <Skeleton className="h-4 w-1/3" />
+          <Skeleton className="h-10 w-36 rounded-full" />
         </div>
+      ) : (
+        <article className="group rounded-hero overflow-hidden relative shadow-e2 border border-ink/10 bg-brand-900">
+          <div className="relative min-h-[268px] sm:min-h-[290px] aspect-[16/10] w-full overflow-hidden">
+            {article?.cover_image && (
+              <img
+                src={upgradeCoverUrl(article.cover_image)}
+                alt={article.title}
+                referrerPolicy="no-referrer"
+                onError={e => {
+                  e.currentTarget.style.display = 'none'
+                }}
+                className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
+                loading="lazy"
+              />
+            )}
 
-        <h2 className="font-display text-[22px] sm:text-[26px] font-extrabold text-white leading-[1.25] tracking-tight">
-          {article?.title || "Bangladesh's Digital Transformation & Global Competitiveness"}
-        </h2>
-
-        {article?.cover_image && (
-          <div className="mt-3.5 rounded-2xl overflow-hidden border border-white/15 bg-black/20 aspect-[16/9]">
-            <img
-              src={upgradeCoverUrl(article.cover_image)}
-              alt={article.title}
-              referrerPolicy="no-referrer"
-              onError={e => {
-                const parent = e.currentTarget.parentElement
-                if (parent) parent.style.display = 'none'
-              }}
-              className="w-full h-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
-              loading="lazy"
+            {/* Bottom legibility gradient */}
+            <div
+              aria-hidden="true"
+              className="absolute inset-0 bg-gradient-to-t from-brand-900/95 via-brand-900/45 to-brand-900/10 pointer-events-none"
             />
+
+            {/* Top-left glass badges */}
+            <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center gap-2 flex-wrap z-10">
+              <span className="bg-nav/55 backdrop-blur-md text-white border border-white/15 text-xs font-medium px-3 py-1 rounded-full">
+                আজকের সম্পাদকীয়
+              </span>
+              <HeroLevelBadge level={article?.level} />
+            </div>
+
+            {/* Bottom overlaid editorial headline, meta & cream CTA pill */}
+            <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 z-10 flex flex-col gap-2">
+              <h2 className="font-serif font-semibold text-[24px] sm:text-[26px] leading-[1.25] text-white line-clamp-3">
+                {article?.title || "Bangladesh's Digital Transformation & Global Competitiveness"}
+              </h2>
+
+              <p className="text-xs text-white/75">
+                {article?.author || 'Academic Feature Desk'} ·{' '}
+                {article?.published_at
+                  ? new Date(article.published_at).toLocaleDateString('en-GB', {
+                      day: 'numeric',
+                      month: 'short',
+                      year: 'numeric',
+                    })
+                  : TODAY}
+              </p>
+
+              <div className="pt-1">
+                <Link
+                  to={article?.id ? `/article/${article.id}` : '/article/today'}
+                  className="bg-surface text-brand-900 font-semibold text-sm rounded-full px-5 py-2.5 shadow-e1 press inline-flex items-center gap-1.5"
+                >
+                  <span>পড়া শুরু করুন</span>
+                  <ChevronRight size={16} strokeWidth={2.4} />
+                </Link>
+              </div>
+            </div>
           </div>
-        )}
+        </article>
+      )}
 
-        <p className="text-xs text-white/75 font-medium mt-3">
-          {article?.author || 'Academic Feature Desk'} ·{' '}
-          {article?.published_at
-            ? new Date(article.published_at).toLocaleDateString('en-GB', {
-                day: 'numeric',
-                month: 'short',
-                year: 'numeric',
-              })
-            : TODAY}
-        </p>
-
-        <Link
-          to={article?.id ? `/article/${article.id}` : '/article/today'}
-          className="mt-5 w-full py-3.5 px-5 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-[#11231D] font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm transition-all duration-200 hover:shadow-md active:scale-[0.98]"
-        >
-          <span>পড়া শুরু করুন</span>
-          <ChevronRight size={17} strokeWidth={2.5} />
-        </Link>
-      </div>
-
-      {/* ── 2-Column Bento Grid ────────────────────────────────────────── */}
-      <div className="grid grid-cols-2 gap-3.5 items-stretch">
-        {/* Left: Daily Word Goal (Lime) */}
-        <div className="bg-[#DCF69A] hover:bg-[#d4f387] rounded-[26px] p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_12px_26px_rgba(17,35,29,0.1)]">
-          <div>
-            <p className="text-xs font-bold text-[#11231D]/80">
+      {/* ── B. 2-Column Bento Grid ─────────────────────────────────────── */}
+      <div className="grid grid-cols-2 gap-3.5 sm:gap-4 items-stretch">
+        {/* Column 1 (row-span-2): Daily Goal Card — Signature Dark Emerald Tile */}
+        <div className="row-span-2 bg-gradient-to-br from-brand to-brand-800 text-white rounded-hero p-4 sm:p-5 shadow-e2 flex flex-col justify-between min-w-0">
+          <div className="space-y-3">
+            <p className="text-xs font-medium text-white/85">
               আজকের শব্দ লক্ষ্য
             </p>
-            <div className="mt-2 flex items-baseline gap-0.5">
+
+            <div className="flex justify-center py-1">
+              <ProgressRing
+                value={summaryLoading ? 0 : learnedToday}
+                max={goal || 10}
+                size={96}
+                strokeWidth={8}
+                trackClassName="text-white/20 stroke-white/20"
+                progressClassName="text-leaf stroke-leaf"
+              >
+                {summaryLoading ? (
+                  <Skeleton className="w-12 h-6 bg-white/20 rounded-md" />
+                ) : (
+                  <div className="flex items-baseline justify-center leading-none">
+                    <span className="font-sans font-bold tabular-nums text-2xl sm:text-[28px] text-white">
+                      {learnedToday}
+                    </span>
+                    <span className="font-sans font-semibold tabular-nums text-xs text-white/75 ml-0.5">
+                      /{goal}
+                    </span>
+                  </div>
+                )}
+              </ProgressRing>
+            </div>
+
+            <div className="space-y-1 text-center">
+              <p className="text-xs text-white/80 leading-relaxed">
+                শব্দ শেখা হয়েছে
+              </p>
               {summaryLoading ? (
-                <span className="inline-block w-16 h-9 rounded-lg bg-[#11231D]/10 animate-pulse" />
+                <Skeleton className="w-24 h-3.5 bg-white/20 mx-auto" />
               ) : (
-                <>
-                  <span className="font-display text-4xl font-extrabold text-[#11231D] tracking-tight">
-                    {learnedToday}
-                  </span>
-                  <span className="font-display text-lg font-bold text-[#11231D]/70">
-                    /{goal}
-                  </span>
-                </>
+                <p className="text-[11px] font-medium text-white/75">
+                  {doneToday
+                    ? 'আজকের শব্দ লক্ষ্য সম্পন্ন! ✓'
+                    : `আর ${Math.max(0, goal - learnedToday)}টি শব্দ বাকি`}
+                </p>
               )}
             </div>
-            <p className="text-[11px] font-medium text-[#11231D]/70 mt-1">
-              শব্দ শেখা হয়েছে
-            </p>
-
-            <div className="mt-3.5 h-2 rounded-full bg-[#11231D]/10 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-[#08543F] transition-all duration-500"
-                style={{ width: `${summaryLoading ? 0 : Math.max(progressPct, 6)}%` }}
-              />
-            </div>
-
-            {summaryLoading ? (
-              <span className="inline-block w-24 h-3.5 rounded bg-[#11231D]/10 animate-pulse mt-2" />
-            ) : (
-              <p className="text-[11px] font-semibold text-[#11231D]/75 mt-2">
-                {doneToday
-                  ? 'আজকের শব্দ লক্ষ্য সম্পন্ন! ✓'
-                  : `আর ${Math.max(0, goal - learnedToday)}টি শব্দ বাকি`}
-              </p>
-            )}
           </div>
 
-          <div className="mt-3 flex flex-col gap-2">
+          <div className="mt-4 flex flex-col gap-2">
             {!summaryLoading && dueReviewsCount > 0 && (
-              <span className="inline-block self-start px-2.5 py-0.5 rounded-full bg-[#11231D]/10 text-[#11231D] text-[10px] font-extrabold">
+              <span className="bg-gold-soft text-gold-ink text-xs font-medium px-2.5 py-1 rounded-full text-center">
                 আগের {dueReviewsCount}টি শব্দ রিভিশন বাকি
               </span>
             )}
             <Link
               to="/daily-words"
-              className="w-full py-2.5 px-3 rounded-full bg-[#11231D] hover:bg-[#1a332b] text-white text-xs font-bold text-center transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
+              className="bg-leaf text-brand-900 font-semibold text-sm rounded-full py-2.5 px-4 w-full press shadow-e1 text-center block"
             >
               {!summaryLoading && dueReviewsCount > 0
                 ? `রিভিশন করুন (${Math.min(dueReviewsCount, 10)}টি)`
@@ -470,114 +510,146 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Right: Streak + Word of the Day */}
-        <div className="flex flex-col gap-3.5">
-          {/* Streak (Warm Amber) */}
-          <Link
-            to="/progress"
-            className="bg-[#FFD466] hover:bg-[#ffcb47] rounded-[24px] p-4 flex-1 flex flex-col justify-center transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_12px_24px_rgba(17,35,29,0.09)] block"
-          >
-            <div className="flex items-center gap-1.5">
-              <Flame size={15} className="text-[#92580A] shrink-0" />
-              <p className="text-xs font-bold text-[#11231D]/80">ধারাবাহিকতা</p>
+        {/* Column 2 Top: Streak Card */}
+        <Link
+          to="/progress"
+          className="bg-gold-soft border border-gold/20 rounded-hero p-4 card-elevated press flex flex-col justify-between min-w-0"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-ink-2">ধারাবাহিকতা</p>
+            <span
+              className={`w-8 h-8 rounded-full bg-gold/20 text-gold-ink flex items-center justify-center shrink-0 ${
+                !summaryLoading && doneToday ? 'streak-done' : ''
+              }`}
+            >
+              <Flame size={16} />
+            </span>
+          </div>
+
+          {summaryLoading ? (
+            <div className="space-y-2 mt-2">
+              <Skeleton className="h-8 w-20 bg-gold/20" />
+              <Skeleton className="h-5 w-24 rounded-full bg-gold/20" />
             </div>
-            {summaryLoading ? (
-              <>
-                <span className="inline-block w-16 h-7 rounded-lg bg-[#11231D]/10 animate-pulse mt-1" />
-                <span className="inline-block w-20 h-3.5 rounded bg-[#11231D]/10 animate-pulse mt-1.5" />
-              </>
+          ) : (
+            <>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="font-sans font-bold tabular-nums text-2xl sm:text-3xl text-ink leading-none">
+                  {streak}
+                </span>
+                <span className="text-sm font-semibold text-ink-2">দিন</span>
+              </div>
+
+              <div className="mt-2.5">
+                {doneToday ? (
+                  <span className="bg-leaf text-brand-900 text-xs font-semibold px-2.5 py-1 rounded-full w-fit inline-block">
+                    আজ সম্পন্ন ✓
+                  </span>
+                ) : (
+                  <span className="bg-surface-2 text-ink-3 text-xs font-medium px-2.5 py-1 rounded-full w-fit inline-block">
+                    আজকের কাজ বাকি
+                  </span>
+                )}
+              </div>
+            </>
+          )}
+        </Link>
+
+        {/* Column 2 Bottom: Word of the Day Card */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => setWotdPopupOpen(true)}
+          onKeyDown={e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              setWotdPopupOpen(true)
+            }
+          }}
+          className="bg-surface border border-ink/10 rounded-hero p-4 card-elevated press flex flex-col justify-between cursor-pointer text-left min-w-0"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.08em] text-ink-3">
+              WORD OF THE DAY
+            </span>
+            {featuredWord && (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation()
+                  playPronunciation(featuredWord.word)
+                }}
+                title="উচ্চারণ শুনুন"
+                aria-label="উচ্চারণ শুনুন"
+                className="w-9 h-9 rounded-full bg-brand-50 text-brand flex items-center justify-center press shrink-0"
+              >
+                <Volume2 size={16} />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-1.5 min-w-0">
+            {articleLoading && !featuredWord ? (
+              <div className="space-y-2">
+                <Skeleton className="h-6 w-24" />
+                <Skeleton className="h-4 w-full" />
+              </div>
             ) : (
               <>
-                <p className="font-display text-2xl sm:text-3xl font-extrabold text-[#11231D] mt-1 leading-none">
-                  {streak} দিন
+                <p className="font-serif font-semibold text-xl sm:text-2xl leading-tight text-ink break-words">
+                  {featuredWord?.word || 'eloquent'}
                 </p>
-                <p className="text-[11px] font-semibold text-[#11231D]/70 mt-1.5">
-                  {doneToday ? 'আজ সম্পন্ন ✓' : 'আজকের কাজ বাকি'}
+                <p className="text-sm font-medium text-ink-2 leading-[1.6] mt-1 line-clamp-2">
+                  {featuredWord?.bangla_meaning || 'বাগ্মী, প্রাঞ্জল ও সুবক্তা'}
                 </p>
               </>
             )}
-          </Link>
-
-          {/* Word of the Day (Crisp White) */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setWotdPopupOpen(true)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                setWotdPopupOpen(true)
-              }
-            }}
-            className="bg-white rounded-[24px] p-4 border border-[#EAE6DC] hover:border-[#08543F]/40 shadow-sm flex-1 flex flex-col justify-center transition-all duration-200 hover:-translate-y-1 hover:shadow-md cursor-pointer text-left"
-          >
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10px] font-extrabold tracking-wider uppercase text-slate-400">
-                WORD OF THE DAY
-              </span>
-              {featuredWord && (
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation()
-                    playPronunciation(featuredWord.word)
-                  }}
-                  title="উচ্চারণ শুনুন"
-                  className="p-1 rounded-full bg-[#E8F5EE] text-[#08543F] hover:scale-105 active:scale-95 transition-transform"
-                >
-                  <Volume2 size={13} />
-                </button>
-              )}
-            </div>
-            <p className="font-display text-lg sm:text-xl font-extrabold text-[#11231D] mt-1 truncate">
-              {featuredWord?.word || 'eloquent'}
-            </p>
-            <p className="text-xs text-slate-600 mt-0.5 line-clamp-2 leading-snug">
-              {featuredWord?.bangla_meaning || 'বাগ্মী, প্রাঞ্জল ও সুবক্তা'}
-            </p>
-            <span className="text-[10px] font-bold text-[#08543F] mt-1">
-              ট্যাপে বিস্তারিত →
-            </span>
           </div>
+
+          <span className="text-xs font-semibold text-brand mt-2 inline-flex items-center gap-1">
+            বিস্তারিত →
+          </span>
         </div>
       </div>
 
-      {/* ── কী পড়তে চান? — Category Browser ───────────────────────────── */}
-      <div className="bg-white rounded-[26px] border border-[#EAE6DC] shadow-sm overflow-hidden">
-        <div className="flex items-center justify-between px-5 pt-5 pb-3">
+      {/* ── C. Other Sections ("অন্যান্য বিভাগ") ──────────────────────── */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="font-display text-base font-extrabold text-[#11231D]">
+            <h3 className="font-serif font-semibold text-lg text-ink leading-snug">
               অন্যান্য বিভাগ
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">আপনার পছন্দের বিষয় বেছে নিন</p>
+            <p className="text-xs text-ink-3">আপনার পছন্দের বিষয় বেছে নিন</p>
           </div>
           <Link
             to="/articles"
-            className="text-xs font-bold text-[#08543F] hover:underline flex items-center gap-0.5 shrink-0"
+            className="text-xs font-semibold text-brand hover:underline inline-flex items-center gap-0.5 shrink-0"
           >
-            সব লেখা
+            <span>সব লেখা</span>
             <ChevronRight size={14} />
           </Link>
         </div>
 
-        <div className="divide-y divide-[#F2EFE7]">
+        <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
           {READING_CATS.map(cat => {
             const Icon = cat.icon
             const count = countFor(cat)
 
             if (count === 0 && !isAdmin) {
               return (
-                <div key={cat.id} className="flex items-center gap-3.5 px-5 py-3.5 opacity-55">
-                  <div className={`w-10 h-10 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0`}>
-                    <Icon size={19} className={cat.iconColor} />
+                <div
+                  key={cat.id}
+                  className="bg-surface border border-ink/10 rounded-card p-4 card-elevated opacity-60 flex flex-col justify-between gap-3 min-w-0"
+                >
+                  <div className="w-10 h-10 rounded-full bg-brand-50 text-brand flex items-center justify-center shrink-0">
+                    <Icon size={19} />
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-bold text-slate-700">{cat.label}</p>
-                    <p className="text-xs text-slate-400 mt-0.5 line-clamp-1">{cat.desc}</p>
+                  <div className="min-w-0">
+                    <p className="text-[15px] font-semibold text-ink leading-[1.5]">
+                      {cat.label}
+                    </p>
+                    <p className="text-xs text-ink-3 mt-0.5">শীঘ্রই</p>
                   </div>
-                  <span className="text-[11px] font-semibold text-slate-400 bg-slate-100 rounded-full px-2.5 py-1 shrink-0 whitespace-nowrap">
-                    শীঘ্রই
-                  </span>
                 </div>
               )
             }
@@ -586,42 +658,39 @@ export default function Home() {
               <Link
                 key={cat.id}
                 to={`/articles?category=${cat.id}`}
-                className="flex items-center gap-3.5 px-5 py-3.5 hover:bg-[#FAF9F5] transition-colors group"
+                className="bg-surface border border-ink/10 rounded-card p-4 card-elevated press flex flex-col justify-between gap-3 min-w-0 group"
               >
-                <div className={`w-10 h-10 rounded-2xl ${cat.iconBg} flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform`}>
-                  <Icon size={19} className={cat.iconColor} />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-10 h-10 rounded-full bg-brand-50 text-brand flex items-center justify-center shrink-0">
+                    <Icon size={19} />
+                  </div>
+                  <ChevronRight size={15} className="text-ink-3 group-hover:text-brand group-hover:translate-x-0.5 transition-all shrink-0" />
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-[#11231D] group-hover:text-[#08543F] transition-colors">
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold text-ink leading-[1.5] group-hover:text-brand transition-colors">
                     {cat.label}
                   </p>
-                  <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{cat.desc}</p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {count === 0 ? (
-                    <span className="text-[11px] font-bold text-[#11231D] bg-[#DCF69A] rounded-full px-2.5 py-1 whitespace-nowrap">
-                      + যোগ করুন
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-bold text-[#08543F] bg-[#E8F5EE] rounded-full px-2.5 py-1 whitespace-nowrap">
-                      {cat.id === 'story' ? `${count}টি বই` : `${count}টি`}
-                    </span>
-                  )}
-                  <ChevronRight size={15} className="text-slate-400 group-hover:text-[#08543F] group-hover:translate-x-0.5 transition-all" />
+                  <p className="text-xs text-ink-3 mt-0.5">
+                    {count === 0
+                      ? '+ যোগ করুন'
+                      : cat.id === 'story'
+                        ? `${count}টি বই`
+                        : `${count}টি লেখা`}
+                  </p>
                 </div>
               </Link>
             )
           })}
         </div>
-      </div>
+      </section>
 
       {/* ── Today's Plan Checklist ────────────────────────────────────── */}
-      <div className="bg-white rounded-[26px] border border-[#EAE6DC] shadow-sm p-5">
+      <div className="bg-surface rounded-hero border border-ink/10 card-elevated p-5">
         <div className="flex items-center justify-between mb-3.5">
-          <span className="text-xs font-extrabold uppercase tracking-wider text-[#08543F]">
+          <span className="text-xs font-semibold uppercase tracking-wider text-brand">
             আজকের পরিকল্পনা
           </span>
-          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#FAF9F5] text-slate-600 border border-[#EAE6DC]">
+          <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-paper text-ink-2 border border-ink/10">
             {new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}
           </span>
         </div>
@@ -636,16 +705,16 @@ export default function Home() {
             <Link
               key={task.label}
               to={task.to}
-              className="flex items-center gap-3 p-3 rounded-2xl border border-[#EAE6DC] bg-[#FAF9F5] hover:border-[#08543F] hover:bg-[#E8F5EE]/50 transition-all group"
+              className="flex items-center gap-3 p-3 rounded-card border border-ink/10 bg-paper/70 hover:border-brand/40 hover:bg-brand-50/60 transition-all group press"
             >
-              <div className="w-6 h-6 rounded-full border-2 border-slate-300 group-hover:border-[#08543F] flex items-center justify-center shrink-0 transition-colors">
-                <Circle size={9} className="text-slate-300 group-hover:text-[#08543F]" />
+              <div className="w-6 h-6 rounded-full border-2 border-ink/20 group-hover:border-brand flex items-center justify-center shrink-0 transition-colors">
+                <Circle size={9} className="text-ink-3/50 group-hover:text-brand" />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-[#11231D]">{task.label}</p>
-                <p className="text-[11px] text-slate-500">{task.sub}</p>
+                <p className="text-sm font-semibold text-ink">{task.label}</p>
+                <p className="text-[11px] text-ink-3">{task.sub}</p>
               </div>
-              <ChevronRight size={15} className="text-slate-400 group-hover:text-[#08543F] shrink-0 transition-colors" />
+              <ChevronRight size={15} className="text-ink-3 group-hover:text-brand shrink-0 transition-colors" />
             </Link>
           ))}
         </div>

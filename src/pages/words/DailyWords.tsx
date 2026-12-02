@@ -2,12 +2,14 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
-  Sparkles, Lock, Unlock, Loader2, LogIn, Bookmark, BookmarkCheck,
+  Sparkles, Lock, Unlock, LogIn, Bookmark, BookmarkCheck,
   BookOpen, Check, X
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import Logo from '../../components/Logo'
+import { Skeleton } from '../../components/ui/Skeleton'
+import { EmptyState } from '../../components/ui/EmptyState'
 import {
   loadUserDripState,
   assignDripSet,
@@ -397,35 +399,36 @@ export default function DailyWords() {
   // ── Not Logged In ───────────────────────────────────────────────────
   if (!authLoading && !user) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-5 space-y-6 animate-fade-in font-ui">
-        <header className="flex items-center justify-between pb-2 border-b border-slate-200">
-          <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]">
-            <ArrowLeft size={16} />
-            <span>হোম</span>
-          </Link>
-          <Logo className="h-8 w-auto" />
-        </header>
+      <div className="min-h-screen bg-paper">
+        <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-6 animate-fade-in">
+          <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+            <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-brand press">
+              <ArrowLeft size={16} />
+              <span>হোম</span>
+            </Link>
+            <Logo className="h-8 w-auto" />
+          </header>
 
-        <div className="card-plain text-center py-10 space-y-4">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-50 border border-emerald-200 text-[#0A5C46] flex items-center justify-center mx-auto">
-            <Zap size={28} />
-          </div>
-          <h1 className="font-display text-2xl font-black text-[#0B2A22]">
-            দৈনিক শব্দ চর্চা (Daily Words)
-          </h1>
-          <p className="text-sm text-slate-600 max-w-sm mx-auto leading-relaxed">
-            আপনার ব্যক্তিগত লক্ষ্য (৫, ১০ বা ২০টি শব্দ) অনুযায়ী Day 1 থেকে শব্দ শেখা ও ফ্ল্যাশকার্ড রিভিশন শুরু করতে লগইন করুন।
-          </p>
-          <Link to="/login" className="btn-primary inline-flex text-sm py-2.5 px-6">
-            <LogIn size={16} />
-            <span>লগইন করুন (Sign In)</span>
-          </Link>
+          <EmptyState
+            icon={<Zap size={24} />}
+            title="দৈনিক শব্দ চর্চা (Daily Words)"
+            description="আপনার ব্যক্তিগত লক্ষ্য (৫, ১০ বা ২০টি শব্দ) অনুযায়ী Day 1 থেকে শব্দ শেখা ও ফ্ল্যাশকার্ড রিভিশন শুরু করতে লগইন করুন।"
+            action={
+              <Link
+                to="/login"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-brand text-white font-semibold text-sm py-2.5 px-6 shadow-e1 press"
+              >
+                <LogIn size={16} />
+                <span>লগইন করুন (Sign In)</span>
+              </Link>
+            }
+          />
         </div>
       </div>
     )
   }
 
-  // ── Active Flashcard Session View (Screen 4 Swipeable Deck) ──────────
+  // ── Active Flashcard Session View (3D Flip & Swipe Deck) ─────────────
   if (flashcardQueue && flashcardQueue[flashIndex]?.word) {
     const item = flashcardQueue[flashIndex]
     const w = item.word!
@@ -444,630 +447,741 @@ export default function DailyWords() {
         : `Box ${box} · ফ্ল্যাশকার্ড`
 
     const swipeStamp = dragX > 35 ? 'জানি' : dragX < -35 ? 'আবার' : null
+    const flipProgressPct = ((flashIndex + 1) / flashcardQueue.length) * 100
 
     return (
-      <div className="max-w-md mx-auto px-4 pt-4 pb-24 space-y-6 animate-fade-in">
-        {/* Top Close + Progress Bar + Counter */}
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setFlashcardQueue(null)}
-            className="w-10 h-10 rounded-full bg-white border border-[#EAE6DC] shadow-sm flex items-center justify-center text-[#11231D] shrink-0"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
-          <div className="flex-1 h-2 rounded-full bg-[#EAE6DC] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#08543F] transition-all duration-300"
-              style={{ width: `${((flashIndex + 1) / flashcardQueue.length) * 100}%` }}
-            />
-          </div>
-          <span className="text-xs font-extrabold text-[#11231D] shrink-0">
-            {flashIndex + 1}/{flashcardQueue.length}
-          </span>
-        </div>
-
-        {/* Stacked Swipeable Card Deck */}
-        <div className="relative pt-2 pb-2">
-          {/* Background stacked card */}
-          {flashIndex + 1 < flashcardQueue.length && (
-            <div className="absolute inset-x-3 top-4 bottom-0 rounded-[28px] bg-white/70 border border-[#EAE6DC] rotate-[2deg] pointer-events-none" />
-          )}
-
-          <div
-            onPointerDown={e => {
-              if ((e.target as HTMLElement).closest('input,button')) return
-              setDragStartX(e.clientX)
-            }}
-            onPointerMove={e => {
-              if (dragStartX === null) return
-              setDragX(e.clientX - dragStartX)
-            }}
-            onPointerUp={() => {
-              if (dragStartX === null) return
-              if (dragX > 80) {
-                handleFlashcardResult(true)
-              } else if (dragX < -80) {
-                handleFlashcardResult(false)
-              } else if (Math.abs(dragX) < 8) {
-                setIsFlipped(f => !f)
-              }
-              setDragStartX(null)
-              setDragX(0)
-            }}
-            onPointerCancel={() => {
-              setDragStartX(null)
-              setDragX(0)
-            }}
-            style={{
-              transform: `translateX(${dragX}px) rotate(${dragX * 0.04}deg)`,
-              transition: dragStartX === null ? 'transform 0.22s ease-out' : 'none',
-            }}
-            className="relative bg-white rounded-[28px] border border-[#EAE6DC] shadow-[0_14px_34px_rgba(17,35,29,0.08)] min-h-[340px] p-6 flex flex-col justify-between select-none touch-pan-y cursor-pointer"
-          >
-            {/* Top Badge + Stamp */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="px-3 py-1 rounded-full text-[11px] font-extrabold bg-[#EEF8D6] text-[#11231D]">
-                  {modeBadge}
-                </span>
-                {isWordLeech(w.id) && (
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#FFF5D6] text-[#92580A]">
-                    কঠিন শব্দ · বাক্যে মনে রাখুন
-                  </span>
-                )}
-              </div>
-              {swipeStamp ? (
-                <span
-                  className={`px-3 py-1 rounded-lg text-xs font-extrabold border-2 ${
-                    swipeStamp === 'জানি'
-                      ? 'border-[#08543F] text-[#08543F] bg-[#E8F5EE]'
-                      : 'border-[#E13838] text-[#E13838] bg-red-50'
-                  }`}
-                >
-                  {swipeStamp}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation()
-                    playAudio(w.word)
-                  }}
-                  className="w-9 h-9 rounded-full bg-[#DCF69A] text-[#11231D] flex items-center justify-center"
-                  title="উচ্চারণ শুনুন"
-                >
-                  <Volume2 size={16} />
-                </button>
-              )}
+      <div className="min-h-screen bg-paper">
+        <div className="max-w-md mx-auto px-4 pt-4 pb-28 space-y-5 animate-fade-in">
+          {/* Session Header: Close + Thin Progress Bar + Tabular Counter */}
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setFlashcardQueue(null)}
+              className="w-10 h-10 rounded-full bg-surface border border-ink/10 shadow-e1 flex items-center justify-center text-ink press shrink-0"
+              aria-label="Close"
+            >
+              <X size={18} />
+            </button>
+            <div className="flex-1 h-1.5 rounded-full bg-brand-100 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-brand transition-all duration-300"
+                style={{ width: `${flipProgressPct}%` }}
+              />
             </div>
+            <span className="text-xs font-semibold tabular-nums text-ink shrink-0">
+              {flashIndex + 1}/{flashcardQueue.length}
+            </span>
+          </div>
 
-            {/* Card Center */}
-            <div className="my-5 space-y-4">
-              {!isFlipped ? (
-                isTypingBox ? (
-                  <div className="space-y-4">
-                    <p className="text-xs font-bold text-slate-400">বাংলা অর্থ দেখে ইংরেজি শব্দ লিখুন</p>
-                    <p className="bn text-2xl font-extrabold text-[#11231D]">"{w.bangla_meaning}"</p>
-                    <input
-                      type="text"
-                      value={typedAnswer}
-                      onChange={e => setTypedAnswer(e.target.value)}
-                      onClick={e => e.stopPropagation()}
-                      placeholder="Type English word..."
-                      className="w-full px-4 py-3 rounded-2xl border border-[#EAE6DC] bg-[#FAF9F5] text-base font-bold text-[#11231D] focus:outline-none focus:border-[#08543F]"
-                    />
-                    <div className="flex items-center gap-2">
+          {/* Swipeable 3D Flip Card */}
+          <div className="relative pt-1 pb-1">
+            {flashIndex + 1 < flashcardQueue.length && (
+              <div className="absolute inset-x-3 top-3 bottom-0 rounded-hero bg-surface/65 border border-ink/10 rotate-[1.5deg] pointer-events-none" />
+            )}
+
+            <div
+              onPointerDown={e => {
+                if ((e.target as HTMLElement).closest('input,button')) return
+                setDragStartX(e.clientX)
+              }}
+              onPointerMove={e => {
+                if (dragStartX === null) return
+                setDragX(e.clientX - dragStartX)
+              }}
+              onPointerUp={() => {
+                if (dragStartX === null) return
+                if (dragX > 80) {
+                  handleFlashcardResult(true)
+                } else if (dragX < -80) {
+                  handleFlashcardResult(false)
+                } else if (Math.abs(dragX) < 8) {
+                  setIsFlipped(f => !f)
+                }
+                setDragStartX(null)
+                setDragX(0)
+              }}
+              onPointerCancel={() => {
+                setDragStartX(null)
+                setDragX(0)
+              }}
+              style={{
+                transform: `translateX(${dragX}px) rotate(${dragX * 0.04}deg)`,
+                transition: dragStartX === null ? 'transform 0.22s var(--ease)' : 'none',
+              }}
+              className={`flip select-none touch-pan-y cursor-pointer ${isFlipped ? 'is-flipped' : ''}`}
+            >
+              <div className="flip-inner grid min-h-[340px] sm:min-h-[380px]">
+                {/* FRONT FACE */}
+                <div className="flip-face col-start-1 row-start-1 rounded-hero bg-surface border border-ink/10 shadow-e2 p-6 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-leaf-soft text-brand-900">
+                        {modeBadge}
+                      </span>
+                      {isWordLeech(w.id) && (
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-semibold bg-gold-soft text-gold-ink">
+                          কঠিন শব্দ · বাক্যে মনে রাখুন
+                        </span>
+                      )}
+                    </div>
+                    {swipeStamp ? (
+                      <span
+                        className={`px-3 py-1 rounded-lg text-xs font-semibold border ${
+                          swipeStamp === 'জানি'
+                            ? 'border-brand text-brand bg-brand-50'
+                            : 'border-terra text-terra bg-terra-soft'
+                        }`}
+                      >
+                        {swipeStamp}
+                      </span>
+                    ) : (
                       <button
                         type="button"
                         onClick={e => {
                           e.stopPropagation()
-                          if (typedAnswer.trim().toLowerCase() === w.word.toLowerCase()) {
-                            setTypedFeedback('correct')
-                            setIsFlipped(true)
-                          } else {
-                            setTypedFeedback('hint')
-                          }
+                          playAudio(w.word)
                         }}
-                        className="px-4 py-2 rounded-full bg-[#08543F] text-white text-xs font-bold"
+                        className="w-11 h-11 rounded-full bg-brand-50 text-brand flex items-center justify-center press shrink-0"
+                        title="উচ্চারণ শুনুন"
+                        aria-label="উচ্চারণ শুনুন"
                       >
-                        যাচাই করুন
+                        <Volume2 size={18} />
                       </button>
-                      {typedFeedback === 'hint' && (
-                        <span className="text-xs font-bold text-amber-700">
-                          ইঙ্গিত: "{w.word.charAt(0).toUpperCase()}..." ({w.word.length} অক্ষর)
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ) : clozeSentence ? (
-                  <div className="space-y-4">
-                    <p className="font-display text-[22px] font-extrabold text-[#11231D] leading-snug">
-                      {clozeSentence}
-                    </p>
-                    {box <= 2 && (
-                      <p className="text-xs text-slate-500 font-medium">
-                        ইঙ্গিত: বাংলা অর্থ "{w.bangla_meaning}"
-                      </p>
                     )}
                   </div>
-                ) : (
-                  <div className="text-center space-y-2 py-4">
-                    <h2 className="font-display text-4xl font-extrabold text-[#11231D] tracking-tight">
-                      {w.word}
-                    </h2>
-                    {w.phonetic && <p className="text-xs text-slate-400">{w.phonetic}</p>}
-                  </div>
-                )
-              ) : (
-                <div className="space-y-3 animate-fade-in">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="font-display text-3xl font-extrabold text-[#11231D]">{w.word}</h2>
-                    {w.part_of_speech && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#08543F] text-white">
-                        {w.part_of_speech}
-                      </span>
+
+                  <div className="my-5 space-y-4">
+                    {isTypingBox ? (
+                      <div className="space-y-4 text-left">
+                        <p className="text-xs font-medium text-ink-3">বাংলা অর্থ দেখে ইংরেজি শব্দ লিখুন</p>
+                        <p className="font-sans font-semibold text-xl sm:text-2xl text-ink leading-[1.6]">
+                          "{w.bangla_meaning}"
+                        </p>
+                        <input
+                          type="text"
+                          value={typedAnswer}
+                          onChange={e => setTypedAnswer(e.target.value)}
+                          onClick={e => e.stopPropagation()}
+                          placeholder="Type English word..."
+                          className="w-full px-4 py-3 rounded-2xl border border-ink/15 bg-paper text-base font-medium text-ink focus:outline-none focus:border-brand"
+                        />
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={e => {
+                              e.stopPropagation()
+                              if (typedAnswer.trim().toLowerCase() === w.word.toLowerCase()) {
+                                setTypedFeedback('correct')
+                                setIsFlipped(true)
+                              } else {
+                                setTypedFeedback('hint')
+                              }
+                            }}
+                            className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold press"
+                          >
+                            যাচাই করুন
+                          </button>
+                          {typedFeedback === 'hint' && (
+                            <span className="text-xs font-medium text-gold-ink bg-gold-soft px-2.5 py-1 rounded-full">
+                              ইঙ্গিত: "{w.word.charAt(0).toUpperCase()}..." ({w.word.length} অক্ষর)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ) : clozeSentence ? (
+                      <div className="space-y-3 text-center">
+                        <p className="font-serif text-xl sm:text-2xl font-semibold text-ink leading-relaxed">
+                          {clozeSentence}
+                        </p>
+                        {box <= 2 && (
+                          <p className="text-xs text-ink-3 font-medium">
+                            ইঙ্গিত: বাংলা অর্থ "{w.bangla_meaning}"
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-center space-y-2 py-4">
+                        <h2 className="font-serif font-semibold text-3xl sm:text-[40px] leading-tight tracking-[-0.02em] text-ink break-words">
+                          {w.word}
+                        </h2>
+                        {w.phonetic && (
+                          <p className="text-sm text-ink-3">{w.phonetic}</p>
+                        )}
+                      </div>
                     )}
                   </div>
-                  <div className="p-3.5 rounded-2xl bg-[#EEF8D6]">
-                    <p className="bn text-lg font-extrabold text-[#11231D]">{w.bangla_meaning}</p>
-                  </div>
-                  {w.example_en && (
-                    <p className="text-xs text-slate-600 leading-relaxed italic">"{w.example_en}"</p>
-                  )}
-                  {box >= 4 && w.example_bn && (
-                    <p className="text-xs text-[#08543F] font-semibold">{w.example_bn}</p>
-                  )}
+
+                  <p className="text-center text-xs text-ink-3">
+                    অর্থ দেখতে কার্ডে ট্যাপ করুন
+                  </p>
                 </div>
-              )}
+
+                {/* BACK FACE */}
+                <div className="flip-face flip-back col-start-1 row-start-1 rounded-hero bg-surface border border-ink/10 shadow-e2 p-6 flex flex-col justify-between">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-brand-50 text-brand">
+                      {modeBadge}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={e => {
+                        e.stopPropagation()
+                        playAudio(w.word)
+                      }}
+                      className="w-11 h-11 rounded-full bg-brand-50 text-brand flex items-center justify-center press shrink-0"
+                      title="উচ্চারণ শুনুন"
+                      aria-label="উচ্চারণ শুনুন"
+                    >
+                      <Volume2 size={18} />
+                    </button>
+                  </div>
+
+                  <div className="my-4 space-y-3.5 text-left">
+                    <div>
+                      <p className="font-sans font-semibold text-xl sm:text-[26px] leading-[1.6] text-brand-900">
+                        {w.bangla_meaning}
+                      </p>
+                      <div className="flex items-center gap-2 flex-wrap mt-1">
+                        <span className="font-serif font-medium text-sm text-ink-2">{w.word}</span>
+                        {w.part_of_speech && (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-surface-2 text-ink-2">
+                            {w.part_of_speech}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {w.example_en && (
+                      <div className="border-l-[3px] border-brand pl-3 space-y-1">
+                        <p className="text-sm text-ink-2 font-serif leading-relaxed">
+                          "{w.example_en}"
+                        </p>
+                        {box >= 4 && w.example_bn && (
+                          <p className="text-xs text-brand font-medium">{w.example_bn}</p>
+                        )}
+                      </div>
+                    )}
+
+                    {w.synonyms && w.synonyms.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {w.synonyms.slice(0, 4).map(syn => (
+                          <span
+                            key={syn}
+                            className="bg-surface-2 text-ink-2 text-xs px-2.5 py-1 rounded-full"
+                          >
+                            {syn}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <p className="text-center text-xs text-ink-3">
+                    আবার ফ্লিপ করতে কার্ডে ট্যাপ করুন
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Thumb-Zone Grade Buttons (56px tall, equal width) */}
+          <div className="space-y-2.5 pt-1">
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.vibrate?.(8)
+                  void handleFlashcardResult(false)
+                }}
+                disabled={updatingCard}
+                className="h-14 rounded-2xl bg-terra-soft text-terra border border-terra/20 font-semibold flex flex-col items-center justify-center press disabled:opacity-60"
+              >
+                <span className="text-sm leading-tight">আবার</span>
+                <span className="text-[11px] font-medium opacity-85 leading-tight">কাল দেখাব</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.vibrate?.(8)
+                  void handleFlashcardResult(true)
+                }}
+                disabled={updatingCard}
+                className="h-14 rounded-2xl bg-brand text-white font-semibold shadow-e1 flex flex-col items-center justify-center press disabled:opacity-60"
+              >
+                <span className="text-sm leading-tight">জানি</span>
+                <span className="text-[11px] font-medium text-white/80 leading-tight">আরও পরে দেখাব</span>
+              </button>
             </div>
 
-            <p className="text-center text-[11px] font-semibold text-slate-400">
-              {isFlipped ? 'আবার ফ্লিপ করতে ট্যাপ করুন' : 'উল্টাতে ট্যাপ করুন'}
+            <p className="text-center text-[11px] text-ink-3">
+              বাঁয়ে সোয়াইপ = আবার · ডানে সোয়াইপ = জানি
             </p>
           </div>
-        </div>
-
-        {/* Circular Red X ("আবার") and Dark Emerald Check ("জানি") */}
-        <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-center gap-8">
-            <button
-              onClick={() => handleFlashcardResult(false)}
-              disabled={updatingCard}
-              className="flex flex-col items-center gap-1 group"
-            >
-              <div className="w-16 h-16 rounded-full bg-[#E13838] hover:bg-[#c82d2d] text-white shadow-lg flex items-center justify-center transition-transform group-active:scale-90">
-                <X size={28} strokeWidth={2.8} />
-              </div>
-              <span className="text-xs font-extrabold text-[#11231D]">আবার</span>
-              <span className="text-[10px] font-semibold text-slate-500">কাল দেখাব</span>
-            </button>
-
-            <button
-              onClick={() => handleFlashcardResult(true)}
-              disabled={updatingCard}
-              className="flex flex-col items-center gap-1 group"
-            >
-              <div className="w-16 h-16 rounded-full bg-[#08543F] hover:bg-[#064030] text-white shadow-lg flex items-center justify-center transition-transform group-active:scale-90">
-                <Check size={28} strokeWidth={2.8} />
-              </div>
-              <span className="text-xs font-extrabold text-[#11231D]">জানি</span>
-              <span className="text-[10px] font-semibold text-[#08543F]">আরও পরে দেখাব</span>
-            </button>
-          </div>
-
-          <p className="text-center text-[11px] text-slate-400 font-medium">
-            বাঁয়ে সোয়াইপ = আবার · ডানে সোয়াইপ = জানি
-          </p>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-5 animate-fade-in font-ui">
-      {/* Top Bar */}
-      <header className="flex items-center justify-between pb-2 border-b border-slate-200">
-        <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]">
-          <ArrowLeft size={16} />
-          <span>হোম</span>
-        </Link>
-        <Logo className="h-8 w-auto" />
-      </header>
+    <div className="min-h-screen bg-paper">
+      <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-5 animate-fade-in">
+        {/* Top Bar */}
+        <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+          <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-brand press">
+            <ArrowLeft size={16} />
+            <span>হোম</span>
+          </Link>
+          <Logo className="h-8 w-auto" />
+        </header>
 
-      {/* Title */}
-      <div>
-        <h1 className="font-display text-2xl sm:text-3xl font-black text-[#0B2A22]">
-          দৈনিক শব্দভাণ্ডার (Daily Words)
-        </h1>
-        <p className="text-xs text-slate-600 mt-1">
-          আপনার লক্ষ্য: {dailyGoal}টি শব্দ/সেট · আগের সেট শেষ হলে পরেরটি আনলক হবে।
-        </p>
-        <div className="mt-2.5 flex items-center gap-2 flex-wrap text-[11px] font-bold">
-          <span className="px-2.5 py-1 rounded-full bg-[#FFF5D6] text-[#92580A]">
-            {summaryLoading ? 'ধারাবাহিকতা: —' : `🔥 ${streak} দিন`}
-          </span>
-          <span className="px-2.5 py-1 rounded-full bg-[#E8F5EE] text-[#08543F]">
-            {summaryLoading
-              ? 'অবস্থা: —'
-              : doneToday
-                ? 'আজ সম্পন্ন ✓'
-                : `আজকের লক্ষ্য: ${learnedToday}/${goal}`}
-          </span>
-        </div>
-      </div>
-
-      {/* Extensible Daily Track Pill Switcher */}
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="শব্দভাণ্ডার ট্র্যাক">
-        {VOCAB_TRACKS.map(track => {
-          const isActive = activeTrack === track.id
-          return (
-            <button
-              key={track.id}
-              type="button"
-              disabled={switchingTrack}
-              onClick={() => void handleSwitchTrack(track.id)}
-              className={`px-3 py-1.5 rounded-full text-xs font-extrabold border transition-all disabled:opacity-60 ${
-                isActive
-                  ? 'bg-[#08543F] text-white border-[#08543F] shadow-sm'
-                  : 'bg-white text-[#11231D] border-[#EAE6DC] hover:border-[#08543F]'
-              }`}
-            >
-              {track.labelBn}
-            </button>
-          )
-        })}
-      </div>
-
-      {/* 1.5x Backlog Auto-Throttle & Smart Catch-Up Banner */}
-      {!loading && dueReviewWords.length > Math.round(dailyGoal * 1.5) && (
-        <div className="p-4 rounded-2xl bg-[#FFF5D6] border border-amber-200 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-extrabold text-[#92580A]">
-              Smart Catch-Up · {dueReviewWords.length}টি রিভিশন জমেছে
-            </p>
-            <p className="text-[11px] text-[#92580A]/80 mt-0.5">
-              চাপ কমাতে আজকে শুধু ছোট ব্যাচে রিভিশন শেষ করুন।
-            </p>
+        {/* Title & Daily Status Pills */}
+        <div>
+          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-ink tracking-tight">
+            দৈনিক শব্দভাণ্ডার (Daily Words)
+          </h1>
+          <p className="text-xs text-ink-2 mt-1">
+            আপনার লক্ষ্য: {dailyGoal}টি শব্দ/সেট · আগের সেট শেষ হলে পরেরটি আনলক হবে।
+          </p>
+          <div className="mt-3 flex items-center gap-2 flex-wrap text-xs font-semibold">
+            <span className="px-3 py-1 rounded-full bg-gold-soft text-gold-ink tabular-nums">
+              {summaryLoading ? 'ধারাবাহিকতা: —' : `🔥 ${streak} দিন`}
+            </span>
+            <span className="px-3 py-1 rounded-full bg-brand-50 text-brand tabular-nums">
+              {summaryLoading
+                ? 'অবস্থা: —'
+                : doneToday
+                  ? 'আজ সম্পন্ন ✓'
+                  : `আজকের লক্ষ্য: ${learnedToday}/${goal}`}
+            </span>
           </div>
+        </div>
+
+        {/* Track Switcher: Horizontal Snapping Pill Row */}
+        <div
+          className="flex items-center gap-2 overflow-x-auto scrollbar-none snap-x py-1"
+          role="group"
+          aria-label="শব্দভাণ্ডার ট্র্যাক"
+        >
+          {VOCAB_TRACKS.map(track => {
+            const isActive = activeTrack === track.id
+            return (
+              <button
+                key={track.id}
+                type="button"
+                disabled={switchingTrack}
+                onClick={() => void handleSwitchTrack(track.id)}
+                className={`text-xs transition-colors disabled:opacity-60 ${
+                  isActive
+                    ? 'bg-brand text-surface font-semibold px-3.5 py-1.5 rounded-full shadow-e1 press shrink-0 snap-start'
+                    : 'bg-transparent text-ink-3 hover:text-ink hover:bg-surface-2/70 font-medium px-3.5 py-1.5 rounded-full press shrink-0 snap-start'
+                }`}
+              >
+                {track.labelBn}
+              </button>
+            )
+          })}
+        </div>
+
+        {/* Smart Catch-Up Backlog Banner */}
+        {!loading && dueReviewWords.length > Math.round(dailyGoal * 1.5) && (
+          <div className="p-4 rounded-card bg-gold-soft border border-gold/25 flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-gold-ink">
+                Smart Catch-Up · {dueReviewWords.length}টি রিভিশন জমেছে
+              </p>
+              <p className="text-[11px] text-gold-ink/80 mt-0.5">
+                চাপ কমাতে আজকে শুধু ছোট ব্যাচে রিভিশন শেষ করুন।
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => startFlashcards(dueReviewWords.slice(0, 20))}
+              className="px-3.5 py-2 rounded-full bg-nav text-white text-xs font-semibold shrink-0 press"
+            >
+              ২০টি রিভিশন
+            </button>
+          </div>
+        )}
+
+        {/* 3 Primary Underline Tabs */}
+        <div className="border-b border-ink/10 flex items-center gap-6 text-sm overflow-x-auto scrollbar-none">
           <button
-            onClick={() => startFlashcards(dueReviewWords.slice(0, 20))}
-            className="px-3.5 py-2 rounded-full bg-[#11231D] text-white text-xs font-bold shrink-0"
+            type="button"
+            onClick={() => setActiveTab('current')}
+            className={`whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
+              activeTab === 'current'
+                ? 'text-brand font-semibold border-b-2 border-brand pb-2.5 -mb-px'
+                : 'text-ink-3 hover:text-ink font-medium border-b-2 border-transparent pb-2.5 -mb-px'
+            }`}
           >
-            ২০টি রিভিশন
+            <span>আজকের সেট</span>
+            <span className="tabular-nums text-xs opacity-80">({currentSetNumber})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('review')}
+            className={`whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
+              activeTab === 'review'
+                ? 'text-brand font-semibold border-b-2 border-brand pb-2.5 -mb-px'
+                : 'text-ink-3 hover:text-ink font-medium border-b-2 border-transparent pb-2.5 -mb-px'
+            }`}
+          >
+            <span>রিভিশন</span>
+            {!summaryLoading && dueReviewsCount > 0 && (
+              <span className="tabular-nums px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gold-soft text-gold-ink">
+                {dueReviewsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('learned')}
+            className={`whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
+              activeTab === 'learned'
+                ? 'text-brand font-semibold border-b-2 border-brand pb-2.5 -mb-px'
+                : 'text-ink-3 hover:text-ink font-medium border-b-2 border-transparent pb-2.5 -mb-px'
+            }`}
+          >
+            <span>শেখা শব্দ</span>
+            <span className="tabular-nums text-xs opacity-80">({learnedWords.length})</span>
           </button>
         </div>
-      )}
 
-      {/* 3 Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
-        <button
-          onClick={() => setActiveTab('current')}
-          className={`py-2 px-2 rounded-xl transition-all ${
-            activeTab === 'current' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          আজকের সেট ({currentSetNumber})
-        </button>
-        <button
-          onClick={() => setActiveTab('review')}
-          className={`py-2 px-2 rounded-xl transition-all flex items-center justify-center gap-1 ${
-            activeTab === 'review' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          <span>রিভিশন</span>
-          {!summaryLoading && dueReviewsCount > 0 && (
-            <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-              activeTab === 'review' ? 'bg-white text-[#0A5C46]' : 'bg-amber-100 text-amber-900'
-            }`}>
-              {dueReviewsCount}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setActiveTab('learned')}
-          className={`py-2 px-2 rounded-xl transition-all ${
-            activeTab === 'learned' ? 'bg-[#0A5C46] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
-          }`}
-        >
-          শেখা শব্দ ({learnedWords.length})
-        </button>
-      </div>
-
-      {loading ? (
-        <div className="py-16 text-center">
-          <Loader2 size={32} className="animate-spin text-[#0A5C46] mx-auto mb-2" />
-          <p className="text-xs text-slate-500">আপনার শব্দ সেট লোড হচ্ছে...</p>
-        </div>
-      ) : (
-        <>
-          {/* ── TAB 1: Current Drip Set ────────────────────────────────── */}
-          {activeTab === 'current' && (
-            <div className="space-y-4">
-              {/* Progress & Flashcard CTA Card */}
-              <div className="card-plain space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-[#0A5C46]">
-                    Set {currentSetNumber} অগ্রগতি
-                  </span>
-                  <span className="text-xs font-bold text-[#0B2A22]">
-                    {summaryLoading ? '—' : `${learnedToday} / ${goal} শেখা হয়েছে`}
-                  </span>
-                </div>
-                <div className="progress-track">
-                  <div
-                    className="progress-fill"
-                    style={{
-                      width: !summaryLoading && goal > 0
-                        ? `${Math.min(100, (learnedToday / goal) * 100)}%`
-                        : '0%',
-                    }}
-                  />
-                </div>
-
-                {currentSetWords.length > 0 && (
-                  <button
-                    onClick={() =>
-                      startFlashcards(
-                        currentSetWords.filter(w => !w.is_seen).length > 0
-                          ? currentSetWords.filter(w => !w.is_seen)
-                          : currentSetWords
-                      )
-                    }
-                    className={
-                      isCurrentSetFinished
-                        ? 'w-full rounded-full py-2.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2 bg-white border border-[#0A5C46] text-[#0A5C46] hover:bg-emerald-50 transition-colors'
-                        : 'btn-primary w-full text-sm py-2.5'
-                    }
-                  >
-                    <Layers size={16} />
-                    <span>
-                      {isCurrentSetFinished
-                        ? 'আবার ফ্ল্যাশকার্ডে ঝালিয়ে নিন'
-                        : 'ফ্ল্যাশকার্ড দিয়ে শিখুন (Flashcards)'}
+        {loading ? (
+          <div className="space-y-3 py-2">
+            <Skeleton className="h-28 w-full rounded-card" />
+            <Skeleton className="h-16 w-full rounded-card" />
+            <Skeleton className="h-16 w-full rounded-card" />
+            <Skeleton className="h-16 w-full rounded-card" />
+          </div>
+        ) : (
+          <>
+            {/* ── TAB 1: Current Drip Set ────────────────────────────────── */}
+            {activeTab === 'current' && (
+              <div className="space-y-4">
+                {/* Progress & Flashcard CTA Card */}
+                <div className="bg-surface border border-ink/10 rounded-card p-4 sm:p-5 card-elevated space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-brand">
+                      Set {currentSetNumber} অগ্রগতি
                     </span>
-                  </button>
-                )}
-              </div>
-
-              {/* Unlock Next Set Banner */}
-              {isCurrentSetFinished && !bankExhausted && (
-                <div className="card-pastel-green text-center space-y-3">
-                  <Sparkles size={26} className="text-[#0A5C46] mx-auto" />
-                  <h3 className="font-display text-xl font-black text-[#0B2A22]">
-                    অভিনন্দন! Set {currentSetNumber} সম্পন্ন হয়েছে 🎉
-                  </h3>
-                  <p className="text-xs text-slate-600">
-                    এখন আপনি পরবর্তী {dailyGoal}টি শব্দের নতুন সেট (Set {currentSetNumber + 1}) আনলক করতে পারেন।
-                  </p>
-                  <button
-                    onClick={handleUnlockNextSet}
-                    disabled={unlocking}
-                    className="btn-primary mx-auto text-sm py-2.5 px-6"
-                  >
-                    <Unlock size={16} />
-                    <span>{unlocking ? 'আনলক হচ্ছে...' : `Set ${currentSetNumber + 1} আনলক করুন`}</span>
-                  </button>
-                </div>
-              )}
-
-              {bankExhausted && (
-                <div className="card-plain text-center py-8 space-y-2">
-                  <CheckCircle2 size={30} className="text-[#0A5C46] mx-auto" />
-                  <h3 className="font-display text-lg font-bold text-[#0B2A22]">
-                    ওয়ার্ড ব্যাংকের সব শব্দ শেখা সম্পন্ন!
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    অ্যাডমিন নতুন শব্দ আপলোড করলে আবার নতুন সেট আনলক করতে পারবেন।
-                  </p>
-                </div>
-              )}
-
-              {!isCurrentSetFinished && currentSetWords.length > 0 && (
-                <div className="flex items-center gap-2 text-[11px] text-slate-500 px-1">
-                  <Lock size={13} className="text-amber-600 shrink-0" />
-                  <span>Set {currentSetNumber}-এর সব শব্দ শেষ করলে Set {currentSetNumber + 1} আনলক হবে।</span>
-                </div>
-              )}
-
-              {/* Word Cards in Current Set */}
-              <div className="space-y-3">
-                {currentSetWords.map(item => {
-                  const w = item.word
-                  if (!w) return null
-                  return (
-                    <div key={item.id} className="card-plain !p-4 sm:!p-5 space-y-3">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="font-display text-2xl font-black text-[#0B2A22]">
-                              {w.word}
-                            </h3>
-                            <button
-                              onClick={() => playAudio(w.word)}
-                              className="p-1.5 rounded-lg bg-emerald-50 text-[#0A5C46] hover:bg-emerald-100"
-                              title="উচ্চারণ শুনুন"
-                            >
-                              <Volume2 size={15} />
-                            </button>
-                            {w.phonetic && <span className="text-xs text-slate-500">{w.phonetic}</span>}
-                          </div>
-                          <div className="flex items-center gap-1.5 mt-1.5">
-                            {w.part_of_speech && (
-                              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#0A5C46] border border-emerald-200">
-                                {w.part_of_speech}
-                              </span>
-                            )}
-                            <DifficultyBadge difficulty={w.difficulty} />
-                          </div>
-                        </div>
-
-                        <button
-                          onClick={() => handleToggleBookmark(item)}
-                          title={item.is_saved ? 'সংরক্ষিত' : 'শব্দভাণ্ডারে সেভ করুন'}
-                          className={`p-2 rounded-xl border transition-colors ${
-                            item.is_saved
-                              ? 'bg-emerald-50 border-emerald-200 text-[#0A5C46]'
-                              : 'bg-white border-slate-200 text-slate-400 hover:text-[#0A5C46]'
-                          }`}
-                        >
-                          {item.is_saved ? <BookmarkCheck size={16} /> : <Bookmark size={16} />}
-                        </button>
-                      </div>
-
-                      <div className="p-3 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0]">
-                        <p className="bn font-bold text-[#0B2A22] !text-[16px]">{w.bangla_meaning}</p>
-                      </div>
-
-                      {w.example_en && (
-                        <p className="font-body text-sm text-slate-700 italic border-l-2 border-[#0A5C46] pl-3">
-                          "{w.example_en}"
-                        </p>
-                      )}
-
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                        <span className="text-[11px] text-slate-400">
-                          Leitner Box {item.leitner_box}
-                        </span>
-                        {item.is_seen ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#0A5C46]">
-                            <CheckCircle2 size={15} />
-                            <span>শেখা হয়েছে</span>
-                          </span>
-                        ) : (
-                          <button
-                            onClick={() => handleMarkLearned(item)}
-                            className="text-xs font-bold px-3 py-1.5 rounded-xl bg-[#0A5C46] text-white hover:bg-[#084837] flex items-center gap-1 transition-colors"
-                          >
-                            <Check size={14} />
-                            <span>শেখা হয়েছে চিহ্নিত করুন</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* ── TAB 2: Leitner Due Reviews ─────────────────────────────── */}
-          {activeTab === 'review' && (
-            <div className="space-y-4">
-              <div className="card-plain space-y-3">
-                <h2 className="font-display text-xl font-bold text-[#0B2A22]">
-                  রিভিশন — আগে শেখা শব্দ
-                </h2>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  ভুলে যাওয়া শব্দগুলো ১ দিন পরপর এবং মনে থাকা শব্দগুলো ২, ৪, ৮ ও ১৬ দিন পরপর এখানে রিভিশনের জন্য আসে।
-                </p>
-
-                {dueReviewWords.length > 0 ? (
-                  <button
-                    onClick={() => startFlashcards(dueReviewWords)}
-                    className="btn-primary w-full text-sm py-2.5"
-                  >
-                    <RotateCcw size={16} />
-                    <span>{dueReviewWords.length}টি শব্দ রিভিশন শুরু করুন</span>
-                  </button>
-                ) : (
-                  <div className="p-5 rounded-2xl bg-[#F0FAF5] border border-[#A7F3D0] text-center space-y-1">
-                    <CheckCircle2 size={24} className="text-[#0A5C46] mx-auto" />
-                    <p className="text-sm font-bold text-[#0B2A22]">আজকের রিভিশন শেষ ✓</p>
-                    <p className="text-xs text-slate-600">আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।</p>
+                    <span className="text-xs font-semibold tabular-nums text-ink">
+                      {summaryLoading ? '—' : `${learnedToday} / ${goal} শেখা হয়েছে`}
+                    </span>
                   </div>
-                )}
-              </div>
 
-              {dueReviewWords.map(item => (
-                <div key={item.id} className="card-plain !p-4 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="font-display text-lg font-bold text-[#0B2A22]">{item.word?.word}</p>
-                    <p className="text-xs text-slate-500">{item.word?.bangla_meaning}</p>
+                  <div className="h-2 rounded-full bg-brand-100 overflow-hidden">
+                    <div
+                      className="h-full bg-brand rounded-full bar-fill transition-all duration-500"
+                      style={{
+                        width: !summaryLoading && goal > 0
+                          ? `${Math.min(100, (learnedToday / goal) * 100)}%`
+                          : '0%',
+                      }}
+                    />
                   </div>
-                  <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
-                    Box {item.leitner_box}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
 
-          {/* ── TAB 3: Learned Words Archive ───────────────────────────── */}
-          {activeTab === 'learned' && (
-            <div className="space-y-4">
-              {/* Filter by Set */}
-              {availableSetNumbers.length > 0 && (
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                  <button
-                    onClick={() => setLearnedFilterSet('all')}
-                    className={`px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 border ${
-                      learnedFilterSet === 'all'
-                        ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
-                        : 'bg-white text-slate-700 border-[#E8E3DA]'
-                    }`}
-                  >
-                    সব সেট ({learnedWords.length})
-                  </button>
-                  {availableSetNumbers.map(num => (
+                  {currentSetWords.length > 0 && (
                     <button
-                      key={num}
-                      onClick={() => setLearnedFilterSet(String(num))}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 border ${
-                        learnedFilterSet === String(num)
-                          ? 'bg-[#0A5C46] text-white border-[#0A5C46]'
-                          : 'bg-white text-slate-700 border-[#E8E3DA]'
-                      }`}
+                      type="button"
+                      onClick={() =>
+                        startFlashcards(
+                          currentSetWords.filter(w => !w.is_seen).length > 0
+                            ? currentSetWords.filter(w => !w.is_seen)
+                            : currentSetWords
+                        )
+                      }
+                      className={
+                        isCurrentSetFinished
+                          ? 'w-full rounded-full py-2.5 px-4 text-sm font-semibold inline-flex items-center justify-center gap-2 bg-surface border border-brand/30 text-brand hover:bg-brand-50 press transition-colors'
+                          : 'w-full rounded-full py-3 px-4 text-sm font-semibold inline-flex items-center justify-center gap-2 bg-brand text-white shadow-e1 press transition-colors'
+                      }
                     >
-                      Set {num}
+                      <Layers size={16} />
+                      <span>
+                        {isCurrentSetFinished
+                          ? 'আবার ফ্ল্যাশকার্ডে ঝালিয়ে নিন'
+                          : 'ফ্ল্যাশকার্ড দিয়ে শিখুন (Flashcards)'}
+                      </span>
                     </button>
-                  ))}
+                  )}
                 </div>
-              )}
 
-              {filteredLearned.length === 0 ? (
-                <div className="card-plain text-center py-10 space-y-2">
-                  <BookOpen size={30} className="text-[#0A5C46] mx-auto opacity-75" />
-                  <p className="text-sm font-bold text-[#0B2A22]">এখনো কোনো শব্দ শেখা শেষ হয়নি</p>
-                  <p className="text-xs text-slate-500">
-                    "আজকের সেট" থেকে শব্দগুলো শিখে চিহ্নিত করলে এখানে জমা থাকবে।
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {filteredLearned.map(item => {
+                {/* Unlock Next Set Completion Card (calm + SVG .check-draw) */}
+                {isCurrentSetFinished && !bankExhausted && (
+                  <div className="bg-surface rounded-hero border border-ink/10 shadow-e1 p-6 text-center space-y-3">
+                    <div className="w-12 h-12 rounded-full bg-leaf-soft text-brand flex items-center justify-center mx-auto">
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path
+                          d="M5 13l4 4L19 7"
+                          stroke="currentColor"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          className="check-draw"
+                        />
+                      </svg>
+                    </div>
+                    <h3 className="font-serif text-xl font-semibold text-ink">
+                      অভিনন্দন! Set {currentSetNumber} সম্পন্ন হয়েছে 🎉
+                    </h3>
+                    <p className="text-xs text-ink-2">
+                      এখন আপনি পরবর্তী {dailyGoal}টি শব্দের নতুন সেট (Set {currentSetNumber + 1}) আনলক করতে পারেন।
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleUnlockNextSet}
+                      disabled={unlocking}
+                      className="inline-flex items-center justify-center gap-2 bg-brand text-white rounded-full shadow-e1 press font-semibold text-sm py-2.5 px-6 disabled:opacity-60"
+                    >
+                      <Unlock size={16} />
+                      <span>{unlocking ? 'আনলক হচ্ছে...' : `Set ${currentSetNumber + 1} আনলক করুন`}</span>
+                    </button>
+                  </div>
+                )}
+
+                {bankExhausted && (
+                  <div className="bg-surface rounded-hero border border-ink/10 shadow-e1 p-6 text-center space-y-2.5">
+                    <div className="w-12 h-12 rounded-full bg-leaf-soft text-brand flex items-center justify-center mx-auto">
+                      <Sparkles size={22} />
+                    </div>
+                    <h3 className="font-serif text-lg font-semibold text-ink">
+                      ওয়ার্ড ব্যাংকের সব শব্দ শেখা সম্পন্ন!
+                    </h3>
+                    <p className="text-xs text-ink-2">
+                      অ্যাডমিন নতুন শব্দ আপলোড করলে আবার নতুন সেট আনলক করতে পারবেন।
+                    </p>
+                  </div>
+                )}
+
+                {/* Calm Locked Next Set Banner */}
+                {!isCurrentSetFinished && currentSetWords.length > 0 && (
+                  <div className="bg-surface-2/80 border border-ink/10 rounded-card p-4 text-ink-3 flex items-center gap-2.5 text-xs">
+                    <Lock size={15} className="shrink-0" />
+                    <span>Set {currentSetNumber}-এর সব শব্দ শেষ করলে Set {currentSetNumber + 1} আনলক হবে।</span>
+                  </div>
+                )}
+
+                {/* Word List Rows */}
+                <div className="space-y-2.5">
+                  {currentSetWords.map(item => {
                     const w = item.word
                     if (!w) return null
                     return (
-                      <div key={item.id} className="card-plain !p-4 space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-display text-xl font-black text-[#0B2A22]">{w.word}</h3>
-                            <button
-                              onClick={() => playAudio(w.word)}
-                              className="p-1 rounded-lg bg-emerald-50 text-[#0A5C46]"
-                            >
-                              <Volume2 size={14} />
-                            </button>
+                      <div
+                        key={item.id}
+                        className="bg-surface border border-ink/10 rounded-card px-4 py-3.5 card-elevated flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="font-serif font-semibold text-lg text-ink leading-snug">
+                              {w.word}
+                            </h3>
                             <DifficultyBadge difficulty={w.difficulty} />
                           </div>
-                          <span className="text-[11px] font-semibold text-slate-500">
-                            Set {item.drip_set} · Box {item.leitner_box}
-                          </span>
+                          <p className="text-sm text-ink-2 leading-[1.6] mt-0.5 line-clamp-1">
+                            {w.bangla_meaning}
+                          </p>
                         </div>
-                        <p className="bn text-sm font-bold text-[#0A5C46]">{w.bangla_meaning}</p>
-                        {w.example_en && (
-                          <p className="text-xs text-slate-600 italic">"{w.example_en}"</p>
-                        )}
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => playAudio(w.word)}
+                            className="w-9 h-9 rounded-full bg-brand-50 text-brand flex items-center justify-center press"
+                            title="উচ্চারণ শুনুন"
+                            aria-label="উচ্চারণ শুনুন"
+                          >
+                            <Volume2 size={15} />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBookmark(item)}
+                            title={item.is_saved ? 'সংরক্ষিত' : 'শব্দভাণ্ডারে সেভ করুন'}
+                            aria-label={item.is_saved ? 'সংরক্ষিত' : 'শব্দভাণ্ডারে সেভ করুন'}
+                            className={`w-9 h-9 rounded-full border flex items-center justify-center press transition-colors ${
+                              item.is_saved
+                                ? 'bg-brand-50 border-brand/25 text-brand'
+                                : 'bg-surface border-ink/10 text-ink-3 hover:text-brand'
+                            }`}
+                          >
+                            {item.is_saved ? <BookmarkCheck size={15} /> : <Bookmark size={15} />}
+                          </button>
+
+                          {item.is_seen ? (
+                            <span
+                              title="শেখা হয়েছে"
+                              aria-label="শেখা হয়েছে"
+                              className="w-8 h-8 rounded-full bg-brand text-white flex items-center justify-center"
+                            >
+                              <Check size={15} strokeWidth={2.6} />
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleMarkLearned(item)}
+                              title="শেখা হয়েছে চিহ্নিত করুন"
+                              aria-label="শেখা হয়েছে চিহ্নিত করুন"
+                              className="w-8 h-8 rounded-full border-2 border-ink/20 hover:border-brand flex items-center justify-center press transition-colors"
+                            />
+                          )}
+                        </div>
                       </div>
                     )
                   })}
                 </div>
-              )}
-            </div>
-          )}
-        </>
-      )}
+              </div>
+            )}
+
+            {/* ── TAB 2: Leitner Due Reviews ─────────────────────────────── */}
+            {activeTab === 'review' && (
+              <div className="space-y-4">
+                <div className="bg-surface border border-ink/10 rounded-card p-5 card-elevated space-y-3">
+                  <h2 className="font-serif text-xl font-semibold text-ink">
+                    রিভিশন — আগে শেখা শব্দ
+                  </h2>
+                  <p className="text-xs text-ink-2 leading-relaxed">
+                    ভুলে যাওয়া শব্দগুলো ১ দিন পরপর এবং মনে থাকা শব্দগুলো ২, ৪, ৮ ও ১৬ দিন পরপর এখানে রিভিশনের জন্য আসে।
+                  </p>
+
+                  {dueReviewWords.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => startFlashcards(dueReviewWords)}
+                      className="w-full rounded-full bg-brand text-white font-semibold text-sm py-3 px-4 shadow-e1 press inline-flex items-center justify-center gap-2"
+                    >
+                      <RotateCcw size={16} />
+                      <span>{dueReviewWords.length}টি শব্দ রিভিশন শুরু করুন</span>
+                    </button>
+                  )}
+                </div>
+
+                {dueReviewWords.length === 0 ? (
+                  <EmptyState
+                    icon={<CheckCircle2 size={22} />}
+                    title="আজকের রিভিশন শেষ ✓"
+                    description="আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।"
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    {dueReviewWords.map(item => (
+                      <div
+                        key={item.id}
+                        className="bg-surface border border-ink/10 rounded-card px-4 py-3.5 card-elevated flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-serif font-semibold text-lg text-ink leading-snug">
+                            {item.word?.word}
+                          </p>
+                          <p className="text-sm text-ink-2 leading-[1.6] mt-0.5 line-clamp-1">
+                            {item.word?.bangla_meaning}
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full bg-gold-soft text-gold-ink shrink-0">
+                          Box {item.leitner_box}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── TAB 3: Learned Words Archive ───────────────────────────── */}
+            {activeTab === 'learned' && (
+              <div className="space-y-4">
+                {availableSetNumbers.length > 0 && (
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                    <button
+                      type="button"
+                      onClick={() => setLearnedFilterSet('all')}
+                      className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 press ${
+                        learnedFilterSet === 'all'
+                          ? 'bg-brand text-surface font-semibold shadow-e1'
+                          : 'bg-surface border border-ink/10 text-ink-2 font-medium'
+                      }`}
+                    >
+                      সব সেট ({learnedWords.length})
+                    </button>
+                    {availableSetNumbers.map(num => (
+                      <button
+                        type="button"
+                        key={num}
+                        onClick={() => setLearnedFilterSet(String(num))}
+                        className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 tabular-nums press ${
+                          learnedFilterSet === String(num)
+                            ? 'bg-brand text-surface font-semibold shadow-e1'
+                            : 'bg-surface border border-ink/10 text-ink-2 font-medium'
+                        }`}
+                      >
+                        Set {num}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {filteredLearned.length === 0 ? (
+                  <EmptyState
+                    icon={<BookOpen size={22} />}
+                    title="এখনো কোনো শব্দ শেখা শেষ হয়নি"
+                    description='"আজকের সেট" থেকে শব্দগুলো শিখে চিহ্নিত করলে এখানে জমা থাকবে।'
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    {filteredLearned.map(item => {
+                      const w = item.word
+                      if (!w) return null
+                      return (
+                        <div
+                          key={item.id}
+                          className="bg-surface border border-ink/10 rounded-card px-4 py-3.5 card-elevated flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="font-serif font-semibold text-lg text-ink leading-snug">
+                                {w.word}
+                              </h3>
+                              <DifficultyBadge difficulty={w.difficulty} />
+                            </div>
+                            <p className="text-sm text-ink-2 leading-[1.6] mt-0.5 line-clamp-1">
+                              {w.bangla_meaning}
+                            </p>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-[11px] font-medium tabular-nums text-ink-3">
+                              Set {item.drip_set} · B{item.leitner_box}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => playAudio(w.word)}
+                              className="w-9 h-9 rounded-full bg-brand-50 text-brand flex items-center justify-center press"
+                              title="উচ্চারণ শুনুন"
+                              aria-label="উচ্চারণ শুনুন"
+                            >
+                              <Volume2 size={15} />
+                            </button>
+                            <span
+                              aria-label="শেখা হয়েছে"
+                              className="w-8 h-8 rounded-full bg-brand text-white flex items-center justify-center"
+                            >
+                              <Check size={15} strokeWidth={2.6} />
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   )
 }

@@ -6,7 +6,6 @@ import {
   Layers,
   EyeOff,
   ChevronRight,
-  Loader2,
   Share2,
   Check,
   Volume2,
@@ -35,11 +34,46 @@ import TappableText from '../../components/TappableText'
 import WordPopup from '../../components/WordPopup'
 import BookCalloutBox from '../../components/BookCalloutBox'
 import ArticleNotesModal from '../../components/ArticleNotesModal'
+import { Skeleton } from '../../components/ui/Skeleton'
+import { EmptyState } from '../../components/ui/EmptyState'
 
 type ReadingMode = 'paragraph' | 'sentence' | 'tap_only'
-type FontSize = 'sm' | 'base' | 'lg'
+type FontSize = 'sm' | 'md' | 'lg'
 type LineHeightMode = 'compact' | 'normal' | 'relaxed'
-type ReaderTheme = 'light' | 'sepia' | 'dark'
+type ReaderTheme = 'paper' | 'sepia' | 'night'
+
+const READER_PREFS_STORAGE_KEY = 'englipro_reader_prefs'
+
+interface ReaderPrefs {
+  fontSize: FontSize
+  theme: ReaderTheme
+}
+
+function loadReaderPrefs(): ReaderPrefs {
+  try {
+    const raw = localStorage.getItem(READER_PREFS_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<{ fontSize: string; theme: string }>
+      const fs: FontSize =
+        parsed.fontSize === 'sm' || parsed.fontSize === 'md' || parsed.fontSize === 'lg'
+          ? parsed.fontSize
+          : 'md'
+      const th: ReaderTheme =
+        parsed.theme === 'paper' || parsed.theme === 'sepia' || parsed.theme === 'night'
+          ? parsed.theme
+          : 'paper'
+      return { fontSize: fs, theme: th }
+    }
+    const legacySize = localStorage.getItem('englipro_font_size')
+    const legacyTheme = localStorage.getItem('englipro_reader_theme')
+    return {
+      fontSize: legacySize === 'sm' ? 'sm' : legacySize === 'lg' ? 'lg' : 'md',
+      theme: legacyTheme === 'sepia' ? 'sepia' : legacyTheme === 'dark' ? 'night' : 'paper',
+    }
+  } catch {
+    return { fontSize: 'md', theme: 'paper' }
+  }
+}
 
 interface QuickQuestion {
   question: string
@@ -108,15 +142,12 @@ export default function NewspaperPage() {
 
   // Reader controls (persisted in localStorage)
   const [readingMode, setReadingMode] = useState<ReadingMode>('tap_only')
-  const [fontSize, setFontSize] = useState<FontSize>(
-    () => (localStorage.getItem('englipro_font_size') as FontSize) || 'base'
-  )
+  const [initialPrefs] = useState<ReaderPrefs>(loadReaderPrefs)
+  const [fontSize, setFontSize] = useState<FontSize>(initialPrefs.fontSize)
   const [lineHeightMode, setLineHeightMode] = useState<LineHeightMode>(
     () => (localStorage.getItem('englipro_line_height') as LineHeightMode) || 'normal'
   )
-  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(
-    () => (localStorage.getItem('englipro_reader_theme') as ReaderTheme) || 'light'
-  )
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>(initialPrefs.theme)
   const [showAaMenu, setShowAaMenu] = useState(false)
   const [showChapterSheet, setShowChapterSheet] = useState(false)
   const [scrollProgress, setScrollProgress] = useState(0)
@@ -149,14 +180,18 @@ export default function NewspaperPage() {
   const [answers, setAnswers] = useState<Record<number, number>>({})
 
   useEffect(() => {
-    localStorage.setItem('englipro_font_size', fontSize)
-  }, [fontSize])
+    try {
+      localStorage.setItem(
+        READER_PREFS_STORAGE_KEY,
+        JSON.stringify({ fontSize, theme: readerTheme })
+      )
+    } catch {
+      // Ignore storage errors
+    }
+  }, [fontSize, readerTheme])
   useEffect(() => {
     localStorage.setItem('englipro_line_height', lineHeightMode)
   }, [lineHeightMode])
-  useEffect(() => {
-    localStorage.setItem('englipro_reader_theme', readerTheme)
-  }, [readerTheme])
 
   useEffect(() => {
     let lastY = window.scrollY
@@ -483,76 +518,85 @@ export default function NewspaperPage() {
   }
 
   const sizeMap: Record<FontSize, string> = {
-    sm: 'text-[17px]',
-    base: 'text-[19px]',
-    lg: 'text-[21px]',
+    sm: 'text-[16px] leading-[28px]',
+    md: 'text-[18px] sm:text-[19px] leading-[30px] sm:leading-[32px]',
+    lg: 'text-[20px] sm:text-[21px] leading-[34px] sm:leading-[36px]',
   }
-  const lhMap: Record<LineHeightMode, string> = {
-    compact: 'leading-[1.55]',
-    normal: 'leading-[1.7]',
-    relaxed: 'leading-[1.88]',
+  const lhOverrideMap: Record<LineHeightMode, string> = {
+    compact: '!leading-[1.55]',
+    normal: '',
+    relaxed: '!leading-[1.9]',
   }
-  const textSizeClass = `${sizeMap[fontSize]} ${lhMap[lineHeightMode]} ${
-    readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'
-  }`
+  const bodyColorClass =
+    readerTheme === 'night'
+      ? 'text-[#E6ECE8]'
+      : readerTheme === 'sepia'
+        ? 'text-[#3B2F22]'
+        : 'text-ink'
+
+  const textSizeClass = `${sizeMap[fontSize]} ${lhOverrideMap[lineHeightMode]} ${bodyColorClass}`.trim()
 
   const outerBgClass =
-    readerTheme === 'dark'
-      ? 'bg-[#0B0F0D] text-slate-100'
+    readerTheme === 'night'
+      ? 'bg-[#141917] text-[#E6ECE8] [&_.bg-brand\\/15]:!bg-[#34D399]/25 [&_.bg-brand\\/15]:text-white [&_.underline]:decoration-leaf'
       : readerTheme === 'sepia'
-        ? 'bg-[#E6DCBF] text-[#2B2118]'
-        : 'bg-[#EAEFEA] text-[#11231D]'
+        ? 'bg-[#F3E9D2] text-[#3B2F22]'
+        : 'bg-paper text-ink'
 
-  const cardThemeClass =
-    readerTheme === 'dark'
-      ? 'bg-[#141A17] border-[#25312B] text-slate-100'
+  const stickyHeaderThemeClass =
+    readerTheme === 'night'
+      ? 'bg-[#1E2623]/90 border-[#E6ECE8]/10 text-[#E6ECE8]'
       : readerTheme === 'sepia'
-        ? 'bg-[#F4ECD8] border-[#DFD2B3] text-[#2B2118]'
-        : 'bg-[#FAF9F5] border-[#DFE5DA] text-[#11231D]'
+        ? 'bg-[#F3E9D2]/90 border-[#3B2F22]/10 text-[#3B2F22]'
+        : 'bg-paper/85 border-ink/10 text-ink'
 
   const subCardThemeClass =
-    readerTheme === 'dark'
-      ? 'bg-[#1B2420] border-[#2C3A33] text-slate-100'
+    readerTheme === 'night'
+      ? 'bg-[#1E2623] border-[#E6ECE8]/10 text-[#E6ECE8]'
       : readerTheme === 'sepia'
-        ? 'bg-[#EFE6CE] border-[#DFD2B3] text-[#2B2118]'
-        : 'bg-white border-[#EAE6DC]'
+        ? 'bg-[#EDE0C4] border-[#3B2F22]/10 text-[#3B2F22]'
+        : 'bg-surface border-ink/10 text-ink'
 
   const controlBtnThemeClass =
-    readerTheme === 'dark'
-      ? 'bg-[#1B2420] border-[#2C3A33] text-slate-100 hover:border-[#C6F36B]'
+    readerTheme === 'night'
+      ? 'bg-[#1E2623] border-[#E6ECE8]/15 text-[#E6ECE8] hover:border-[#34D399]'
       : readerTheme === 'sepia'
-        ? 'bg-[#EFE6CE] border-[#DFD2B3] text-[#2B2118] hover:border-[#8C6D46]'
-        : 'bg-white border-[#EAE6DC] text-[#11231D] hover:border-[#08543F]'
+        ? 'bg-[#EDE0C4] border-[#3B2F22]/15 text-[#3B2F22] hover:border-brand'
+        : 'bg-surface border-ink/10 text-ink hover:border-brand/40'
+
+  const accentTextClass =
+    readerTheme === 'night'
+      ? 'text-[#34D399]'
+      : readerTheme === 'sepia'
+        ? 'text-brand'
+        : 'text-brand'
 
   const banglaLabelClass =
-    readerTheme === 'dark'
-      ? 'text-[#C6F36B]'
+    readerTheme === 'night'
+      ? 'text-leaf'
       : readerTheme === 'sepia'
         ? 'text-[#5C4324]'
-        : 'text-[#08543F]'
+        : 'text-brand'
 
   const banglaTextClass =
-    readerTheme === 'dark'
-      ? 'text-slate-200'
+    readerTheme === 'night'
+      ? 'text-[#E6ECE8]/90'
       : readerTheme === 'sepia'
-        ? 'text-[#3B2E22]'
-        : 'text-slate-700'
+        ? 'text-[#3B2F22]'
+        : 'text-ink-2'
 
-  const captionTextClass =
-    readerTheme === 'dark'
-      ? 'text-slate-300'
-      : readerTheme === 'sepia'
-        ? 'text-[#5C4324]'
-        : 'text-slate-600'
+  const captionTextClass = 'text-xs opacity-65'
+  const calloutTheme: 'light' | 'sepia' | 'dark' =
+    readerTheme === 'night' ? 'dark' : readerTheme === 'sepia' ? 'sepia' : 'light'
 
   const renderBanglaCard = (banglaText?: string) => {
     if (!banglaText) return null
     return (
-      <div className={`p-4 rounded-2xl border ${subCardThemeClass}`}>
-        <span className={`text-[10px] font-bold uppercase tracking-wider block mb-1 ${banglaLabelClass}`}>
+      <div className={`p-4 rounded-card border ${subCardThemeClass}`}>
+        <span className={`text-[10px] font-semibold uppercase tracking-wider block mb-1 ${banglaLabelClass}`}>
           বাংলা অনুবাদ
         </span>
-        <p className={`bn leading-relaxed ${banglaTextClass}`}>{banglaText}</p>
+        <p className={`font-sans text-[15px] leading-[1.7] ${banglaTextClass}`}>{banglaText}</p>
       </div>
     )
   }
@@ -562,16 +606,14 @@ export default function NewspaperPage() {
     if (imgMatch) {
       const [, caption, url] = imgMatch
       return (
-        <figure key={idx} className="my-4 space-y-2">
+        <figure key={idx} className="my-5">
           <button
             type="button"
             onClick={() => {
               setZoomedImage({ url, caption })
               setIsZoomed2x(false)
             }}
-            className={`block w-full overflow-hidden rounded-2xl border shadow-soft cursor-zoom-in ${
-              readerTheme === 'dark' ? 'border-[#2C3A33] bg-[#1B2420]' : 'border-[#EAE6DC] bg-white'
-            }`}
+            className="block w-full overflow-hidden rounded-card border border-current/10 cursor-zoom-in press"
           >
             <img
               src={url}
@@ -581,7 +623,7 @@ export default function NewspaperPage() {
             />
           </button>
           {caption && (
-            <figcaption className={`text-xs text-center leading-relaxed font-ui px-2 ${captionTextClass}`}>
+            <figcaption className={`text-xs opacity-65 mt-2 text-center leading-relaxed font-sans px-2`}>
               <TappableText
                 text={caption}
                 onWordTap={handleWordTap}
@@ -598,13 +640,7 @@ export default function NewspaperPage() {
       return (
         <h2
           key={idx}
-          className={`font-display text-lg font-extrabold tracking-tight pt-5 mt-2 border-t ${
-            readerTheme === 'dark'
-              ? 'border-[#25312B] text-[#C6F36B]'
-              : readerTheme === 'sepia'
-                ? 'border-[#DFD2B3] text-[#5C4324]'
-                : 'border-[#EAE6DC] text-[#08543F]'
-          }`}
+          className={`font-serif text-xl sm:text-2xl font-bold tracking-tight pt-6 mt-2 border-t border-current/10 ${accentTextClass}`}
         >
           <TappableText
             text={para.slice(3)}
@@ -613,6 +649,28 @@ export default function NewspaperPage() {
             savedWords={savedWords}
           />
         </h2>
+      )
+    }
+
+    if (para.startsWith('> ')) {
+      const quoteText = para.slice(2).trim()
+      const hasBangla = /[\u0980-\u09FF]/.test(quoteText)
+      return (
+        <blockquote
+          key={idx}
+          className={`border-l-[3px] pl-4 opacity-85 ${
+            readerTheme === 'night' ? 'border-[#34D399]' : 'border-brand'
+          } ${hasBangla ? '' : 'italic'}`}
+        >
+          <p className={`${textSizeClass} font-serif`}>
+            <TappableText
+              text={quoteText}
+              onWordTap={handleWordTap}
+              selectedWord={selectedWord}
+              savedWords={savedWords}
+            />
+          </p>
+        </blockquote>
       )
     }
 
@@ -626,22 +684,22 @@ export default function NewspaperPage() {
           <div className="flex items-start gap-2.5 pl-1">
             {numLabel ? (
               <span
-                className={`mt-1.5 w-5 h-5 rounded-full text-[11px] font-extrabold flex items-center justify-center shrink-0 ${
-                  readerTheme === 'dark'
-                    ? 'bg-[#C6F36B] text-[#11231D]'
-                    : 'bg-[#E8F5EE] text-[#08543F]'
+                className={`mt-1.5 w-5 h-5 rounded-full text-[11px] font-semibold tabular-nums flex items-center justify-center shrink-0 ${
+                  readerTheme === 'night'
+                    ? 'bg-leaf text-brand-900'
+                    : 'bg-brand-50 text-brand'
                 }`}
               >
                 {numLabel}
               </span>
             ) : (
               <span
-                className={`mt-[11px] w-2 h-2 rounded-full shrink-0 ${
-                  readerTheme === 'dark' ? 'bg-[#C6F36B]' : 'bg-[#08543F]'
+                className={`mt-[12px] w-1.5 h-1.5 rounded-full shrink-0 ${
+                  readerTheme === 'night' ? 'bg-leaf' : 'bg-brand'
                 }`}
               />
             )}
-            <p className={`${textSizeClass} font-serif flex-1 ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'}`}>
+            <p className={`${textSizeClass} font-serif flex-1`}>
               <TappableText
                 text={itemText}
                 onWordTap={handleWordTap}
@@ -666,14 +724,14 @@ export default function NewspaperPage() {
           selectedWord={selectedWord}
           savedWords={savedWords}
           banglaText={includeBangla ? banglaParagraphs[idx] : undefined}
-          theme={readerTheme}
+          theme={calloutTheme}
         />
       )
     }
 
     return (
       <div key={idx} className="space-y-3">
-        <p className={`${textSizeClass} font-serif ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'}`}>
+        <p className={`${textSizeClass} font-serif`}>
           <TappableText
             text={para}
             onWordTap={handleWordTap}
@@ -690,447 +748,513 @@ export default function NewspaperPage() {
 
   if (loading) {
     return (
-      <div className="max-w-xl mx-auto px-4 py-24 text-center">
-        <Loader2 size={32} className="animate-spin text-[#08543F] mx-auto mb-3" />
-        <p className="text-slate-600 text-sm">আর্টিকেল খোলা হচ্ছে...</p>
+      <div className="min-h-screen bg-paper">
+        <div className="max-w-[65ch] mx-auto px-5 py-8 space-y-5">
+          <div className="flex items-center justify-between pb-3 border-b border-ink/10">
+            <Skeleton className="w-10 h-10 rounded-full" />
+            <Skeleton className="w-28 h-10 rounded-full" />
+          </div>
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-10 w-5/6" />
+          <Skeleton className="h-4 w-44" />
+          <Skeleton className="aspect-[16/9] w-full rounded-card" />
+          <div className="space-y-3 pt-2">
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-11/12" />
+            <Skeleton className="h-4 w-4/5" />
+          </div>
+        </div>
       </div>
     )
   }
 
   if (!article) {
     return (
-      <div className="max-w-md mx-auto px-4 py-16 text-center">
-        <div className="w-14 h-14 rounded-2xl bg-[#DCF69A] text-[#11231D] flex items-center justify-center mx-auto mb-4">
-          <BookOpen size={26} />
+      <div className="min-h-screen bg-paper px-5 py-16 flex items-center justify-center">
+        <div className="w-full max-w-md">
+          <EmptyState
+            icon={<BookOpen size={24} />}
+            title="আর্টিকেলটি পাওয়া যায়নি"
+            description="হয়তো এই লেখাটি এখনও প্রকাশিত হয়নি অথবা লিঙ্কটি সঠিক নয়।"
+            action={
+              <Link
+                to="/"
+                className="inline-flex items-center justify-center px-6 py-2.5 rounded-full bg-brand text-white text-sm font-semibold press"
+              >
+                হোম পেজে ফিরুন
+              </Link>
+            }
+          />
         </div>
-        <h2 className="font-display text-2xl font-extrabold text-[#11231D]">
-          আর্টিকেলটি পাওয়া যায়নি
-        </h2>
-        <p className="text-sm text-slate-600 mt-2">
-          হয়তো এই লেখাটি এখনও প্রকাশিত হয়নি অথবা লিঙ্কটি সঠিক নয়।
-        </p>
-        <Link to="/" className="btn-primary inline-flex mt-5 text-sm py-2.5 px-6 rounded-full">
-          হোম পেজে ফিরুন
-        </Link>
       </div>
     )
   }
 
   const savedInArticleCount = Math.max(recycledWords.length, sessionSavedCount)
   const enableDropCap = bookChapters.length <= 1 || currentChapterIdx === 0
+  const formattedDate = new Date(article.published_at).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  })
 
   return (
     <div className={`min-h-screen transition-colors ${outerBgClass}`}>
-      {/* ── Fixed Sticky Top Reading Progress Bar ───────────────────────── */}
-      <div className="fixed top-0 left-0 right-0 z-40 h-1 bg-transparent pointer-events-none">
-        <div
-          className="h-full bg-[#08543F] transition-all duration-150"
-          style={{ width: `${scrollProgress}%` }}
-        />
-      </div>
-
-    <div className="max-w-xl mx-auto px-3 sm:px-4 pt-4 pb-28 animate-fade-in">
-      <div className={`rounded-[28px] border shadow-sm overflow-hidden transition-colors ${cardThemeClass}`}>
-        <div className="px-5 sm:px-8 pt-4 pb-8">
-      {/* ── Minimal Top Controls ────────────────────────────────────────── */}
-      <div className="flex items-center justify-between py-2 mb-5 relative">
-        <Link
-          to={bookChapters.length > 1 || article.section === 'story' ? '/articles?category=story' : '/'}
-          className={`w-10 h-10 rounded-full border shadow-sm flex items-center justify-center transition-colors ${controlBtnThemeClass}`}
-          aria-label="Back"
-        >
-          <ChevronLeft size={20} />
-        </Link>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowNotesModal(true)}
-            className={`relative w-10 h-10 rounded-full border shadow-sm flex items-center justify-center transition-colors ${controlBtnThemeClass} ${
-              readerTheme === 'light' ? 'text-[#08543F]' : ''
-            }`}
-            title="এই লেখার শব্দ ড্যাশবোর্ড"
-            aria-label="Article Word Dashboard"
+      {/* ── Minimal Sticky Top Bar + 2px Emerald Scroll Progress Bar ───── */}
+      <header className={`sticky top-0 z-30 backdrop-blur-md border-b transition-colors ${stickyHeaderThemeClass}`}>
+        <div className="max-w-[65ch] mx-auto px-5 h-14 flex items-center justify-between relative">
+          <Link
+            to={bookChapters.length > 1 || article.section === 'story' ? '/articles?category=story' : '/'}
+            className={`w-10 h-10 rounded-full border flex items-center justify-center press transition-colors ${controlBtnThemeClass}`}
+            aria-label="Back"
           >
-            <BookMarked size={17} />
-            {articleNotes.length > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#C6F36B] border border-[#0A5C46] text-[#11231D] text-[10px] font-extrabold flex items-center justify-center">
-                {articleNotes.length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setShowAaMenu(v => !v)}
-            className={`px-3.5 py-2 rounded-full border shadow-sm text-xs font-extrabold transition-colors ${controlBtnThemeClass}`}
-          >
-            Aa
-          </button>
-          <button
-            onClick={handleShare}
-            className={`w-10 h-10 rounded-full border shadow-sm flex items-center justify-center transition-colors ${controlBtnThemeClass} ${
-              readerTheme === 'light' ? 'text-slate-600 hover:text-[#08543F]' : ''
-            }`}
-            title="শেয়ার করুন"
-          >
-            {copied ? <Check size={16} className={readerTheme === 'dark' ? 'text-[#C6F36B]' : 'text-[#08543F]'} /> : <Share2 size={16} />}
-          </button>
-        </div>
+            <ChevronLeft size={20} />
+          </Link>
 
-        {/* Aa Popover Menu */}
-        {showAaMenu && (
-          <div className="absolute right-0 top-14 z-40 w-68 bg-white rounded-2xl border border-[#EAE6DC] shadow-xl p-4 space-y-3 animate-fade-in text-[#11231D]">
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">ফন্ট সাইজ</p>
-              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
-                {(['sm', 'base', 'lg'] as FontSize[]).map((sz, i) => (
-                  <button
-                    key={sz}
-                    onClick={() => setFontSize(sz)}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      fontSize === sz
-                        ? 'bg-[#08543F] text-white'
-                        : 'text-slate-600 hover:bg-white'
-                    }`}
-                  >
-                    {i === 0 ? 'A-' : i === 1 ? 'A' : 'A+'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">লাইনের ফাঁকা (Line Height)</p>
-              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
-                {[
-                  { id: 'compact' as LineHeightMode, label: 'কম' },
-                  { id: 'normal' as LineHeightMode, label: 'মাঝারি' },
-                  { id: 'relaxed' as LineHeightMode, label: 'বেশি' },
-                ].map(lh => (
-                  <button
-                    key={lh.id}
-                    onClick={() => setLineHeightMode(lh.id)}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      lineHeightMode === lh.id
-                        ? 'bg-[#08543F] text-white'
-                        : 'text-slate-600 hover:bg-white'
-                    }`}
-                  >
-                    {lh.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-bold text-slate-500 uppercase mb-1.5">থিম (Theme)</p>
-              <div className="grid grid-cols-3 gap-1.5 bg-[#FAF9F5] p-1 rounded-xl">
-                {[
-                  { id: 'light' as ReaderTheme, label: 'Light' },
-                  { id: 'sepia' as ReaderTheme, label: 'Sepia' },
-                  { id: 'dark' as ReaderTheme, label: 'Dark' },
-                ].map(th => (
-                  <button
-                    key={th.id}
-                    onClick={() => setReaderTheme(th.id)}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition-all ${
-                      readerTheme === th.id
-                        ? 'bg-[#08543F] text-white'
-                        : 'text-slate-600 hover:bg-white'
-                    }`}
-                  >
-                    {th.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <p className="text-[11px] font-bold text-slate-400 uppercase mb-1.5">পড়ার ধরন</p>
-              <div className="space-y-1">
-                {[
-                  { id: 'tap_only' as ReadingMode, label: 'শুধু ইংরেজি (Clean)', icon: EyeOff },
-                  { id: 'paragraph' as ReadingMode, label: 'প্যারা + বাংলা অনুবাদ', icon: Layers },
-                  { id: 'sentence' as ReadingMode, label: 'বাক্যে বাক্যে অনুবাদ', icon: BookOpen },
-                ].map(m => {
-                  const Icon = m.icon
-                  return (
-                    <button
-                      key={m.id}
-                      onClick={() => {
-                        setReadingMode(m.id)
-                        setShowAaMenu(false)
-                      }}
-                      className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-bold transition-all ${
-                        readingMode === m.id
-                          ? 'bg-[#E8F5EE] text-[#08543F]'
-                          : 'text-slate-600 hover:bg-[#FAF9F5]'
-                      }`}
-                    >
-                      <Icon size={14} />
-                      <span>{m.label}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── Editorial Article Header ────────────────────────────────────── */}
-      <header className="space-y-3 mb-6">
-        {/* Chapter List Bottom-Sheet Trigger (replaces horizontal tabs) */}
-        {bookChapters.length > 1 && (
-          <div>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowChapterSheet(true)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-extrabold shadow-sm transition-all ${controlBtnThemeClass}`}
+              onClick={() => setShowNotesModal(true)}
+              className={`relative w-10 h-10 rounded-full border flex items-center justify-center press transition-colors ${controlBtnThemeClass}`}
+              title="এই লেখার শব্দ ড্যাশবোর্ড"
+              aria-label="Article Word Dashboard"
             >
-              <List size={14} className={readerTheme === 'dark' ? 'text-[#C6F36B]' : 'text-[#08543F]'} />
-              <span>অধ্যায় তালিকা</span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[11px] ${
-                  readerTheme === 'dark'
-                    ? 'bg-[#C6F36B] text-[#11231D]'
-                    : 'bg-[#E8F5EE] text-[#08543F]'
-                }`}
-              >
-                {currentChapterIdx >= 0 ? `${currentChapterIdx + 1}/${bookChapters.length}` : bookChapters.length}
-              </span>
+              <BookMarked size={17} />
+              {articleNotes.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-leaf text-brand-900 border border-brand text-[10px] font-bold tabular-nums flex items-center justify-center">
+                  {articleNotes.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowAaMenu(v => !v)}
+              className={`px-3.5 h-10 rounded-full border text-xs font-semibold press transition-colors ${controlBtnThemeClass}`}
+              aria-label="Reading preferences"
+            >
+              Aa
+            </button>
+
+            <button
+              type="button"
+              onClick={handleShare}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center press transition-colors ${controlBtnThemeClass}`}
+              title="শেয়ার করুন"
+              aria-label="শেয়ার করুন"
+            >
+              {copied ? <Check size={16} className={accentTextClass} /> : <Share2 size={16} />}
             </button>
           </div>
-        )}
 
-        {/* Book title small & muted, then chapter title once (no redundant subtitle) */}
-        {bookChapters.length > 1 || article.section === 'story' ? (
-          <div className="space-y-1">
-            {article.source && (
-              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                {article.source}
-              </p>
-            )}
-            <h1 className="font-serif text-[26px] sm:text-[32px] font-bold leading-[1.22] tracking-tight">
-              {article.subtitle || article.title}
-            </h1>
-          </div>
-        ) : (
-          <>
-            <h1 className="font-serif text-[26px] sm:text-[32px] font-bold leading-[1.22] tracking-tight">
-              {article.title}
-            </h1>
-            {article.subtitle && (
-              <p className="font-serif italic text-base opacity-80 leading-snug">
-                {article.subtitle}
-              </p>
-            )}
-          </>
-        )}
+          {/* Aa Popover Menu */}
+          {showAaMenu && (
+            <div
+              className={`sheet-in absolute right-5 top-14 z-40 w-72 rounded-card border shadow-e3 p-4 space-y-3.5 ${
+                readerTheme === 'night'
+                  ? 'bg-[#1E2623] border-[#E6ECE8]/15 text-[#E6ECE8]'
+                  : 'bg-surface border-ink/10 text-ink'
+              }`}
+            >
+              <div>
+                <p className="text-[11px] font-semibold opacity-65 uppercase tracking-wider mb-1.5">
+                  ফন্ট সাইজ
+                </p>
+                <div className="grid grid-cols-3 gap-1.5 bg-surface-2/60 p-1 rounded-xl">
+                  {(['sm', 'md', 'lg'] as FontSize[]).map((sz, i) => (
+                    <button
+                      type="button"
+                      key={sz}
+                      onClick={() => setFontSize(sz)}
+                      className={`py-1.5 rounded-lg text-xs font-semibold transition-all press ${
+                        fontSize === sz
+                          ? 'bg-brand text-white shadow-e1'
+                          : readerTheme === 'night'
+                            ? 'text-[#E6ECE8]/80 hover:bg-white/10'
+                            : 'text-ink-2 hover:bg-surface'
+                      }`}
+                    >
+                      {i === 0 ? 'A-' : i === 1 ? 'A' : 'A+'}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-        {/* Word Recycling Banner */}
-        {recycledWords.length > 0 && (
-          <div className="p-3 rounded-2xl bg-[#E8F5EE] border border-[#BEE3CE] flex items-start gap-2.5">
-            <Sparkles size={16} className="text-[#08543F] shrink-0 mt-0.5" />
-            <div className="text-xs text-[#08543F]">
-              <span className="font-extrabold">এই শব্দগুলো আবার এসেছে:</span>{' '}
-              <span className="font-semibold">
-                {recycledWords.join(', ')}
-              </span>
+              <div>
+                <p className="text-[11px] font-semibold opacity-65 uppercase tracking-wider mb-1.5">
+                  থিম (Theme)
+                </p>
+                <div className="grid grid-cols-3 gap-1.5 bg-surface-2/60 p-1 rounded-xl">
+                  {[
+                    { id: 'paper' as ReaderTheme, label: 'Paper' },
+                    { id: 'sepia' as ReaderTheme, label: 'Sepia' },
+                    { id: 'night' as ReaderTheme, label: 'Night' },
+                  ].map(th => (
+                    <button
+                      type="button"
+                      key={th.id}
+                      onClick={() => setReaderTheme(th.id)}
+                      className={`py-1.5 rounded-lg text-xs font-semibold transition-all press ${
+                        readerTheme === th.id
+                          ? 'bg-brand text-white shadow-e1'
+                          : readerTheme === 'night'
+                            ? 'text-[#E6ECE8]/80 hover:bg-white/10'
+                            : 'text-ink-2 hover:bg-surface'
+                      }`}
+                    >
+                      {th.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-semibold opacity-65 uppercase tracking-wider mb-1.5">
+                  লাইনের ফাঁকা (Line Height)
+                </p>
+                <div className="grid grid-cols-3 gap-1.5 bg-surface-2/60 p-1 rounded-xl">
+                  {[
+                    { id: 'compact' as LineHeightMode, label: 'কম' },
+                    { id: 'normal' as LineHeightMode, label: 'মাঝারি' },
+                    { id: 'relaxed' as LineHeightMode, label: 'বেশি' },
+                  ].map(lh => (
+                    <button
+                      type="button"
+                      key={lh.id}
+                      onClick={() => setLineHeightMode(lh.id)}
+                      className={`py-1.5 rounded-lg text-xs font-semibold transition-all press ${
+                        lineHeightMode === lh.id
+                          ? 'bg-brand text-white shadow-e1'
+                          : readerTheme === 'night'
+                            ? 'text-[#E6ECE8]/80 hover:bg-white/10'
+                            : 'text-ink-2 hover:bg-surface'
+                      }`}
+                    >
+                      {lh.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-semibold opacity-65 uppercase tracking-wider mb-1.5">
+                  পড়ার ধরন
+                </p>
+                <div className="space-y-1">
+                  {[
+                    { id: 'tap_only' as ReadingMode, label: 'শুধু ইংরেজি (Clean)', icon: EyeOff },
+                    { id: 'paragraph' as ReadingMode, label: 'প্যারা + বাংলা অনুবাদ', icon: Layers },
+                    { id: 'sentence' as ReadingMode, label: 'বাক্যে বাক্যে অনুবাদ', icon: BookOpen },
+                  ].map(m => {
+                    const Icon = m.icon
+                    return (
+                      <button
+                        type="button"
+                        key={m.id}
+                        onClick={() => {
+                          setReadingMode(m.id)
+                          setShowAaMenu(false)
+                        }}
+                        className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-all press ${
+                          readingMode === m.id
+                            ? readerTheme === 'night'
+                              ? 'bg-[#34D399]/20 text-[#34D399]'
+                              : 'bg-brand-50 text-brand'
+                            : readerTheme === 'night'
+                              ? 'text-[#E6ECE8]/80 hover:bg-white/5'
+                              : 'text-ink-2 hover:bg-paper'
+                        }`}
+                      >
+                        <Icon size={14} />
+                        <span>{m.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {article.cover_image && article.section !== 'story' && bookChapters.length <= 1 && (
-          <figure className="mt-3 rounded-3xl overflow-hidden border border-[#EAE6DC] bg-white shadow-sm aspect-[16/9]">
-            <img
-              src={
-                article.cover_image.includes('ichef.bbci.co.uk')
-                  ? article.cover_image.replace(/\/(240|320|400|480)\//, '/976/')
-                  : article.cover_image
-              }
-              alt={article.title}
-              referrerPolicy="no-referrer"
-              onError={e => {
-                const fig = e.currentTarget.closest('figure')
-                if (fig) fig.style.display = 'none'
-              }}
-              className="w-full h-full object-cover object-top"
-              loading="lazy"
-            />
-          </figure>
-        )}
+        {/* 2px Emerald Scroll-Progress Bar */}
+        <div className="h-[2px] w-full bg-transparent">
+          <div
+            className={`h-[2px] transition-[width] duration-75 ${
+              readerTheme === 'night' ? 'bg-[#34D399]' : 'bg-brand'
+            }`}
+            style={{ width: `${scrollProgress}%` }}
+          />
+        </div>
       </header>
 
-      {/* ── Clean Single-Column Editorial Body ──────────────────────────── */}
-      <article className="space-y-6">
-        {readingMode === 'paragraph' && (
-          <div className="space-y-6 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) => renderReaderBlock(para, idx, true))}
-          </div>
-        )}
+      {/* ── Editorial Reading Column (65ch) ──────────────────────────────── */}
+      <main className="max-w-[65ch] mx-auto px-5 pt-6 pb-24 animate-fade-in">
+        {/* Editorial Article Header */}
+        <header className="space-y-3 mb-7">
+          {bookChapters.length > 1 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowChapterSheet(true)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold shadow-e1 press transition-colors ${controlBtnThemeClass}`}
+              >
+                <List size={14} className={accentTextClass} />
+                <span>অধ্যায় তালিকা</span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[11px] tabular-nums ${
+                    readerTheme === 'night'
+                      ? 'bg-leaf text-brand-900'
+                      : 'bg-brand-50 text-brand'
+                  }`}
+                >
+                  {currentChapterIdx >= 0 ? `${currentChapterIdx + 1}/${bookChapters.length}` : bookChapters.length}
+                </span>
+              </button>
+            </div>
+          )}
 
-        {readingMode === 'sentence' && (
-          <div className="space-y-4 max-w-[65ch] mx-auto">
-            {sentences.length > 0 ? (
-              sentences.map((sent, idx) => (
-                <div key={sent.id || idx} className={`p-4 rounded-2xl border space-y-2 ${subCardThemeClass}`}>
-                  <div className="flex items-start gap-2.5">
-                    <span className="text-[11px] font-bold text-white bg-[#08543F] w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-1">
-                      {sent.position || idx + 1}
-                    </span>
-                    <p className={`${textSizeClass} font-serif flex-1 ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#1A2B24]'}`}>
-                      <TappableText
-                        text={sent.english}
-                        onWordTap={handleWordTap}
-                        selectedWord={selectedWord}
-                        savedWords={savedWords}
-                      />
+          {/* Eyebrow */}
+          <p className={`text-[11px] font-semibold uppercase tracking-[0.08em] ${accentTextClass}`}>
+            {article.source || article.section || 'EDITORIAL'}
+          </p>
+
+          {/* Headline */}
+          <h1 className="font-serif font-bold text-[28px] sm:text-[38px] leading-[1.2] tracking-[-0.015em]">
+            {bookChapters.length > 1 || article.section === 'story'
+              ? article.subtitle || article.title
+              : article.title}
+          </h1>
+
+          {/* Subtitle (never italic on Bangla) */}
+          {bookChapters.length <= 1 && article.section !== 'story' && article.subtitle && (
+            <p
+              className={`font-serif text-base opacity-80 leading-snug ${
+                /[\u0980-\u09FF]/.test(article.subtitle) ? '' : 'italic'
+              }`}
+            >
+              {article.subtitle}
+            </p>
+          )}
+
+          {/* Byline & Date */}
+          <p className="text-xs sm:text-sm opacity-70">
+            {article.author || article.source || 'EngliPro Editorial'} · {formattedDate}
+          </p>
+
+          {/* Word Recycling Banner */}
+          {recycledWords.length > 0 && (
+            <div
+              className={`p-3 rounded-card border flex items-start gap-2.5 ${
+                readerTheme === 'night'
+                  ? 'bg-[#1E2623] border-[#34D399]/30 text-[#E6ECE8]'
+                  : 'bg-brand-50 border-brand/20 text-brand'
+              }`}
+            >
+              <Sparkles size={16} className="shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <span className="font-semibold">এই শব্দগুলো আবার এসেছে:</span>{' '}
+                <span className="font-serif font-semibold">{recycledWords.join(', ')}</span>
+              </div>
+            </div>
+          )}
+
+          {/* Cover Image */}
+          {article.cover_image && article.section !== 'story' && bookChapters.length <= 1 && (
+            <figure className="my-5">
+              <div className="rounded-card overflow-hidden border border-current/10 aspect-[16/9]">
+                <img
+                  src={
+                    article.cover_image.includes('ichef.bbci.co.uk')
+                      ? article.cover_image.replace(/\/(240|320|400|480)\//, '/976/')
+                      : article.cover_image
+                  }
+                  alt={article.title}
+                  referrerPolicy="no-referrer"
+                  onError={e => {
+                    const fig = e.currentTarget.closest('figure')
+                    if (fig) fig.style.display = 'none'
+                  }}
+                  className="w-full h-full object-cover object-top"
+                  loading="lazy"
+                />
+              </div>
+              {article.author && (
+                <figcaption className={`${captionTextClass} mt-2`}>
+                  {article.author}
+                </figcaption>
+              )}
+            </figure>
+          )}
+        </header>
+
+        {/* Clean Single-Column Editorial Body */}
+        <article className="space-y-6">
+          {readingMode === 'paragraph' && (
+            <div className="space-y-5 font-serif">
+              {paragraphs.map((para, idx) => renderReaderBlock(para, idx, true))}
+            </div>
+          )}
+
+          {readingMode === 'sentence' && (
+            <div className="space-y-4">
+              {sentences.length > 0 ? (
+                sentences.map((sent, idx) => (
+                  <div key={sent.id || idx} className={`p-4 rounded-card border space-y-2.5 ${subCardThemeClass}`}>
+                    <div className="flex items-start gap-2.5">
+                      <span
+                        className={`text-[11px] font-semibold tabular-nums w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-1 ${
+                          readerTheme === 'night'
+                            ? 'bg-[#34D399] text-[#141917]'
+                            : 'bg-brand text-white'
+                        }`}
+                      >
+                        {sent.position || idx + 1}
+                      </span>
+                      <p className={`${textSizeClass} font-serif flex-1`}>
+                        <TappableText
+                          text={sent.english}
+                          onWordTap={handleWordTap}
+                          selectedWord={selectedWord}
+                          savedWords={savedWords}
+                        />
+                      </p>
+                    </div>
+                    <p
+                      className={`font-sans text-[15px] leading-[1.7] pl-7 border-t border-current/10 pt-2 ${banglaLabelClass}`}
+                    >
+                      {sent.bangla}
                     </p>
                   </div>
-                  <p
-                    className={`bn text-[15px] pl-7 font-semibold border-t pt-2 ${
-                      readerTheme === 'dark'
-                        ? 'text-[#C6F36B] border-[#2C3A33]'
-                        : readerTheme === 'sepia'
-                          ? 'text-[#5C4324] border-[#DFD2B3]'
-                          : 'text-[#08543F] border-[#F2EFE7]'
-                    }`}
-                  >
-                    {sent.bangla}
-                  </p>
+                ))
+              ) : (
+                <div className="space-y-5 font-serif">
+                  {paragraphs.map((para, idx) => renderReaderBlock(para, idx, true))}
                 </div>
-              ))
+              )}
+            </div>
+          )}
+
+          {readingMode === 'tap_only' && (
+            <div className="space-y-5 font-serif">
+              {paragraphs.map((para, idx) => renderReaderBlock(para, idx, false))}
+            </div>
+          )}
+        </article>
+
+        {/* Next / Previous Chapter Navigation */}
+        {bookChapters.length > 1 && (
+          <div className="mt-8 flex items-center justify-between gap-3">
+            {prevChapter ? (
+              <Link
+                to={`/article/${prevChapter.id}`}
+                className={`px-4 py-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 shadow-e1 press transition-all ${controlBtnThemeClass}`}
+              >
+                <ChevronLeft size={15} />
+                <span>আগের অধ্যায়</span>
+              </Link>
             ) : (
-              <div className="space-y-4">
-                {paragraphs.map((para, idx) => renderReaderBlock(para, idx, true))}
-              </div>
+              <div />
+            )}
+
+            {nextChapter && (
+              <Link
+                to={`/article/${nextChapter.id}`}
+                className="px-5 py-3 rounded-full bg-leaf text-brand-900 text-xs font-semibold inline-flex items-center gap-1.5 shadow-e1 press transition-all"
+              >
+                <span>পরের অধ্যায় (Next Chapter)</span>
+                <ChevronRight size={15} />
+              </Link>
             )}
           </div>
         )}
 
-        {readingMode === 'tap_only' && (
-          <div className="space-y-5 max-w-[65ch] mx-auto reader-body">
-            {paragraphs.map((para, idx) => renderReaderBlock(para, idx, false))}
-          </div>
-        )}
-      </article>
+        {/* Post-Reading Comprehension Quick Check */}
+        {quickQuestions.length > 0 && (
+          <section className={`mt-10 p-5 rounded-hero border shadow-e1 space-y-4 ${subCardThemeClass}`}>
+            <div className="flex items-center justify-between">
+              <h3 className="font-serif text-base font-semibold">
+                পড়া যাচাই (Quick Check)
+              </h3>
+              <span className="text-[11px] font-semibold tabular-nums px-2.5 py-0.5 rounded-full bg-leaf-soft text-brand-900">
+                {quickQuestions.length}টি প্রশ্ন
+              </span>
+            </div>
 
-      {/* ── Next / Previous Chapter Navigation ─────────────────────────── */}
-      {bookChapters.length > 1 && (
-        <div className="mt-8 flex items-center justify-between gap-3">
-          {prevChapter ? (
-            <Link
-              to={`/article/${prevChapter.id}`}
-              className={`px-4 py-3 rounded-full border text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-all ${controlBtnThemeClass}`}
-            >
-              <ChevronLeft size={15} />
-              <span>আগের অধ্যায়</span>
-            </Link>
-          ) : (
-            <div />
-          )}
-
-          {nextChapter && (
-            <Link
-              to={`/article/${nextChapter.id}`}
-              className="px-5 py-3 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-xs font-extrabold text-[#11231D] inline-flex items-center gap-1.5 shadow-sm transition-all"
-            >
-              <span>পরের অধ্যায় (Next Chapter)</span>
-              <ChevronRight size={15} />
-            </Link>
-          )}
-        </div>
-      )}
-
-      {/* ── Post-Reading Comprehension Quick Check (2-3 questions) ──────── */}
-      {quickQuestions.length > 0 && (
-        <section className={`mt-10 p-5 rounded-[26px] border shadow-sm space-y-4 ${subCardThemeClass}`}>
-          <div className="flex items-center justify-between">
-            <h3 className={`font-display text-base font-extrabold ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#11231D]'}`}>
-              পড়া যাচাই (Quick Check)
-            </h3>
-            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#DCF69A] text-[#11231D]">
-              {quickQuestions.length}টি প্রশ্ন
-            </span>
-          </div>
-
-          <div className="space-y-4">
-            {quickQuestions.map((q, qIdx) => {
-              const picked = answers[qIdx]
-              return (
-                <div key={qIdx} className="space-y-2">
-                  <p className={`text-xs font-bold ${readerTheme === 'dark' ? 'text-slate-100' : 'text-[#11231D]'}`}>
-                    {qIdx + 1}. {q.question}
-                  </p>
-                  <div className="space-y-1.5">
-                    {q.options.map((opt, oIdx) => {
-                      const isPicked = picked === oIdx
-                      const isCorrect = oIdx === q.correctIndex
-                      const showResult = picked !== undefined
-                      const defaultOptClass =
-                        readerTheme === 'dark'
-                          ? 'bg-[#141A17] border-[#2C3A33] hover:border-[#C6F36B] text-slate-100'
-                          : readerTheme === 'sepia'
-                            ? 'bg-[#F4ECD8] border-[#DFD2B3] hover:border-[#8C6D46] text-[#2B2118]'
-                            : 'bg-[#FAF9F5] border-[#EAE6DC] hover:border-[#08543F] text-[#11231D]'
-                      const mutedOptClass =
-                        readerTheme === 'dark'
-                          ? 'bg-[#141A17] border-[#25312B] text-slate-500'
-                          : 'bg-[#FAF9F5] border-[#EAE6DC] text-slate-400'
-                      return (
-                        <button
-                          key={oIdx}
-                          onClick={() => setAnswers(prev => ({ ...prev, [qIdx]: oIdx }))}
-                          className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition-all ${
-                            !showResult
-                              ? defaultOptClass
-                              : isCorrect
-                                ? 'bg-[#E8F5EE] border-[#08543F] text-[#08543F]'
-                                : isPicked
-                                  ? 'bg-red-50 border-red-300 text-red-700'
-                                  : mutedOptClass
-                          }`}
-                        >
-                          <span className="line-clamp-2">{opt}</span>
-                          {showResult && isCorrect && <CheckCircle2 size={15} className="shrink-0 text-[#08543F]" />}
-                          {showResult && isPicked && !isCorrect && <XCircle size={15} className="shrink-0 text-red-500" />}
-                        </button>
-                      )
-                    })}
+            <div className="space-y-4">
+              {quickQuestions.map((q, qIdx) => {
+                const picked = answers[qIdx]
+                return (
+                  <div key={qIdx} className="space-y-2">
+                    <p className="text-xs font-semibold">
+                      {qIdx + 1}. {q.question}
+                    </p>
+                    <div className="space-y-1.5">
+                      {q.options.map((opt, oIdx) => {
+                        const isPicked = picked === oIdx
+                        const isCorrect = oIdx === q.correctIndex
+                        const showResult = picked !== undefined
+                        const defaultOptClass =
+                          readerTheme === 'night'
+                            ? 'bg-[#141917] border-[#E6ECE8]/15 hover:border-[#34D399] text-[#E6ECE8]'
+                            : readerTheme === 'sepia'
+                              ? 'bg-[#F3E9D2] border-[#3B2F22]/15 hover:border-brand text-[#3B2F22]'
+                              : 'bg-paper border-ink/10 hover:border-brand text-ink'
+                        const mutedOptClass = 'border-current/10 opacity-50'
+                        return (
+                          <button
+                            type="button"
+                            key={oIdx}
+                            onClick={() => setAnswers(prev => ({ ...prev, [qIdx]: oIdx }))}
+                            className={`w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 press transition-all ${
+                              !showResult
+                                ? defaultOptClass
+                                : isCorrect
+                                  ? 'bg-leaf-soft border-brand text-brand-900'
+                                  : isPicked
+                                    ? 'bg-terra-soft border-terra text-terra shake'
+                                    : mutedOptClass
+                            }`}
+                          >
+                            <span className="line-clamp-2">{opt}</span>
+                            {showResult && isCorrect && <CheckCircle2 size={15} className="shrink-0 text-brand" />}
+                            {showResult && isPicked && !isCorrect && <XCircle size={15} className="shrink-0 text-terra" />}
+                          </button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
+                )
+              })}
+            </div>
+          </section>
+        )}
 
-      {/* ── Post-Reading Action Bar ─────────────────────────────────────── */}
-      <div className="mt-6 p-5 rounded-[26px] bg-[#08543F] text-white text-center space-y-3 shadow-sm">
-        <h3 className="font-display text-lg font-extrabold">
-          আর্টিকেল পড়া শেষ?
-        </h3>
-        <p className="text-xs text-white/80 max-w-sm mx-auto">
-          ট্যাপ করা ও সেভ করা শব্দগুলো ফ্ল্যাশকার্ড বা কুইজে ঝালাই করে নিন!
-        </p>
-        <div className="flex items-center justify-center gap-2.5 pt-1">
-          <Link
-            to="/articles"
-            className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-bold transition-colors"
-          >
-            আরও লেখা
-          </Link>
-          <Link
-            to="/words"
-            className="px-5 py-2.5 rounded-full bg-[#C6F36B] hover:bg-[#b8ea55] text-[#11231D] text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
-          >
-            <span>সংরক্ষিত শব্দ</span>
-            <ChevronRight size={14} />
-          </Link>
+        {/* Post-Reading Action Bar */}
+        <div className="mt-8 p-6 rounded-hero bg-brand text-white text-center space-y-3 shadow-e2">
+          <h3 className="font-serif text-xl font-semibold">
+            আর্টিকেল পড়া শেষ?
+          </h3>
+          <p className="text-xs text-white/80 max-w-sm mx-auto leading-relaxed">
+            ট্যাপ করা ও সেভ করা শব্দগুলো ফ্ল্যাশকার্ড বা কুইজে ঝালাই করে নিন!
+          </p>
+          <div className="flex items-center justify-center gap-2.5 pt-1">
+            <Link
+              to="/articles"
+              className="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold press transition-colors"
+            >
+              আরও লেখা
+            </Link>
+            <Link
+              to="/words"
+              className="px-5 py-2.5 rounded-full bg-leaf text-brand-900 text-xs font-semibold inline-flex items-center gap-1 press transition-colors shadow-e1"
+            >
+              <span>সংরক্ষিত শব্দ</span>
+              <ChevronRight size={14} />
+            </Link>
+          </div>
         </div>
-      </div>
-        </div>
-      </div>
+      </main>
 
       {/* ── Small Bottom-Right Speaker FAB (auto-hides on scroll down) ──── */}
       <div
@@ -1141,11 +1265,12 @@ export default function NewspaperPage() {
         }`}
         style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
       >
-        <div className="bg-[#11231D] rounded-full p-1.5 shadow-[0_10px_28px_rgba(17,35,29,0.28)] border border-white/10 flex items-center gap-1.5">
+        <div className="bg-nav rounded-full p-1.5 shadow-e3 border border-white/10 flex items-center gap-1.5">
           <button
+            type="button"
             onClick={toggleArticleAudio}
-            className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-              isSpeaking ? 'bg-[#C6F36B] text-[#11231D]' : 'text-white hover:bg-white/10'
+            className={`w-10 h-10 rounded-full flex items-center justify-center press transition-colors ${
+              isSpeaking ? 'bg-leaf text-brand-900' : 'text-white hover:bg-white/10'
             }`}
             title={isSpeaking ? 'থামান' : 'সম্পূর্ণ লেখা শুনুন'}
           >
@@ -1154,7 +1279,7 @@ export default function NewspaperPage() {
           {savedInArticleCount > 0 && (
             <Link
               to="/words"
-              className="px-3.5 py-2 rounded-full bg-[#C6F36B] text-[#11231D] text-xs font-extrabold whitespace-nowrap"
+              className="px-3.5 py-2 rounded-full bg-leaf text-brand-900 text-xs font-semibold whitespace-nowrap press tabular-nums"
             >
               {savedInArticleCount}টি শব্দ সেভ
             </Link>
@@ -1203,9 +1328,7 @@ export default function NewspaperPage() {
         isOpen={showNotesModal}
         onClose={() => setShowNotesModal(false)}
         articleTitle={article.subtitle || article.title}
-        articleMeta={`${article.source || article.author || 'EngliPro'} · ${new Date(
-          article.published_at
-        ).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}
+        articleMeta={`${article.source || article.author || 'EngliPro'} · ${formattedDate}`}
         items={articleNotes}
         onRemoveItem={key => {
           if (article?.id) setArticleNotes(removeArticleNote(article.id, key))
@@ -1267,30 +1390,31 @@ export default function NewspaperPage() {
       {/* ── Chapter List Bottom Sheet ────────────────────────────────────── */}
       {showChapterSheet && bookChapters.length > 1 && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#11231D]/45 backdrop-blur-[2px] animate-fade-in"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/30 backdrop-blur-[2px] animate-fade-in"
           onClick={() => setShowChapterSheet(false)}
         >
           <div
-            className="w-full max-w-md bg-white text-[#11231D] rounded-t-[28px] sm:rounded-[28px] p-5 shadow-2xl border border-[#EAE6DC] max-h-[70vh] flex flex-col animate-slide-up"
+            className="w-full max-w-md bg-surface text-ink rounded-t-[28px] sm:rounded-[28px] p-5 shadow-e3 border border-ink/10 max-h-[70vh] flex flex-col sheet-in"
             onClick={e => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-[#EAE6DC]">
+            <div className="w-10 h-1 rounded-full bg-ink/15 mx-auto mb-3 sm:hidden" />
+            <div className="flex items-center justify-between pb-3 border-b border-ink/10">
               <div>
-                <p className="text-[11px] font-bold text-slate-500 uppercase">{article.source || 'অধ্যায়'}</p>
-                <h3 className="font-display text-base font-extrabold text-[#11231D]">
+                <p className="text-[11px] font-semibold text-ink-3 uppercase">{article.source || 'অধ্যায়'}</p>
+                <h3 className="font-serif text-base font-semibold text-ink">
                   অধ্যায় তালিকা ({bookChapters.length}টি)
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowChapterSheet(false)}
-                className="w-10 h-10 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+                className="w-10 h-10 rounded-full hover:bg-surface-2 flex items-center justify-center text-ink-3 press"
                 aria-label="Close"
               >
                 <X size={18} />
               </button>
             </div>
-            <div className="overflow-y-auto divide-y divide-[#F2EFE7] mt-2">
+            <div className="overflow-y-auto divide-y divide-ink/5 mt-2">
               {bookChapters.map(ch => {
                 const isCurrent = ch.id === article.id
                 const label = ch.subtitle || ch.title
@@ -1299,10 +1423,10 @@ export default function NewspaperPage() {
                     key={ch.id}
                     to={`/article/${ch.id}`}
                     onClick={() => setShowChapterSheet(false)}
-                    className={`block px-3 py-3 rounded-xl text-sm font-bold transition-colors ${
+                    className={`block px-3.5 py-3 rounded-xl text-sm font-semibold transition-colors ${
                       isCurrent
-                        ? 'bg-[#08543F] text-white'
-                        : 'text-[#11231D] hover:bg-[#FAF9F5]'
+                        ? 'bg-brand text-white'
+                        : 'text-ink hover:bg-paper'
                     }`}
                   >
                     {label}
@@ -1313,7 +1437,6 @@ export default function NewspaperPage() {
           </div>
         </div>
       )}
-    </div>
     </div>
   )
 }
