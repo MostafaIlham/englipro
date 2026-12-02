@@ -167,8 +167,8 @@ export default function ReadingPortal() {
       let query = supabase
         .from('articles')
         .select('id, title, subtitle, source, author, section, level, cover_image, read_minutes, published_at, created_at, is_published, body_md')
-        .order('published_at', { ascending: false })
         .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
 
       if (!isAdmin) {
         query = query.eq('is_published', true)
