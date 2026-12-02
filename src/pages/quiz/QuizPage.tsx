@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Trophy, Zap, BookMarked, AlertTriangle, Sparkles,
   CheckCircle2, XCircle, Volume2, ArrowRight, RotateCcw,
@@ -12,6 +12,10 @@ import { getDhakaTodayISO } from '../../lib/dhakaDate'
 import { applyQuizResult } from '../../lib/quizSrs'
 import { recordStreakIfEligible } from '../../lib/streak'
 import {
+  buildSmartQuizQuestions,
+  fetchQuizCandidatePool,
+} from '../../lib/quizDistractors'
+import {
   VOCAB_TRACKS,
   getDedicatedTrackTopics,
   getVocabTrack,
@@ -19,7 +23,7 @@ import {
 } from '../../lib/vocabTracks'
 import type { DictionaryWord, QuizSession } from '../../types'
 import {
-  buildQuizQuestions,
+  type ConcreteQuestionType,
   type GeneratedQuestion,
   type QuizQuestionMode,
   type QuizSourceType,
@@ -64,6 +68,7 @@ interface JoinedUserWordRow {
   is_saved: boolean | null
   is_seen: boolean | null
   drip_set: number | null
+  leitner_box: number | null
   next_review: string | null
   source: string | null
   word: DictionaryWord | DictionaryWord[] | null
@@ -82,11 +87,13 @@ interface AnswerRecord {
 
 export default function QuizPage() {
   const { user, profile } = useAuth()
-  const { refresh: refreshSummary } = useDailySummary()
+  const { dueReviewsCount, refresh: refreshSummary } = useDailySummary()
   const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
 
   const [screen, setScreen] = useState<ScreenMode>('setup')
   const [loadingPool, setLoadingPool] = useState(true)
+  const [startingQuiz, setStartingQuiz] = useState(false)
 
   // Word pools
   const [allBank, setAllBank] = useState<DictionaryWord[]>([])
@@ -94,6 +101,7 @@ export default function QuizPage() {
   const [todayWords, setTodayWords] = useState<DictionaryWord[]>([])
   const [savedWords, setSavedWords] = useState<DictionaryWord[]>([])
   const [weakWords, setWeakWords] = useState<DictionaryWord[]>([])
+  const [wordBoxById, setWordBoxById] = useState<Map<string, number>>(() => new Map())
   const [recentSessions, setRecentSessions] = useState<QuizSession[]>([])
 
   // Setup choices
@@ -110,7 +118,7 @@ export default function QuizPage() {
   const [answers, setAnswers] = useState<AnswerRecord[]>([])
   const [elapsedSecs, setElapsedSecs] = useState(0)
   const [savingReport, setSavingReport] = useState(false)
-  const [missedAddedCount, setMissedAddedCount] = useState(0)
+  const [isRetryPass, setIsRetryPass] = useState(false)
 
   const questionStartRef = useRef<number>(Date.now())
   const timerRef = useRef<number | null>(null)
@@ -119,6 +127,7 @@ export default function QuizPage() {
   const answeredWordIdsRef = useRef<Set<string>>(new Set())
   const pendingSrsRef = useRef<Promise<void>[]>([])
   const reviewedDueInSessionRef = useRef<boolean>(false)
+  const sessionCandidatePoolRef = useRef<DictionaryWord[]>([])
 
   useEffect(() => {
     if (!trackManuallyChangedRef.current && profile?.daily_track) {
@@ -145,7 +154,7 @@ export default function QuizPage() {
         // 1. User words (due reviews, today's drip set & saved words)
         const { data: uWords } = await supabase
           .from('user_words')
-          .select('is_saved, is_seen, drip_set, next_review, source, word:dictionary(*)')
+          .select('is_saved, is_seen, drip_set, leitner_box, next_review, source, word:dictionary(*)')
           .eq('user_id', user.id)
 
         let nextDueWords: DictionaryWord[] = []
@@ -158,6 +167,12 @@ export default function QuizPage() {
               word: Array.isArray(r.word) ? r.word[0] : r.word,
             }))
             .filter((r): r is JoinedUserWordRow & { word: DictionaryWord } => Boolean(r.word))
+
+          const nextBoxMap = new Map<string, number>()
+          for (const row of normalized) {
+            nextBoxMap.set(row.word.id, row.leitner_box ?? 1)
+          }
+          setWordBoxById(nextBoxMap)
 
           nextDueWords = normalized
             .filter(
@@ -187,6 +202,7 @@ export default function QuizPage() {
 
           setSavedWords(normalized.filter(r => r.is_saved).map(r => r.word))
         } else {
+          setWordBoxById(new Map())
           setDueWords([])
           setTodayWords([])
           setSavedWords([])
@@ -240,6 +256,7 @@ export default function QuizPage() {
 
         if (sessData) setRecentSessions(sessData as QuizSession[])
       } else {
+        setWordBoxById(new Map())
         setDueWords([])
         setTodayWords([])
         setSavedWords([])
@@ -301,9 +318,12 @@ export default function QuizPage() {
     }
   }
 
-  const startQuiz = (overrideWords?: DictionaryWord[], overrideType?: QuizSourceType) => {
+  const startQuiz = async (overrideWords?: DictionaryWord[], overrideType?: QuizSourceType) => {
     setSetupError(null)
     const activeType = overrideType || quizType
+    if (overrideType) {
+      setQuizType(overrideType)
+    }
     const pool = overrideWords || getPoolForType(activeType)
 
     if (pool.length === 0) {
@@ -311,16 +331,80 @@ export default function QuizPage() {
       return
     }
 
-    const generated = buildQuizQuestions(
-      pool,
-      allBank,
-      questionMode,
-      Math.min(questionCount, pool.length)
-    )
+    setStartingQuiz(true)
+    try {
+      const trackForPool = activeType === 'all' ? selectedTrack : profile?.daily_track || 'general'
+      const fetchedPool = await fetchQuizCandidatePool({
+        trackId: trackForPool,
+        limit: 200,
+      })
+
+      // Ensure at least 4 distinct words in candidatePool for 3 distractors
+      const candidatePool =
+        fetchedPool.length >= 4
+          ? fetchedPool
+          : allBank.length > 0
+          ? [...fetchedPool, ...allBank]
+          : pool
+
+      sessionCandidatePoolRef.current = candidatePool
+
+      const generated = buildSmartQuizQuestions({
+        targetWords: pool,
+        candidatePool,
+        mode: questionMode,
+        limit: Math.min(questionCount, pool.length),
+        boxByWordId: wordBoxById,
+      })
+
+      answeredWordIdsRef.current = new Set()
+      pendingSrsRef.current = []
+      reviewedDueInSessionRef.current = false
+      setIsRetryPass(false)
+      setQuestions(generated)
+      setCurrentIdx(0)
+      setSelectedOption(null)
+      setAnswers([])
+      setElapsedSecs(0)
+      questionStartRef.current = Date.now()
+      setScreen('playing')
+    } finally {
+      setStartingQuiz(false)
+    }
+  }
+
+  const startRetryQuiz = () => {
+    const missedAnswers = answers.filter(a => !a.isCorrect)
+    if (missedAnswers.length === 0) return
+
+    const uniqueMissedWords: DictionaryWord[] = []
+    const seenWordIds = new Set<string>()
+    const avoidTypeByWordId = new Map<string, ConcreteQuestionType>()
+
+    for (const item of missedAnswers) {
+      if (!seenWordIds.has(item.question.word.id)) {
+        seenWordIds.add(item.question.word.id)
+        uniqueMissedWords.push(item.question.word)
+        avoidTypeByWordId.set(item.question.word.id, item.question.type)
+      }
+    }
+
+    const candidatePool =
+      sessionCandidatePoolRef.current.length >= 4 ? sessionCandidatePoolRef.current : allBank
+
+    const generated = buildSmartQuizQuestions({
+      targetWords: uniqueMissedWords,
+      candidatePool,
+      mode: 'mixed',
+      limit: uniqueMissedWords.length,
+      boxByWordId: wordBoxById,
+      avoidTypeByWordId,
+    })
+
     answeredWordIdsRef.current = new Set()
     pendingSrsRef.current = []
     reviewedDueInSessionRef.current = false
-    setMissedAddedCount(0)
+    setIsRetryPass(true)
     setQuestions(generated)
     setCurrentIdx(0)
     setSelectedOption(null)
@@ -348,7 +432,8 @@ export default function QuizPage() {
     ])
 
     const wordId = q.word.id
-    if (user && !wordId.startsWith('fallback-') && !answeredWordIdsRef.current.has(wordId)) {
+    // CRITICAL SRS RULE: never call applyQuizResult during post-quiz retry pass
+    if (!isRetryPass && user && !wordId.startsWith('fallback-') && !answeredWordIdsRef.current.has(wordId)) {
       answeredWordIdsRef.current.add(wordId)
       const srsTask = applyQuizResult({
         userId: user.id,
@@ -358,9 +443,6 @@ export default function QuizPage() {
       }).then(outcome => {
         if (outcome.reviewedDueWord) {
           reviewedDueInSessionRef.current = true
-        }
-        if (outcome.missedAddedToTomorrow) {
-          setMissedAddedCount(prev => prev + 1)
         }
       })
       pendingSrsRef.current.push(srsTask)
@@ -377,7 +459,7 @@ export default function QuizPage() {
 
     // Finish quiz & save report
     setScreen('report')
-    if (user) {
+    if (user && !isRetryPass) {
       setSavingReport(true)
       try {
         await Promise.all(pendingSrsRef.current)
@@ -663,11 +745,22 @@ export default function QuizPage() {
             )}
 
             <button
+              type="button"
+              disabled={startingQuiz}
               onClick={() => startQuiz()}
-              className="btn-primary w-full py-3.5 text-sm"
+              className="btn-primary w-full py-3.5 text-sm disabled:opacity-60"
             >
-              <Play size={17} />
-              <span>কুইজ শুরু করুন (Start Quiz)</span>
+              {startingQuiz ? (
+                <>
+                  <Loader2 size={17} className="animate-spin" />
+                  <span>প্রশ্ন তৈরি হচ্ছে...</span>
+                </>
+              ) : (
+                <>
+                  <Play size={17} />
+                  <span>কুইজ শুরু করুন (Start Quiz)</span>
+                </>
+              )}
             </button>
 
             {/* Recent Quiz History */}
@@ -714,9 +807,16 @@ export default function QuizPage() {
       <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-5 animate-fade-in font-ui">
         {/* Top bar */}
         <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-          <span className="text-xs font-bold text-[#0A5C46] bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
-            প্রশ্ন {currentIdx + 1} / {questions.length}
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-[#0A5C46] bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+              প্রশ্ন {currentIdx + 1} / {questions.length}
+            </span>
+            {isRetryPass && (
+              <span className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
+                ভুলগুলো অনুশীলন
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
             <span className="flex items-center gap-1 bg-white border border-slate-200 px-2.5 py-1 rounded-full">
               <Clock size={13} className="text-[#0A5C46]" />
@@ -813,6 +913,12 @@ export default function QuizPage() {
           {/* Instant Feedback & Next Button */}
           {selectedOption !== null && (
             <div className="pt-3 border-t border-slate-100 space-y-3 animate-fade-in">
+              {isRetryPass && selectedOption === q.correctAnswer && (
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0A5C46] bg-emerald-50 border border-emerald-200 rounded-full px-3 py-1">
+                  এইবার সঠিক ✓
+                </div>
+              )}
+
               <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1">
                 <p className="font-bold text-[#0B2A22]">
                   {q.word.word} — {q.word.bangla_meaning}
@@ -823,6 +929,7 @@ export default function QuizPage() {
               </div>
 
               <button
+                type="button"
                 onClick={handleNextOrFinish}
                 className="btn-primary w-full py-3 text-sm"
               >
@@ -843,7 +950,6 @@ export default function QuizPage() {
   const totalCount = questions.length || 1
   const scorePct = Math.round((correctCount / totalCount) * 100)
   const wrongAnswers = answers.filter(a => !a.isCorrect)
-  const missedBannerCount = missedAddedCount > 0 ? missedAddedCount : wrongAnswers.length
 
   return (
     <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-5 animate-fade-in font-ui">
@@ -862,6 +968,11 @@ export default function QuizPage() {
         <div className="w-14 h-14 rounded-2xl bg-[#0A5C46] text-white flex items-center justify-center mx-auto shadow-md">
           <Trophy size={28} />
         </div>
+        {isRetryPass && (
+          <span className="inline-block text-[11px] font-bold text-[#0A5C46] bg-white border border-emerald-200 px-3 py-1 rounded-full">
+            পুনরায় অনুশীলন সম্পন্ন
+          </span>
+        )}
         <h1 className="font-display text-3xl font-black text-[#0B2A22]">
           {scorePct}% স্কোর!
         </h1>
@@ -877,12 +988,12 @@ export default function QuizPage() {
         </p>
         {user && wrongAnswers.length > 0 && (
           <p className="text-xs font-bold text-[#0A5C46] bg-white/80 border border-emerald-200 rounded-xl px-3 py-2 inline-block">
-            {missedBannerCount}টি ভুল শব্দ আগামীকালের রিভিশনে যুক্ত হয়েছে
+            {wrongAnswers.length}টি ভুল শব্দ আগামীকালের রিভিশনে যুক্ত হয়েছে
           </p>
         )}
       </div>
 
-      {/* Wrong Answers Breakdown + Practice Weak Words */}
+      {/* Missed Words Breakdown */}
       {wrongAnswers.length > 0 && (
         <div className="card-plain space-y-4">
           <div className="flex items-center justify-between">
@@ -893,14 +1004,40 @@ export default function QuizPage() {
 
           <div className="space-y-3">
             {wrongAnswers.map((item, i) => (
-              <div key={i} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-display text-base font-black text-[#0B2A22]">
-                    {item.question.word.word}
-                  </span>
-                  <span className="text-slate-500">{item.question.word.bangla_meaning}</span>
+              <div key={`${item.question.word.id}-${i}`} className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-display text-base font-black text-[#0B2A22]">
+                        {item.question.word.word}
+                      </span>
+                      {item.question.word.phonetic && (
+                        <span className="text-[11px] text-slate-400">
+                          {item.question.word.phonetic}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-slate-700 font-medium mt-0.5">
+                      {item.question.word.bangla_meaning}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => playAudio(item.question.word.word)}
+                    className="p-1.5 rounded-lg bg-emerald-50 text-[#0A5C46] hover:bg-emerald-100 shrink-0"
+                    title="উচ্চারণ শুনুন"
+                  >
+                    <Volume2 size={15} />
+                  </button>
                 </div>
-                <p className="flex items-center gap-1.5 text-red-700 font-semibold">
+
+                {item.question.word.example_en && (
+                  <p className="text-[11px] text-slate-600 italic leading-relaxed">
+                    "{item.question.word.example_en}"
+                  </p>
+                )}
+
+                <p className="flex items-center gap-1.5 text-red-700 font-semibold pt-1">
                   <XCircle size={14} className="shrink-0" />
                   <span>আপনার উত্তর: {item.selectedOption}</span>
                 </p>
@@ -911,33 +1048,49 @@ export default function QuizPage() {
               </div>
             ))}
           </div>
-
-          <button
-            onClick={() =>
-              startQuiz(
-                wrongAnswers.map(w => w.question.word),
-                'weak'
-              )
-            }
-            className="btn-primary w-full py-3 text-sm"
-          >
-            <RotateCcw size={16} />
-            <span>দুর্বল শব্দগুলো আবার প্র্যাকটিস করুন ({wrongAnswers.length}টি)</span>
-          </button>
         </div>
       )}
 
-      {/* Navigation Buttons */}
-      <div className="grid grid-cols-2 gap-3">
+      {/* Action Hierarchy (max 3 buttons) */}
+      <div className="space-y-2.5">
+        {wrongAnswers.length > 0 && (
+          <button
+            type="button"
+            onClick={startRetryQuiz}
+            className="btn-primary w-full py-3.5 text-sm"
+          >
+            <RotateCcw size={16} />
+            <span>ভুলগুলো আবার করুন</span>
+          </button>
+        )}
+
+        {dueReviewsCount > 0 && (
+          <button
+            type="button"
+            disabled={startingQuiz}
+            onClick={() => {
+              if (dueWords.length > 0) {
+                startQuiz(dueWords, 'due')
+              } else {
+                navigate('/daily-words')
+              }
+            }}
+            className="btn-secondary w-full py-3 text-xs"
+          >
+            রিভিশন করুন ({dueReviewsCount})
+          </button>
+        )}
+
         <button
-          onClick={() => setScreen('setup')}
-          className="btn-secondary text-xs py-3"
+          type="button"
+          onClick={() => {
+            setIsRetryPass(false)
+            setScreen('setup')
+          }}
+          className="w-full py-2.5 px-4 rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 text-xs font-bold transition-colors"
         >
-          নতুন কুইজ দিন
+          আরেকটি কুইজ
         </button>
-        <Link to="/" className="btn-primary text-xs py-3">
-          হোম পেজে ফিরুন
-        </Link>
       </div>
     </div>
   )
