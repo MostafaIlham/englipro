@@ -30,6 +30,8 @@ import {
   ExternalLink,
   BookOpen,
   ShieldCheck,
+  AlertTriangle,
+  Zap,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -38,6 +40,10 @@ import {
   applyCroppedFigureToBlocks,
   uploadAndRecordFigureAsset,
 } from '../../lib/bookFigureAssets'
+import {
+  estimateBodyFontSize,
+  parsePdfPageLocally,
+} from '../../lib/localPdfPageParser'
 import {
   buildDraftChaptersFromPages,
   type ChapterHint,
@@ -57,8 +63,18 @@ import type {
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
 const THUMBS_PER_PAGE = 24
+const LOCAL_PARSE_BATCH_SIZE = 10
 const OCR_CHUNK_SIZE = 20
 const OCR_COST_PER_PAGE_USD = 0.004
+
+function toErrorDetail(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) return msg
+  }
+  return String(err)
+}
 
 type BookPageStatusRow = Pick<
   BookPageRecord,
@@ -337,7 +353,7 @@ export default function AdminBookStudioTab() {
   const [newAuthor, setNewAuthor] = useState('')
   const [newCategory, setNewCategory] = useState<BookCategory>('nonfiction')
   const [newLevel, setNewLevel] = useState<BookLevel>('bcs')
-  const [newLicense, setNewLicense] = useState('')
+  const [newLicense, setNewLicense] = useState('Public Domain')
   const [newRightsNote, setNewRightsNote] = useState('')
   const [newPageOffset, setNewPageOffset] = useState(0)
 
@@ -353,12 +369,13 @@ export default function AdminBookStudioTab() {
   const [rangeEnd, setRangeEnd] = useState<number>(1)
   const [savingRange, setSavingRange] = useState(false)
 
-  // Step 2: OCR runner & live book_pages state
+  // Step 2: OCR / Local parser runner & live book_pages state
   const [pageRows, setPageRows] = useState<BookPageStatusRow[]>([])
   const [runningOcr, setRunningOcr] = useState(false)
   const [ocrProgressLabel, setOcrProgressLabel] = useState<string | null>(null)
   const [ocrCompletedChunks, setOcrCompletedChunks] = useState(0)
   const [ocrTotalChunks, setOcrTotalChunks] = useState(0)
+  const [scannedPageCount, setScannedPageCount] = useState(0)
   const abortOcrRef = useRef(false)
 
   // Step 3 & Step 4: Draft chapter builder, batch figure cropper & book visibility
@@ -369,7 +386,11 @@ export default function AdminBookStudioTab() {
   const [togglingBookLive, setTogglingBookLive] = useState(false)
 
   // Status banner
-  const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null)
+  const [feedback, setFeedback] = useState<{
+    ok: boolean
+    msg: string
+    detail?: string
+  } | null>(null)
 
   const selectedBook = useMemo(
     () => books.find((b) => b.id === selectedBookId) ?? null,
@@ -417,6 +438,13 @@ export default function AdminBookStudioTab() {
         )
       } catch (err) {
         console.error('Error loading books:', err)
+        if (!cancelled) {
+          setFeedback({
+            ok: false,
+            msg: 'বইয়ের তালিকা লোড করা যায়নি।',
+            detail: toErrorDetail(err),
+          })
+        }
       } finally {
         if (!cancelled) setLoadingBooks(false)
       }
@@ -484,6 +512,7 @@ export default function AdminBookStudioTab() {
       setReviewingChapterId(null)
       setThumbBatchIdx(0)
       setPickTarget('start')
+      setScannedPageCount(0)
       const maxP = Math.max(1, targetBook?.page_count ?? 1)
       const initStart = targetBook?.start_page ?? 1
       const initEnd = targetBook?.end_page ?? Math.min(maxP, initStart + 19)
@@ -584,14 +613,15 @@ export default function AdminBookStudioTab() {
       setShowNewBookDrawer(false)
       setNewTitle('')
       setNewAuthor('')
-      setNewLicense('')
+      setNewLicense('Public Domain')
       setNewRightsNote('')
       setNewPageOffset(0)
       setFeedback({ ok: true, msg: `"${created.title}" তৈরি হয়েছে। এবার PDF আপলোড করুন।` })
     } catch (err) {
       setFeedback({
         ok: false,
-        msg: err instanceof Error ? err.message : 'নতুন বই তৈরি করা যায়নি।',
+        msg: 'নতুন বই তৈরি করা যায়নি।',
+        detail: toErrorDetail(err),
       })
     } finally {
       setCreatingBook(false)
@@ -660,7 +690,8 @@ export default function AdminBookStudioTab() {
     } catch (err) {
       setFeedback({
         ok: false,
-        msg: err instanceof Error ? err.message : 'PDF আপলোড ব্যর্থ হয়েছে।',
+        msg: 'PDF আপলোড ব্যর্থ হয়েছে।',
+        detail: toErrorDetail(err),
       })
     } finally {
       setUploadingPdf(false)
@@ -720,7 +751,8 @@ export default function AdminBookStudioTab() {
     } catch (err) {
       setFeedback({
         ok: false,
-        msg: err instanceof Error ? err.message : 'রেঞ্জ সেভ করা যায়নি।',
+        msg: 'রেঞ্জ সেভ করা যায়নি।',
+        detail: toErrorDetail(err),
       })
     } finally {
       setSavingRange(false)
@@ -799,6 +831,120 @@ export default function AdminBookStudioTab() {
       setFeedback({
         ok: false,
         msg: err instanceof Error ? err.message : 'OCR রান ব্যর্থ হয়েছে।',
+      })
+    } finally {
+      setRunningOcr(false)
+      setOcrProgressLabel(null)
+    }
+  }
+
+  const handleRunLocalParse = async () => {
+    if (!selectedBook || !pdfDoc || normalizedRange.count <= 0) return
+    abortOcrRef.current = false
+    setRunningOcr(true)
+    setScannedPageCount(0)
+    setFeedback(null)
+
+    const batches: number[][] = []
+    for (let p = normalizedRange.from; p <= normalizedRange.to; p += LOCAL_PARSE_BATCH_SIZE) {
+      const end = Math.min(p + LOCAL_PARSE_BATCH_SIZE - 1, normalizedRange.to)
+      const pagesInBatch: number[] = []
+      for (let k = p; k <= end; k++) pagesInBatch.push(k)
+      batches.push(pagesInBatch)
+    }
+
+    setOcrCompletedChunks(0)
+    setOcrTotalChunks(batches.length)
+
+    try {
+      const nowInit = new Date().toISOString()
+      const { data: updatedBook, error: bookUpdErr } = await supabase
+        .from('books')
+        .update({
+          status: 'parsing',
+          start_page: normalizedRange.from,
+          end_page: normalizedRange.to,
+          updated_at: nowInit,
+        })
+        .eq('id', selectedBook.id)
+        .select('*')
+        .single()
+
+      if (bookUpdErr) throw bookUpdErr
+      if (updatedBook) {
+        setBooks((prev) =>
+          prev.map((b) => (b.id === selectedBook.id ? (updatedBook as BookRecord) : b)),
+        )
+      }
+
+      setOcrProgressLabel('ফন্ট সাইজ ও লেআউট বিশ্লেষণ হচ্ছে...')
+      const bodyFontSizeHint = await estimateBodyFontSize(
+        pdfDoc,
+        normalizedRange.from,
+        normalizedRange.to,
+      )
+
+      let lowTextPages = 0
+      for (let i = 0; i < batches.length; i++) {
+        if (abortOcrRef.current) {
+          setOcrProgressLabel('লোকাল পার্সিং থামানো হয়েছে।')
+          break
+        }
+
+        const batch = batches[i]
+        setOcrProgressLabel(
+          `Local Parse ${i + 1}/${batches.length}: পৃষ্ঠা ${batch[0]}–${batch[batch.length - 1]}...`,
+        )
+
+        const parsedRows: Array<{
+          book_id: string
+          page: number
+          status: 'done'
+          ocr: Record<string, unknown>
+          error: null
+          updated_at: string
+        }> = []
+
+        const batchNow = new Date().toISOString()
+        for (const pNum of batch) {
+          const { ocr, charCount } = await parsePdfPageLocally(
+            pdfDoc,
+            pNum,
+            bodyFontSizeHint,
+          )
+          if (charCount < 25) lowTextPages += 1
+          parsedRows.push({
+            book_id: selectedBook.id,
+            page: pNum,
+            status: 'done',
+            ocr,
+            error: null,
+            updated_at: batchNow,
+          })
+        }
+
+        const { error: upsertErr } = await supabase
+          .from('book_pages')
+          .upsert(parsedRows, { onConflict: 'book_id,page' })
+
+        if (upsertErr) throw upsertErr
+
+        setOcrCompletedChunks(i + 1)
+        await fetchBookPagesStatus(selectedBook.id)
+      }
+
+      setScannedPageCount(lowTextPages)
+      if (!abortOcrRef.current) {
+        setFeedback({
+          ok: true,
+          msg: `ফ্রি লোকাল পার্সিং সম্পন্ন (${normalizedRange.count} পৃষ্ঠা, ৳0)! এবার নিচে "Build / Rebuild Draft Chapters" চাপুন।`,
+        })
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        msg: 'লোকাল PDF পার্সিং সেভ করতে সমস্যা হয়েছে।',
+        detail: toErrorDetail(err),
       })
     } finally {
       setRunningOcr(false)
@@ -974,7 +1120,8 @@ export default function AdminBookStudioTab() {
     } catch (err) {
       setFeedback({
         ok: false,
-        msg: err instanceof Error ? err.message : 'চ্যাপ্টার ড্রাফট তৈরি ব্যর্থ হয়েছে।',
+        msg: 'চ্যাপ্টার ড্রাফট তৈরি ব্যর্থ হয়েছে।',
+        detail: toErrorDetail(err),
       })
     } finally {
       setBuildingChapters(false)
@@ -1280,13 +1427,18 @@ export default function AdminBookStudioTab() {
                 placeholder="License (e.g. Public Domain / CC-BY)"
                 className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
               />
-              <input
-                type="number"
-                value={newPageOffset}
-                onChange={(e) => setNewPageOffset(Number.parseInt(e.target.value || '0', 10) || 0)}
-                placeholder="Page Offset (default 0)"
-                className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink tabular-nums focus:outline-none focus:border-brand"
-              />
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold text-ink-3 block">
+                  Page Offset (সাধারণত 0)
+                </label>
+                <input
+                  type="number"
+                  value={newPageOffset}
+                  onChange={(e) => setNewPageOffset(Number.parseInt(e.target.value || '0', 10) || 0)}
+                  placeholder="0"
+                  className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink tabular-nums focus:outline-none focus:border-brand"
+                />
+              </div>
             </div>
             <input
               type="text"
@@ -1429,18 +1581,25 @@ export default function AdminBookStudioTab() {
       {/* Feedback Banner */}
       {feedback && (
         <div
-          className={`p-3.5 rounded-card border text-xs font-semibold flex items-center gap-2 ${
+          className={`p-3.5 rounded-card border text-xs font-semibold flex items-start gap-2 ${
             feedback.ok
               ? 'bg-brand-50 border-brand/25 text-brand'
               : 'bg-terra-soft border-terra/25 text-terra'
           }`}
         >
           {feedback.ok ? (
-            <CheckCircle2 size={16} className="shrink-0" />
+            <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
           ) : (
-            <AlertCircle size={16} className="shrink-0" />
+            <AlertCircle size={16} className="shrink-0 mt-0.5" />
           )}
-          <span>{feedback.msg}</span>
+          <div className="min-w-0 flex-1">
+            <span>{feedback.msg}</span>
+            {feedback.detail && (
+              <code className="block text-[11px] font-mono opacity-80 mt-1 break-all font-normal">
+                {feedback.detail}
+              </code>
+            )}
+          </div>
         </div>
       )}
 
@@ -1608,13 +1767,21 @@ export default function AdminBookStudioTab() {
                   </div>
                 )}
 
-                <div className="p-3.5 rounded-xl bg-brand-50 border border-brand/20 flex flex-wrap items-center justify-between gap-2.5">
-                  <p className="text-xs font-semibold text-brand tabular-nums">
-                    Selected: Page {normalizedRange.from} – {normalizedRange.to} (
-                    {normalizedRange.count} pages) · Est. OCR cost: ~$
-                    {(normalizedRange.count * OCR_COST_PER_PAGE_USD).toFixed(2)}
-                  </p>
-                  <div className="flex items-center gap-2">
+                <div className="p-3.5 rounded-xl bg-brand-50 border border-brand/20 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-brand tabular-nums">
+                        Selected: Page {normalizedRange.from} – {normalizedRange.to} (
+                        {normalizedRange.count} pages) · Local Parse: ফ্রি (৳0)
+                      </p>
+                      <p className="text-[11px] text-ink-3 tabular-nums mt-0.5">
+                        স্ক্যান করা ছবির PDF-এর জন্য Mistral OCR (~$
+                        {(normalizedRange.count * OCR_COST_PER_PAGE_USD).toFixed(2)}) ব্যবহার করতে পারেন।
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={handleSaveRange}
@@ -1625,16 +1792,25 @@ export default function AdminBookStudioTab() {
                     </button>
                     <button
                       type="button"
-                      onClick={handleRunRangeOcr}
-                      disabled={runningOcr || !selectedBook.source_path}
-                      className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 press disabled:opacity-50"
+                      onClick={handleRunLocalParse}
+                      disabled={runningOcr || !pdfDoc || normalizedRange.count <= 0}
+                      className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-e1 press disabled:opacity-50"
                     >
                       {runningOcr ? (
                         <Loader2 size={14} className="animate-spin" />
                       ) : (
-                        <Play size={14} />
+                        <Zap size={14} />
                       )}
-                      <span>Run OCR</span>
+                      <span>ফ্রি লোকাল পার্স করুন (৳0)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleRunRangeOcr}
+                      disabled={runningOcr || !selectedBook.source_path}
+                      className="px-3.5 py-2 rounded-full bg-surface border border-ink/20 text-ink text-xs font-semibold inline-flex items-center gap-1.5 hover:border-brand/40 press disabled:opacity-50"
+                    >
+                      <Play size={13} />
+                      <span>Mistral OCR (Scanned PDF)</span>
                     </button>
                   </div>
                 </div>
@@ -1719,6 +1895,15 @@ export default function AdminBookStudioTab() {
                 <span className="text-base font-bold text-ink">{ocrCounts.pending}</span>
               </div>
             </div>
+
+            {scannedPageCount > 0 && (
+              <div className="p-3 rounded-xl bg-gold-soft border border-gold/30 flex items-start gap-2 text-xs font-semibold text-gold-ink">
+                <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+                <span>
+                  {scannedPageCount}টি পেজে সিলেক্টেবল টেক্সট পাওয়া যায়নি (সম্ভবত স্ক্যান করা ছবি) — ওগুলোর জন্য Mistral OCR বা Draw-Crop ব্যবহার করুন।
+                </span>
+              </div>
+            )}
 
             {errorPagesList.length > 0 && (
               <div className="p-3 rounded-xl bg-terra-soft border border-terra/20 space-y-1 text-xs text-terra">
