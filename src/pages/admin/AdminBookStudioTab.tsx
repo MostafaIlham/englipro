@@ -5,7 +5,7 @@ import {
   useRef,
   useCallback,
   type ChangeEvent,
-  type MouseEvent,
+  type DragEvent,
 } from 'react'
 import { Link } from 'react-router-dom'
 import * as pdfjsLib from 'pdfjs-dist'
@@ -17,32 +17,31 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Play,
-  RotateCcw,
-  Layers,
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
-  FileText,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  BookOpen,
+  Trash2,
   Sparkles,
   Image as ImageIcon,
   EyeOff,
-  Square,
-  ExternalLink,
-  BookOpen,
-  ShieldCheck,
-  AlertTriangle,
-  Zap,
+  FileText,
+  SlidersHorizontal,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
-import { countWordsInBlocks } from '../../lib/bookBlockCompiler'
 import {
-  applyCroppedFigureToBlocks,
-  uploadAndRecordFigureAsset,
-} from '../../lib/bookFigureAssets'
+  compileDraftBlocksForPublish,
+  countWordsInBlocks,
+} from '../../lib/bookBlockCompiler'
+import { computeBoxOverlapRatio } from '../../lib/bookFigureAssets'
 import {
   estimateBodyFontSize,
   parsePdfPageLocally,
+  type LocalParsedBlock,
 } from '../../lib/localPdfPageParser'
 import {
   buildDraftChaptersFromPages,
@@ -55,17 +54,14 @@ import type {
   BookChapterRecord,
   BookLevel,
   BookPageRecord,
-  BookPageStatus,
   BookRecord,
   DraftContentBlock,
 } from '../../types/bookBlocks'
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl
 
-const THUMBS_PER_PAGE = 24
-const LOCAL_PARSE_BATCH_SIZE = 10
-const OCR_CHUNK_SIZE = 20
-const OCR_COST_PER_PAGE_USD = 0.004
+const THUMBS_PER_PAGE = 18
+const LOCAL_PARSE_BATCH_SIZE = 8
 
 function toErrorDetail(err: unknown): string {
   if (err instanceof Error && err.message) return err.message
@@ -76,10 +72,36 @@ function toErrorDetail(err: unknown): string {
   return String(err)
 }
 
-type BookPageStatusRow = Pick<
-  BookPageRecord,
-  'book_id' | 'page' | 'status' | 'error' | 'updated_at'
->
+function cleanBookTitleFromFilename(fileName: string): string {
+  const withoutExt = fileName.replace(/\.pdf$/i, '')
+  const spaced = withoutExt.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!spaced) return 'Untitled Book'
+  return spaced.replace(/\b([a-z])/g, (_, c: string) => c.toUpperCase())
+}
+
+function parseChapterHintsText(raw: string): ChapterHint[] {
+  const hints: ChapterHint[] = []
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const pipeMatch = trimmed.match(/^(.+?)\s*[|:]\s*(\d+)$/)
+    if (pipeMatch) {
+      const startPage = Number(pipeMatch[2])
+      if (Number.isFinite(startPage) && startPage >= 1) {
+        hints.push({ title: pipeMatch[1].trim(), startPage: Math.trunc(startPage) })
+      }
+      continue
+    }
+    const numFirst = trimmed.match(/^(\d+)\s*[|:–-]\s*(.+)$/)
+    if (numFirst) {
+      const startPage = Number(numFirst[1])
+      if (Number.isFinite(startPage) && startPage >= 1) {
+        hints.push({ title: numFirst[2].trim(), startPage: Math.trunc(startPage) })
+      }
+    }
+  }
+  return hints.sort((a, b) => a.startPage - b.startPage)
+}
 
 interface StudioChapterEntry {
   chapter: BookChapterRecord
@@ -87,7 +109,6 @@ interface StudioChapterEntry {
   visibleCount: number
   quarantinedCount: number
   figureCount: number
-  uncroppedFigureCount: number
 }
 
 interface ExistingChapterJoin {
@@ -104,236 +125,138 @@ interface ExistingChapterJoin {
   draft: { blocks: DraftContentBlock[] } | Array<{ blocks: DraftContentBlock[] }> | null
 }
 
+interface PendingAssetInsert {
+  page: number
+  storagePath: string
+  width: number
+  height: number
+  bbox: [number, number, number, number]
+}
+
 function summarizeBlocks(blocks: DraftContentBlock[]): {
   visibleCount: number
   quarantinedCount: number
   figureCount: number
-  uncroppedFigureCount: number
 } {
   let visibleCount = 0
   let quarantinedCount = 0
   let figureCount = 0
-  let uncroppedFigureCount = 0
   for (const b of blocks) {
     if (b.hidden) {
       quarantinedCount += 1
     } else {
       visibleCount += 1
-      if (b.type === 'figure') {
-        figureCount += 1
-        if (!b.imageUrl) uncroppedFigureCount += 1
-      }
+      if (b.type === 'figure') figureCount += 1
     }
   }
-  return { visibleCount, quarantinedCount, figureCount, uncroppedFigureCount }
+  return { visibleCount, quarantinedCount, figureCount }
 }
 
-function buildStudioEntry(
-  chapter: BookChapterRecord,
-  draftBlocks: DraftContentBlock[],
-): StudioChapterEntry {
-  return {
-    chapter,
-    draftBlocks,
-    ...summarizeBlocks(draftBlocks),
-  }
-}
-
-function parseChapterHints(raw: string): ChapterHint[] {
-  const hints: ChapterHint[] = []
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed) continue
-    const match = trimmed.match(/^(\d+)\s*[:\-–|]\s*(.+)$/)
-    if (!match) continue
-    const startPage = Number.parseInt(match[1], 10)
-    const title = match[2].trim()
-    if (Number.isFinite(startPage) && startPage >= 1 && title) {
-      hints.push({ startPage, title })
+function quarantineOverlappingDiagramText(
+  blocks: DraftContentBlock[],
+): DraftContentBlock[] {
+  const figuresByPage = new Map<number, Array<[number, number, number, number]>>()
+  for (const b of blocks) {
+    if (b.type === 'figure' && !b.hidden && b.imageUrl && b.src) {
+      const list = figuresByPage.get(b.src.page) ?? []
+      list.push(b.src.bbox)
+      figuresByPage.set(b.src.page, list)
     }
   }
-  return hints
-}
+  if (figuresByPage.size === 0) return blocks
 
-function groupErrorSpans(
-  errorPages: number[],
-  maxChunk = OCR_CHUNK_SIZE,
-): Array<{ from: number; to: number }> {
-  const sorted = Array.from(new Set(errorPages)).sort((a, b) => a - b)
-  const spans: Array<{ from: number; to: number }> = []
-  for (const p of sorted) {
-    const prev = spans[spans.length - 1]
-    if (prev && p === prev.to + 1 && prev.to - prev.from + 1 < maxChunk) {
-      prev.to = p
-    } else {
-      spans.push({ from: p, to: p })
+  return blocks.map((b) => {
+    if (b.type === 'figure' || b.hidden || !b.src) return b
+    const pageFigs = figuresByPage.get(b.src.page)
+    if (!pageFigs) return b
+    const overlaps = pageFigs.some(
+      (figBbox) => computeBoxOverlapRatio(b.src!.bbox, figBbox) >= 0.6,
+    )
+    if (!overlaps) return b
+    return {
+      ...b,
+      hidden: true,
+      hiddenReason: 'diagram-label',
     }
-  }
-  return spans
+  })
 }
 
-async function extractInvokeError(data: unknown, error: unknown): Promise<string> {
-  if (data && typeof data === 'object' && 'error' in data) {
-    const val = (data as { error?: unknown }).error
-    if (typeof val === 'string' && val.trim()) return val
-  }
-  if (error && typeof error === 'object' && 'context' in error) {
-    const ctx = (error as { context?: unknown }).context
-    if (ctx instanceof Response) {
-      try {
-        const json = (await ctx.clone().json()) as { error?: unknown }
-        if (typeof json?.error === 'string' && json.error.trim()) {
-          return json.error
-        }
-      } catch {
-        // Ignore JSON parse errors on fallback response body
-      }
-    }
-  }
-  if (error instanceof Error) return error.message
-  return 'OCR invocation failed'
-}
-
-function BookStatusBadge({ status }: { status: BookRecord['status'] }) {
-  const map: Record<BookRecord['status'], { label: string; cls: string }> = {
-    draft: { label: 'Draft', cls: 'bg-surface-2 text-ink-2 border-ink/10' },
-    parsing: { label: 'Parsing OCR', cls: 'bg-gold-soft text-gold-ink border-gold/25' },
-    review: { label: 'Ready for Review', cls: 'bg-brand-50 text-brand border-brand/20' },
-    published: { label: 'Published', cls: 'bg-leaf-soft text-brand-900 border-brand/25' },
-  }
-  const meta = map[status]
-  return (
-    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${meta.cls}`}>
-      {meta.label}
-    </span>
-  )
-}
-
-interface PdfPageThumbProps {
-  pdfDoc: PDFDocumentProxy
-  pageNumber: number
-  isSelected: boolean
-  isStart: boolean
-  isEnd: boolean
-  pageStatus?: BookPageStatus
-  onPick: (pageNumber: number, shiftKey: boolean) => void
-}
-
-function PdfPageThumb({
+function PdfPageThumbnail({
   pdfDoc,
   pageNumber,
-  isSelected,
   isStart,
   isEnd,
-  pageStatus,
-  onPick,
-}: PdfPageThumbProps) {
-  const containerRef = useRef<HTMLButtonElement | null>(null)
+  inRange,
+  onSelect,
+}: {
+  pdfDoc: PDFDocumentProxy
+  pageNumber: number
+  isStart: boolean
+  isEnd: boolean
+  inRange: boolean
+  onSelect: (page: number) => void
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [rendered, setRendered] = useState(false)
-  const [shouldRender, setShouldRender] = useState(false)
 
   useEffect(() => {
-    const el = containerRef.current
-    if (!el) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldRender(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '140px' },
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    if (!shouldRender) return
     let cancelled = false
-
-    async function drawThumbnail() {
+    const renderThumb = async () => {
       try {
         const page = await pdfDoc.getPage(pageNumber)
         if (cancelled) return
+        const viewport = page.getViewport({ scale: 0.3 })
         const canvas = canvasRef.current
         if (!canvas) return
-        const viewport = page.getViewport({ scale: 0.3 })
         canvas.width = Math.max(1, Math.floor(viewport.width))
         canvas.height = Math.max(1, Math.floor(viewport.height))
         await page.render({ canvas, viewport }).promise
-        if (!cancelled) {
-          setRendered(true)
-        }
+        if (!cancelled) setRendered(true)
       } catch {
-        // Ignore transient cancellation/cleanup errors during pagination switches
+        // Ignore transient thumbnail render error
       }
     }
-
-    drawThumbnail()
+    void renderThumb()
     return () => {
       cancelled = true
     }
-  }, [pdfDoc, pageNumber, shouldRender])
-
-  const handleClick = (e: MouseEvent<HTMLButtonElement>) => {
-    onPick(pageNumber, e.shiftKey)
-  }
+  }, [pdfDoc, pageNumber])
 
   return (
     <button
-      ref={containerRef}
       type="button"
-      onClick={handleClick}
-      className={`group relative rounded-xl p-1.5 border text-left transition-all press bg-surface ${
+      onClick={() => onSelect(pageNumber)}
+      className={`group relative rounded-xl border p-1.5 text-left transition-all press ${
         isStart || isEnd
-          ? 'border-brand ring-2 ring-brand/40 bg-brand-50/40'
-          : isSelected
-            ? 'border-brand/50 bg-brand-50/25'
-            : 'border-ink/10 hover:border-brand/40'
+          ? 'border-brand bg-brand-50 ring-2 ring-brand/30'
+          : inRange
+            ? 'border-brand/35 bg-brand-50/40'
+            : 'border-ink/10 bg-surface opacity-70 hover:opacity-100'
       }`}
     >
-      <div className="aspect-[3/4] w-full rounded-lg overflow-hidden bg-surface-2/60 flex items-center justify-center relative">
+      <div className="relative aspect-[3/4] w-full overflow-hidden rounded-lg bg-paper border border-ink/10 flex items-center justify-center">
         <canvas
           ref={canvasRef}
-          className={`max-w-full max-h-full object-contain transition-opacity ${
-            rendered ? 'opacity-100' : 'opacity-0'
-          }`}
+          className={`w-full h-full object-contain ${rendered ? 'opacity-100' : 'opacity-0'}`}
         />
-        {!rendered && (
-          <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-ink-3 tabular-nums">
-            {pageNumber}
-          </span>
-        )}
+        {!rendered && <Loader2 size={14} className="animate-spin text-ink-3" />}
         {isStart && (
-          <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-brand text-white text-[9px] font-bold">
+          <span className="absolute top-1 left-1 rounded-md bg-brand px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
             START
           </span>
         )}
         {isEnd && (
-          <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-gold text-white text-[9px] font-bold">
+          <span className="absolute top-1 right-1 rounded-md bg-emerald-700 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
             END
           </span>
         )}
-        {pageStatus && (
-          <span
-            className={`absolute bottom-1 right-1 w-2.5 h-2.5 rounded-full border border-white ${
-              pageStatus === 'done'
-                ? 'bg-brand'
-                : pageStatus === 'error'
-                  ? 'bg-terra'
-                  : pageStatus === 'processing'
-                    ? 'bg-gold animate-pulse'
-                    : 'bg-ink-3/40'
-            }`}
-            title={`OCR: ${pageStatus}`}
-          />
+      </div>
+      <div className="mt-1 flex items-center justify-between text-[11px] font-semibold text-ink-2">
+        <span>পৃ. {pageNumber}</span>
+        {inRange && !isStart && !isEnd && (
+          <span className="h-1.5 w-1.5 rounded-full bg-brand" />
         )}
       </div>
-      <p className="mt-1 text-center text-[11px] font-semibold text-ink tabular-nums">
-        p.{pageNumber}
-      </p>
     </button>
   )
 }
@@ -341,998 +264,691 @@ function PdfPageThumb({
 export default function AdminBookStudioTab() {
   const { user } = useAuth()
 
+  // Existing books library
   const [books, setBooks] = useState<BookRecord[]>([])
+  const [chapterCountByBook, setChapterCountByBook] = useState<Record<string, number>>({})
   const [loadingBooks, setLoadingBooks] = useState(true)
-  const [selectedBookId, setSelectedBookId] = useState<string | null>(null)
+  const [showBooksList, setShowBooksList] = useState(false)
+  const [deletingBookId, setDeletingBookId] = useState<string | null>(null)
+
+  // Active book & step state ('upload' = Step 1, 'processing' = Step 2, 'review' = Step 3)
+  const [step, setStep] = useState<'upload' | 'processing' | 'review'>('upload')
+  const [activeBook, setActiveBook] = useState<BookRecord | null>(null)
+  const [chapters, setChapters] = useState<StudioChapterEntry[]>([])
   const [reviewingChapterId, setReviewingChapterId] = useState<string | null>(null)
 
-  // New Book Drawer state
-  const [showNewBookDrawer, setShowNewBookDrawer] = useState(false)
-  const [creatingBook, setCreatingBook] = useState(false)
-  const [newTitle, setNewTitle] = useState('')
-  const [newAuthor, setNewAuthor] = useState('')
-  const [newCategory, setNewCategory] = useState<BookCategory>('nonfiction')
-  const [newLevel, setNewLevel] = useState<BookLevel>('bcs')
-  const [newLicense, setNewLicense] = useState('Public Domain')
-  const [newRightsNote, setNewRightsNote] = useState('')
-  const [newPageOffset, setNewPageOffset] = useState(0)
-
-  // Step 1: PDF upload & thumbnail state
+  // Step 1 form + local PDF state
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [isDraggingFile, setIsDraggingFile] = useState(false)
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null)
-  const pdfDocRef = useRef<PDFDocumentProxy | null>(null)
-  const loadedPdfBookIdRef = useRef<string | null>(null)
   const [loadingPdf, setLoadingPdf] = useState(false)
-  const [uploadingPdf, setUploadingPdf] = useState(false)
-  const [thumbBatchIdx, setThumbBatchIdx] = useState(0)
+  const [totalPdfPages, setTotalPdfPages] = useState(0)
+  const [title, setTitle] = useState('')
+  const [author, setAuthor] = useState('')
+  const [category, setCategory] = useState<BookCategory>('story')
+  const [level, setLevel] = useState<BookLevel>('easy')
+  const [startPage, setStartPage] = useState(1)
+  const [endPage, setEndPage] = useState(1)
   const [pickTarget, setPickTarget] = useState<'start' | 'end'>('start')
-  const [rangeStart, setRangeStart] = useState<number>(1)
-  const [rangeEnd, setRangeEnd] = useState<number>(1)
-  const [savingRange, setSavingRange] = useState(false)
+  const [thumbGridPage, setThumbGridPage] = useState(0)
+  const [showChapterHints, setShowChapterHints] = useState(false)
+  const [chapterHintsRaw, setChapterHintsRaw] = useState('')
 
-  // Step 2: OCR / Local parser runner & live book_pages state
-  const [pageRows, setPageRows] = useState<BookPageStatusRow[]>([])
-  const [runningOcr, setRunningOcr] = useState(false)
-  const [ocrProgressLabel, setOcrProgressLabel] = useState<string | null>(null)
-  const [ocrCompletedChunks, setOcrCompletedChunks] = useState(0)
-  const [ocrTotalChunks, setOcrTotalChunks] = useState(0)
-  const [scannedPageCount, setScannedPageCount] = useState(0)
-  const abortOcrRef = useRef(false)
+  // Step 2 progress state
+  const [progressLabel, setProgressLabel] = useState('')
+  const [progressPct, setProgressPct] = useState(0)
+  const [lowTextPageCount, setLowTextPageCount] = useState(0)
 
-  // Step 3 & Step 4: Draft chapter builder, batch figure cropper & book visibility
-  const [chapterHintsText, setChapterHintsText] = useState('')
-  const [buildingChapters, setBuildingChapters] = useState(false)
-  const [studioChapters, setStudioChapters] = useState<StudioChapterEntry[]>([])
-  const [autoCroppingAll, setAutoCroppingAll] = useState(false)
-  const [togglingBookLive, setTogglingBookLive] = useState(false)
+  // Step 3 publish state
+  const [publishingAll, setPublishingAll] = useState(false)
+  const [justPublishedBookId, setJustPublishedBookId] = useState<string | null>(null)
 
-  // Status banner
-  const [feedback, setFeedback] = useState<{
-    ok: boolean
-    msg: string
+  // Shared error / feedback banner
+  const [errorBanner, setErrorBanner] = useState<{
+    message: string
     detail?: string
   } | null>(null)
 
-  const selectedBook = useMemo(
-    () => books.find((b) => b.id === selectedBookId) ?? null,
-    [books, selectedBookId],
-  )
-  const selectedSourcePath = selectedBook?.source_path ?? null
-  const booksRef = useRef<BookRecord[]>([])
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
 
-  useEffect(() => {
-    booksRef.current = books
-  }, [books])
+  const fetchBooksList = useCallback(async () => {
+    const [booksRes, chapsRes] = await Promise.all([
+      supabase
+        .from('books')
+        .select('*')
+        .order('updated_at', { ascending: false }),
+      supabase.from('book_chapters').select('book_id'),
+    ])
+    setLoadingBooks(false)
 
-  const replacePdfDoc = useCallback((nextDoc: PDFDocumentProxy | null) => {
-    if (pdfDocRef.current && pdfDocRef.current !== nextDoc) {
-      Promise.resolve(pdfDocRef.current.cleanup()).catch(() => {})
+    if (booksRes.error) {
+      setErrorBanner({
+        message: 'বইয়ের তালিকা লোড করা যায়নি।',
+        detail: booksRes.error.message,
+      })
+      return
     }
-    pdfDocRef.current = nextDoc
-    setPdfDoc(nextDoc)
+
+    const list = (booksRes.data ?? []) as BookRecord[]
+    setBooks(list)
+
+    const counts: Record<string, number> = {}
+    for (const row of (chapsRes.data ?? []) as Array<{ book_id: string }>) {
+      counts[row.book_id] = (counts[row.book_id] ?? 0) + 1
+    }
+    setChapterCountByBook(counts)
   }, [])
 
   useEffect(() => {
-    return () => {
-      if (pdfDocRef.current) {
-        Promise.resolve(pdfDocRef.current.cleanup()).catch(() => {})
-      }
-      pdfDocRef.current = null
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    async function initBooks() {
-      try {
-        const { data, error } = await supabase
+    let active = true
+    void (async () => {
+      const [booksRes, chapsRes] = await Promise.all([
+        supabase
           .from('books')
           .select('*')
-          .order('updated_at', { ascending: false })
-
-        if (error) throw error
-        if (cancelled) return
-        const list = (data as BookRecord[] | null) ?? []
-        setBooks(list)
-        setSelectedBookId((prev) =>
-          prev && list.some((b) => b.id === prev) ? prev : list[0]?.id ?? null,
-        )
-      } catch (err) {
-        console.error('Error loading books:', err)
-        if (!cancelled) {
-          setFeedback({
-            ok: false,
-            msg: 'বইয়ের তালিকা লোড করা যায়নি।',
-            detail: toErrorDetail(err),
-          })
-        }
-      } finally {
-        if (!cancelled) setLoadingBooks(false)
+          .order('updated_at', { ascending: false }),
+        supabase.from('book_chapters').select('book_id'),
+      ])
+      if (!active) return
+      setLoadingBooks(false)
+      if (booksRes.error) {
+        setErrorBanner({
+          message: 'বইয়ের তালিকা লোড করা যায়নি।',
+          detail: booksRes.error.message,
+        })
+        return
       }
-    }
-    initBooks()
+      setBooks((booksRes.data ?? []) as BookRecord[])
+      const counts: Record<string, number> = {}
+      for (const row of (chapsRes.data ?? []) as Array<{ book_id: string }>) {
+        counts[row.book_id] = (counts[row.book_id] ?? 0) + 1
+      }
+      setChapterCountByBook(counts)
+    })()
     return () => {
-      cancelled = true
+      active = false
     }
   }, [])
 
-  const fetchBookPagesStatus = useCallback(async (bookId: string) => {
-    const { data, error } = await supabase
-      .from('book_pages')
-      .select('book_id, page, status, error, updated_at')
-      .eq('book_id', bookId)
-      .order('page', { ascending: true })
-
-    if (!error && data) {
-      setPageRows(data as BookPageStatusRow[])
+  const loadPdfFromSignedUrl = useCallback(async (sourcePath: string) => {
+    setLoadingPdf(true)
+    try {
+      const { data, error } = await supabase.storage
+        .from('book-sources')
+        .createSignedUrl(sourcePath, 3600)
+      if (error || !data?.signedUrl) {
+        throw error ?? new Error('Signed URL তৈরি করা যায়নি')
+      }
+      const loadingTask = pdfjsLib.getDocument({ url: data.signedUrl })
+      const doc = await loadingTask.promise
+      setPdfDoc(doc)
+      setTotalPdfPages(doc.numPages)
+      return doc
+    } catch (err) {
+      setErrorBanner({
+        message: 'রিভিউয়ের জন্য PDF লোড করা যায়নি।',
+        detail: toErrorDetail(err),
+      })
+      return null
+    } finally {
+      setLoadingPdf(false)
     }
   }, [])
 
-  const fetchExistingChapterEntries = useCallback(async (bookId: string) => {
+  const loadBookChapters = useCallback(async (bookId: string) => {
     const { data, error } = await supabase
       .from('book_chapters')
       .select(
-        'id, book_id, idx, title, start_page, end_page, word_count, published_at, published_blocks, created_at, draft:book_chapter_drafts(blocks)',
+        'id, book_id, idx, title, start_page, end_page, published_blocks, word_count, published_at, created_at, draft:book_chapter_drafts(blocks)',
       )
       .eq('book_id', bookId)
       .order('idx', { ascending: true })
 
-    if (error || !data) {
-      setStudioChapters([])
+    if (error) {
+      setErrorBanner({
+        message: 'অধ্যায়ের তালিকা লোড করা যায়নি।',
+        detail: error.message,
+      })
       return
     }
 
-    const mapped: StudioChapterEntry[] = (data as ExistingChapterJoin[]).map((row) => {
-      const draftObj = Array.isArray(row.draft) ? row.draft[0] : row.draft
-      const blocks = Array.isArray(draftObj?.blocks) ? draftObj.blocks : []
-      const chapterRecord: BookChapterRecord = {
-        id: row.id,
-        book_id: row.book_id,
-        idx: row.idx,
-        title: row.title,
-        start_page: row.start_page,
-        end_page: row.end_page,
-        published_blocks: row.published_blocks,
-        word_count: row.word_count,
-        published_at: row.published_at,
-        created_at: row.created_at,
+    const rows = (data ?? []) as ExistingChapterJoin[]
+    const entries: StudioChapterEntry[] = rows.map((row) => {
+      const rawDraft = Array.isArray(row.draft) ? row.draft[0] : row.draft
+      const draftBlocks = rawDraft?.blocks ?? []
+      const summary = summarizeBlocks(draftBlocks)
+      return {
+        chapter: {
+          id: row.id,
+          book_id: row.book_id,
+          idx: row.idx,
+          title: row.title,
+          start_page: row.start_page,
+          end_page: row.end_page,
+          published_blocks: row.published_blocks,
+          word_count: row.word_count,
+          published_at: row.published_at,
+          created_at: row.created_at,
+        },
+        draftBlocks,
+        ...summary,
       }
-      return buildStudioEntry(chapterRecord, blocks)
     })
-    setStudioChapters(mapped)
+    setChapters(entries)
   }, [])
 
-  // Sync range & book sub-data whenever selectedBookId or source_path changes
-  useEffect(() => {
-    if (!selectedBookId) return
-    const targetBookId = selectedBookId
-    let cancelled = false
-
-    async function loadSelectedBookDetails() {
-      const targetBook = booksRef.current.find((b) => b.id === targetBookId)
-      setReviewingChapterId(null)
-      setThumbBatchIdx(0)
-      setPickTarget('start')
-      setScannedPageCount(0)
-      const maxP = Math.max(1, targetBook?.page_count ?? 1)
-      const initStart = targetBook?.start_page ?? 1
-      const initEnd = targetBook?.end_page ?? Math.min(maxP, initStart + 19)
-      setRangeStart(initStart)
-      setRangeEnd(Math.max(initStart, Math.min(maxP, initEnd)))
-
-      await Promise.all([
-        fetchBookPagesStatus(targetBookId),
-        fetchExistingChapterEntries(targetBookId),
-      ])
-
-      if (cancelled) return
-
-      if (!selectedSourcePath) {
-        loadedPdfBookIdRef.current = null
-        replacePdfDoc(null)
-        return
-      }
-
-      if (loadedPdfBookIdRef.current === targetBookId && pdfDocRef.current) {
-        return
-      }
-
-      setLoadingPdf(true)
-      try {
-        const { data: signedData, error: signedErr } = await supabase.storage
-          .from('book-sources')
-          .createSignedUrl(selectedSourcePath, 3600)
-
-        if (signedErr || !signedData?.signedUrl) {
-          throw new Error(signedErr?.message || 'Signed URL তৈরি করা যায়নি')
-        }
-
-        const doc = await pdfjsLib.getDocument({ url: signedData.signedUrl }).promise
-        if (cancelled) {
-          Promise.resolve(doc.cleanup()).catch(() => {})
-          return
-        }
-        loadedPdfBookIdRef.current = targetBookId
-        replacePdfDoc(doc)
-        const docMax = doc.numPages
-        setRangeEnd((prev) =>
-          targetBook?.end_page
-            ? Math.min(docMax, targetBook.end_page)
-            : Math.min(docMax, Math.max(prev, 1)),
-        )
-      } catch (err) {
-        if (!cancelled) {
-          loadedPdfBookIdRef.current = null
-          replacePdfDoc(null)
-          console.error('PDF preview load error:', err)
-        }
-      } finally {
-        if (!cancelled) setLoadingPdf(false)
-      }
+  const handleOpenExistingBook = async (book: BookRecord) => {
+    setErrorBanner(null)
+    setJustPublishedBookId(book.status === 'published' ? book.id : null)
+    setActiveBook(book)
+    setReviewingChapterId(null)
+    setShowBooksList(false)
+    setStep('review')
+    await loadBookChapters(book.id)
+    if (book.source_path) {
+      void loadPdfFromSignedUrl(book.source_path)
     }
+  }
 
-    loadSelectedBookDetails()
-    return () => {
-      cancelled = true
+  const handleStartNewPdf = () => {
+    setErrorBanner(null)
+    setJustPublishedBookId(null)
+    setActiveBook(null)
+    setChapters([])
+    setReviewingChapterId(null)
+    setSelectedFile(null)
+    setPdfDoc(null)
+    setTotalPdfPages(0)
+    setTitle('')
+    setAuthor('')
+    setCategory('story')
+    setLevel('easy')
+    setStartPage(1)
+    setEndPage(1)
+    setPickTarget('start')
+    setThumbGridPage(0)
+    setChapterHintsRaw('')
+    setLowTextPageCount(0)
+    setShowBooksList(false)
+    setStep('upload')
+  }
+
+  const handleDeleteBook = async (book: BookRecord) => {
+    const confirmed = window.confirm(
+      `"${book.title}" বইটি ডিলিট করতে চান? এর সব অধ্যায় ও ড্রাফট মুছে যাবে।`,
+    )
+    if (!confirmed) return
+
+    setDeletingBookId(book.id)
+    setErrorBanner(null)
+    try {
+      if (book.source_path) {
+        await supabase.storage.from('book-sources').remove([book.source_path])
+      }
+      const { error } = await supabase.from('books').delete().eq('id', book.id)
+      if (error) throw error
+
+      if (activeBook?.id === book.id) {
+        handleStartNewPdf()
+      }
+      await fetchBooksList()
+    } catch (err) {
+      setErrorBanner({
+        message: 'বইটি ডিলিট করা যায়নি।',
+        detail: toErrorDetail(err),
+      })
+    } finally {
+      setDeletingBookId(null)
     }
-  }, [
-    selectedBookId,
-    selectedSourcePath,
-    fetchBookPagesStatus,
-    fetchExistingChapterEntries,
-    replacePdfDoc,
-  ])
+  }
 
-  const handleCreateBook = async () => {
-    if (!newTitle.trim()) {
-      setFeedback({ ok: false, msg: 'বইয়ের শিরোনাম লিখুন।' })
+  const loadLocalPdfFile = async (file: File) => {
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      setErrorBanner({ message: 'দয়া করে শুধু .pdf ফাইল নির্বাচন করুন।' })
       return
     }
-    setCreatingBook(true)
-    setFeedback(null)
+    setErrorBanner(null)
+    setSelectedFile(file)
+    setTitle(cleanBookTitleFromFilename(file.name))
+    setLoadingPdf(true)
+
     try {
-      const { data, error } = await supabase
+      const buffer = await file.arrayBuffer()
+      const loadingTask = pdfjsLib.getDocument({ data: buffer })
+      const doc = await loadingTask.promise
+      setPdfDoc(doc)
+      setTotalPdfPages(doc.numPages)
+      setStartPage(1)
+      setEndPage(doc.numPages)
+      setPickTarget('start')
+      setThumbGridPage(0)
+    } catch (err) {
+      setSelectedFile(null)
+      setPdfDoc(null)
+      setTotalPdfPages(0)
+      setErrorBanner({
+        message: 'PDF ফাইলটি পড়া যায়নি। ফাইলটি সঠিক কি না দেখুন।',
+        detail: toErrorDetail(err),
+      })
+    } finally {
+      setLoadingPdf(false)
+    }
+  }
+
+  const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (file) void loadLocalPdfFile(file)
+  }
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setIsDraggingFile(false)
+    const file = e.dataTransfer.files?.[0]
+    if (file) void loadLocalPdfFile(file)
+  }
+
+  const handleThumbSelect = (page: number) => {
+    if (pickTarget === 'start') {
+      const clampedStart = Math.max(1, Math.min(page, totalPdfPages))
+      setStartPage(clampedStart)
+      if (clampedStart > endPage) setEndPage(clampedStart)
+      setPickTarget('end')
+    } else {
+      const clampedEnd = Math.max(1, Math.min(page, totalPdfPages))
+      setEndPage(clampedEnd)
+      if (clampedEnd < startPage) setStartPage(clampedEnd)
+    }
+  }
+
+  const thumbPages = useMemo(() => {
+    if (totalPdfPages <= 0) return []
+    const offset = thumbGridPage * THUMBS_PER_PAGE
+    const count = Math.min(THUMBS_PER_PAGE, Math.max(0, totalPdfPages - offset))
+    return Array.from({ length: count }, (_, idx) => offset + idx + 1)
+  }, [totalPdfPages, thumbGridPage])
+
+  const totalThumbGridPages = Math.max(
+    1,
+    Math.ceil(totalPdfPages / THUMBS_PER_PAGE),
+  )
+
+  const handleRunFreePipeline = async () => {
+    if (!selectedFile || !pdfDoc) {
+      setErrorBanner({ message: 'প্রথমে একটি PDF ফাইল দিন।' })
+      return
+    }
+    const cleanTitle = title.trim() || cleanBookTitleFromFilename(selectedFile.name)
+    const fromPage = Math.max(1, Math.min(startPage, totalPdfPages))
+    const toPage = Math.max(fromPage, Math.min(endPage, totalPdfPages))
+    const totalSelected = toPage - fromPage + 1
+
+    setErrorBanner(null)
+    setJustPublishedBookId(null)
+    setLowTextPageCount(0)
+    setStep('processing')
+    setProgressPct(4)
+    setProgressLabel('বইয়ের এন্ট্রি তৈরি ও PDF সংরক্ষণ হচ্ছে...')
+
+    try {
+      // 1. Create public.books row & upload PDF to book-sources
+      const { data: insertedBook, error: insertErr } = await supabase
         .from('books')
         .insert({
-          title: newTitle.trim(),
-          author: newAuthor.trim() || null,
-          category: newCategory,
-          level: newLevel,
-          license: newLicense.trim() || null,
-          rights_note: newRightsNote.trim() || null,
-          page_offset: Number.isFinite(newPageOffset) ? Math.trunc(newPageOffset) : 0,
-          status: 'draft',
+          title: cleanTitle,
+          author: author.trim() || null,
+          language: 'en',
+          category,
+          level,
+          page_count: totalPdfPages,
+          start_page: fromPage,
+          end_page: toPage,
+          page_offset: 0,
+          license: 'Public Domain',
+          rights_note: null,
+          rights_confirmed: false,
+          status: 'parsing',
           created_by: user?.id ?? null,
         })
         .select('*')
         .single()
 
-      if (error) throw error
-      const created = data as BookRecord
-      setBooks((prev) => [created, ...prev])
-      setSelectedBookId(created.id)
-      setShowNewBookDrawer(false)
-      setNewTitle('')
-      setNewAuthor('')
-      setNewLicense('Public Domain')
-      setNewRightsNote('')
-      setNewPageOffset(0)
-      setFeedback({ ok: true, msg: `"${created.title}" তৈরি হয়েছে। এবার PDF আপলোড করুন।` })
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: 'নতুন বই তৈরি করা যায়নি।',
-        detail: toErrorDetail(err),
-      })
-    } finally {
-      setCreatingBook(false)
-    }
-  }
+      if (insertErr || !insertedBook) {
+        throw insertErr ?? new Error('বই তৈরি করা যায়নি')
+      }
 
-  const handleUploadPdf = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || !selectedBook) return
+      const book = insertedBook as BookRecord
+      const storagePath = `${book.id}/source.pdf`
 
-    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
-      setFeedback({ ok: false, msg: 'অনুগ্রহ করে শুধুমাত্র .pdf ফাইল সিলেক্ট করুন।' })
-      return
-    }
-
-    setUploadingPdf(true)
-    setFeedback(null)
-    try {
-      const arrayBuf = await file.arrayBuffer()
-      const localDoc = await pdfjsLib.getDocument({ data: arrayBuf.slice(0) }).promise
-      const pageCount = localDoc.numPages
-
-      const storagePath = `${selectedBook.id}/source.pdf`
       const { error: uploadErr } = await supabase.storage
         .from('book-sources')
-        .upload(storagePath, file, {
+        .upload(storagePath, selectedFile, {
           upsert: true,
           contentType: 'application/pdf',
         })
+      if (uploadErr) throw uploadErr
 
-      if (uploadErr) {
-        Promise.resolve(localDoc.cleanup()).catch(() => {})
-        throw uploadErr
+      const { data: updatedBookRow, error: updateErr } = await supabase
+        .from('books')
+        .update({ source_path: storagePath })
+        .eq('id', book.id)
+        .select('*')
+        .single()
+      if (updateErr || !updatedBookRow) {
+        throw updateErr ?? new Error('বইয়ের সোর্স পাথ আপডেট করা যায়নি')
       }
 
-      const defaultEnd = Math.min(pageCount, 20)
+      const currentBook = updatedBookRow as BookRecord
+      setActiveBook(currentBook)
+
+      // 2. Estimate body font size and parse pages locally in batches of 8
+      setProgressPct(10)
+      setProgressLabel('ফন্ট সাইজ বিশ্লেষণ হচ্ছে...')
+      const bodyFontSize = await estimateBodyFontSize(pdfDoc, fromPage, toPage)
+
+      const parsedPages: Array<{
+        page: number
+        ocr: Record<string, unknown>
+        detectedImages: Array<{
+          bbox: [number, number, number, number]
+          width: number
+          height: number
+        }>
+        charCount: number
+      }> = []
+
+      let lowTextCounter = 0
+      for (let batchStart = fromPage; batchStart <= toPage; batchStart += LOCAL_PARSE_BATCH_SIZE) {
+        const batchEnd = Math.min(toPage, batchStart + LOCAL_PARSE_BATCH_SIZE - 1)
+        setProgressLabel(`পেজ ${batchEnd - fromPage + 1}/${totalSelected} প্রসেস হচ্ছে...`)
+        setProgressPct(
+          12 + Math.round(((batchEnd - fromPage + 1) / totalSelected) * 42),
+        )
+
+        const batchNumbers: number[] = []
+        for (let p = batchStart; p <= batchEnd; p++) batchNumbers.push(p)
+
+        const batchParsed = await Promise.all(
+          batchNumbers.map(async (pNum) => {
+            const res = await parsePdfPageLocally(pdfDoc, pNum, bodyFontSize)
+            return { page: pNum, ...res }
+          }),
+        )
+
+        for (const item of batchParsed) {
+          if (item.charCount < 25 && item.detectedImages.length === 0) {
+            lowTextCounter += 1
+          }
+          parsedPages.push(item)
+        }
+      }
+      setLowTextPageCount(lowTextCounter)
+
+      // 3. Auto-crop detected pictures & diagrams at 2.5x WebP and upload to book-assets
+      const totalFigures = parsedPages.reduce(
+        (sum, p) => sum + p.detectedImages.length,
+        0,
+      )
+      const pendingAssets: PendingAssetInsert[] = []
+
+      if (totalFigures > 0) {
+        let croppedDone = 0
+        for (const pageEntry of parsedPages) {
+          if (pageEntry.detectedImages.length === 0) continue
+
+          const rawBlocks = Array.isArray(pageEntry.ocr.blocks)
+            ? (pageEntry.ocr.blocks as LocalParsedBlock[])
+            : []
+
+          for (let figIdx = 0; figIdx < pageEntry.detectedImages.length; figIdx++) {
+            const imgMeta = pageEntry.detectedImages[figIdx]
+            croppedDone += 1
+            setProgressLabel(
+              `ছবি ও ডায়াগ্রাম ক্রপ হচ্ছে (${croppedDone}/${totalFigures})...`,
+            )
+            setProgressPct(56 + Math.round((croppedDone / totalFigures) * 24))
+
+            try {
+              const cropped = await cropPdfPageRegion(
+                pdfDoc,
+                pageEntry.page,
+                imgMeta.bbox,
+                2.5,
+              )
+              const ext = cropped.blob.type === 'image/webp' ? 'webp' : 'png'
+              const assetPath = `${currentBook.id}/p${pageEntry.page}_fig${figIdx + 1}_${Date.now()}.${ext}`
+              const { error: assetUploadErr } = await supabase.storage
+                .from('book-assets')
+                .upload(assetPath, cropped.blob, {
+                  upsert: true,
+                  contentType: cropped.blob.type || 'image/webp',
+                })
+              if (assetUploadErr) throw assetUploadErr
+
+              const { data: pubData } = supabase.storage
+                .from('book-assets')
+                .getPublicUrl(assetPath)
+
+              // Attach cropped URL + real dimensions onto the matching figure block
+              let figureOrdinal = 0
+              for (const b of rawBlocks) {
+                if (b.type === 'figure') {
+                  if (figureOrdinal === figIdx) {
+                    b.imageUrl = pubData.publicUrl
+                    b.width = cropped.width
+                    b.height = cropped.height
+                    break
+                  }
+                  figureOrdinal += 1
+                }
+              }
+
+              pendingAssets.push({
+                page: pageEntry.page,
+                storagePath: assetPath,
+                width: cropped.width,
+                height: cropped.height,
+                bbox: imgMeta.bbox,
+              })
+            } catch {
+              // Keep figure placeholder if an individual crop fails; admin can re-crop in review
+            }
+          }
+        }
+      }
+
+      // Persist all parsed & image-linked pages to book_pages
+      setProgressLabel('পেজ ডাটাবেজে সংরক্ষণ হচ্ছে...')
+      setProgressPct(84)
+
       const nowIso = new Date().toISOString()
-      const { data: updatedBook, error: updateErr } = await supabase
-        .from('books')
-        .update({
-          source_path: storagePath,
-          page_count: pageCount,
-          start_page: selectedBook.start_page ?? 1,
-          end_page: selectedBook.end_page ?? defaultEnd,
-          updated_at: nowIso,
-        })
-        .eq('id', selectedBook.id)
-        .select('*')
-        .single()
+      const pageRowsToUpsert = parsedPages.map((p) => ({
+        book_id: currentBook.id,
+        page: p.page,
+        status: 'done' as const,
+        ocr: p.ocr,
+        error: null,
+        updated_at: nowIso,
+      }))
 
-      if (updateErr) throw updateErr
-
-      loadedPdfBookIdRef.current = selectedBook.id
-      replacePdfDoc(localDoc)
-      setThumbBatchIdx(0)
-      setRangeStart(selectedBook.start_page ?? 1)
-      setRangeEnd(selectedBook.end_page ?? defaultEnd)
-      setBooks((prev) =>
-        prev.map((b) => (b.id === selectedBook.id ? (updatedBook as BookRecord) : b)),
-      )
-      setFeedback({
-        ok: true,
-        msg: `PDF আপলোড সম্পন্ন (${pageCount} পৃষ্ঠা)। থাম্বনেইল থেকে Start–End পেজ নির্বাচন করুন।`,
-      })
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: 'PDF আপলোড ব্যর্থ হয়েছে।',
-        detail: toErrorDetail(err),
-      })
-    } finally {
-      setUploadingPdf(false)
-    }
-  }
-
-  const totalPdfPages = pdfDoc?.numPages ?? selectedBook?.page_count ?? 0
-
-  const handleThumbPick = (pageNum: number, shiftKey: boolean) => {
-    if (shiftKey || pickTarget === 'end') {
-      if (pageNum < rangeStart) {
-        setRangeStart(pageNum)
-        setRangeEnd(rangeStart)
-      } else {
-        setRangeEnd(pageNum)
-      }
-      if (!shiftKey) setPickTarget('start')
-      return
-    }
-
-    setRangeStart(pageNum)
-    if (pageNum > rangeEnd) {
-      setRangeEnd(pageNum)
-    }
-    setPickTarget('end')
-  }
-
-  const normalizedRange = useMemo(() => {
-    if (totalPdfPages <= 0) return { from: 0, to: 0, count: 0 }
-    const from = Math.max(1, Math.min(rangeStart, totalPdfPages))
-    const to = Math.max(from, Math.min(rangeEnd, totalPdfPages))
-    return { from, to, count: to - from + 1 }
-  }, [rangeStart, rangeEnd, totalPdfPages])
-
-  const handleSaveRange = async () => {
-    if (!selectedBook || normalizedRange.count <= 0) return
-    setSavingRange(true)
-    setFeedback(null)
-    try {
-      const { data, error } = await supabase
-        .from('books')
-        .update({
-          start_page: normalizedRange.from,
-          end_page: normalizedRange.to,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', selectedBook.id)
-        .select('*')
-        .single()
-
-      if (error) throw error
-      setBooks((prev) => prev.map((b) => (b.id === selectedBook.id ? (data as BookRecord) : b)))
-      setFeedback({
-        ok: true,
-        msg: `রেঞ্জ সেভ হয়েছে: Page ${normalizedRange.from} – ${normalizedRange.to} (${normalizedRange.count} পৃষ্ঠা)।`,
-      })
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: 'রেঞ্জ সেভ করা যায়নি।',
-        detail: toErrorDetail(err),
-      })
-    } finally {
-      setSavingRange(false)
-    }
-  }
-
-  const runChunks = async (spans: Array<{ from: number; to: number }>, setParsingStatus: boolean) => {
-    if (!selectedBook || spans.length === 0) return
-    abortOcrRef.current = false
-    setRunningOcr(true)
-    setOcrCompletedChunks(0)
-    setOcrTotalChunks(spans.length)
-    setFeedback(null)
-
-    try {
-      if (setParsingStatus) {
-        const { data: updated } = await supabase
-          .from('books')
-          .update({
-            status: 'parsing',
-            start_page: normalizedRange.from,
-            end_page: normalizedRange.to,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', selectedBook.id)
-          .select('*')
-          .single()
-        if (updated) {
-          setBooks((prev) =>
-            prev.map((b) => (b.id === selectedBook.id ? (updated as BookRecord) : b)),
-          )
-        }
-      }
-
-      let failedCount = 0
-      for (let i = 0; i < spans.length; i++) {
-        if (abortOcrRef.current) {
-          setOcrProgressLabel('OCR রান থামানো হয়েছে।')
-          break
-        }
-
-        const span = spans[i]
-        setOcrProgressLabel(
-          `Chunk ${i + 1}/${spans.length}: পৃষ্ঠা ${span.from}–${span.to} প্রসেস হচ্ছে...`,
-        )
-
-        const { data, error } = await supabase.functions.invoke('ingest-ocr', {
-          body: {
-            bookId: selectedBook.id,
-            fromPage: span.from,
-            toPage: span.to,
-          },
-        })
-
-        const isOk = Boolean(data && typeof data === 'object' && (data as { ok?: boolean }).ok)
-        if (error || !isOk) {
-          failedCount += 1
-          const errText = await extractInvokeError(data, error)
-          setFeedback({
-            ok: false,
-            msg: `পৃষ্ঠা ${span.from}–${span.to}: ${errText}`,
-          })
-        }
-
-        setOcrCompletedChunks(i + 1)
-        await fetchBookPagesStatus(selectedBook.id)
-      }
-
-      if (!abortOcrRef.current && failedCount === 0) {
-        setFeedback({
-          ok: true,
-          msg: 'সব নির্বাচিত পৃষ্ঠার OCR সম্পন্ন হয়েছে! এবার Step 3-এ Draft Chapters তৈরি করুন।',
-        })
-      }
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: err instanceof Error ? err.message : 'OCR রান ব্যর্থ হয়েছে।',
-      })
-    } finally {
-      setRunningOcr(false)
-      setOcrProgressLabel(null)
-    }
-  }
-
-  const handleRunLocalParse = async () => {
-    if (!selectedBook || !pdfDoc || normalizedRange.count <= 0) return
-    abortOcrRef.current = false
-    setRunningOcr(true)
-    setScannedPageCount(0)
-    setFeedback(null)
-
-    const batches: number[][] = []
-    for (let p = normalizedRange.from; p <= normalizedRange.to; p += LOCAL_PARSE_BATCH_SIZE) {
-      const end = Math.min(p + LOCAL_PARSE_BATCH_SIZE - 1, normalizedRange.to)
-      const pagesInBatch: number[] = []
-      for (let k = p; k <= end; k++) pagesInBatch.push(k)
-      batches.push(pagesInBatch)
-    }
-
-    setOcrCompletedChunks(0)
-    setOcrTotalChunks(batches.length)
-
-    try {
-      const nowInit = new Date().toISOString()
-      const { data: updatedBook, error: bookUpdErr } = await supabase
-        .from('books')
-        .update({
-          status: 'parsing',
-          start_page: normalizedRange.from,
-          end_page: normalizedRange.to,
-          updated_at: nowInit,
-        })
-        .eq('id', selectedBook.id)
-        .select('*')
-        .single()
-
-      if (bookUpdErr) throw bookUpdErr
-      if (updatedBook) {
-        setBooks((prev) =>
-          prev.map((b) => (b.id === selectedBook.id ? (updatedBook as BookRecord) : b)),
-        )
-      }
-
-      setOcrProgressLabel('ফন্ট সাইজ ও লেআউট বিশ্লেষণ হচ্ছে...')
-      const bodyFontSizeHint = await estimateBodyFontSize(
-        pdfDoc,
-        normalizedRange.from,
-        normalizedRange.to,
-      )
-
-      let lowTextPages = 0
-      for (let i = 0; i < batches.length; i++) {
-        if (abortOcrRef.current) {
-          setOcrProgressLabel('লোকাল পার্সিং থামানো হয়েছে।')
-          break
-        }
-
-        const batch = batches[i]
-        setOcrProgressLabel(
-          `Local Parse ${i + 1}/${batches.length}: পৃষ্ঠা ${batch[0]}–${batch[batch.length - 1]}...`,
-        )
-
-        const parsedRows: Array<{
-          book_id: string
-          page: number
-          status: 'done'
-          ocr: Record<string, unknown>
-          error: null
-          updated_at: string
-        }> = []
-
-        const batchNow = new Date().toISOString()
-        for (const pNum of batch) {
-          const { ocr, charCount } = await parsePdfPageLocally(
-            pdfDoc,
-            pNum,
-            bodyFontSizeHint,
-          )
-          if (charCount < 25) lowTextPages += 1
-          parsedRows.push({
-            book_id: selectedBook.id,
-            page: pNum,
-            status: 'done',
-            ocr,
-            error: null,
-            updated_at: batchNow,
-          })
-        }
-
+      for (let i = 0; i < pageRowsToUpsert.length; i += 16) {
+        const chunk = pageRowsToUpsert.slice(i, i + 16)
         const { error: upsertErr } = await supabase
           .from('book_pages')
-          .upsert(parsedRows, { onConflict: 'book_id,page' })
-
+          .upsert(chunk, { onConflict: 'book_id,page' })
         if (upsertErr) throw upsertErr
-
-        setOcrCompletedChunks(i + 1)
-        await fetchBookPagesStatus(selectedBook.id)
       }
 
-      setScannedPageCount(lowTextPages)
-      if (!abortOcrRef.current) {
-        setFeedback({
-          ok: true,
-          msg: `ফ্রি লোকাল পার্সিং সম্পন্ন (${normalizedRange.count} পৃষ্ঠা, ৳0)! এবার নিচে "Build / Rebuild Draft Chapters" চাপুন।`,
-        })
-      }
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: 'লোকাল PDF পার্সিং সেভ করতে সমস্যা হয়েছে।',
-        detail: toErrorDetail(err),
-      })
-    } finally {
-      setRunningOcr(false)
-      setOcrProgressLabel(null)
-    }
-  }
+      // 4. Build clean chapters & auto-quarantine diagram labels overlapping cropped figures (>= 60%)
+      setProgressLabel('অধ্যায় সাজানো হচ্ছে...')
+      setProgressPct(90)
 
-  const handleRunRangeOcr = async () => {
-    if (!selectedBook || !selectedBook.source_path || normalizedRange.count <= 0) return
-    const spans: Array<{ from: number; to: number }> = []
-    for (let p = normalizedRange.from; p <= normalizedRange.to; p += OCR_CHUNK_SIZE) {
-      spans.push({ from: p, to: Math.min(p + OCR_CHUNK_SIZE - 1, normalizedRange.to) })
-    }
-    await runChunks(spans, true)
-  }
+      const bookPageRecords: BookPageRecord[] = pageRowsToUpsert.map((row) => ({
+        book_id: row.book_id,
+        page: row.page,
+        status: 'done',
+        ocr: row.ocr,
+        error: null,
+        updated_at: row.updated_at,
+      }))
 
-  const errorPagesList = useMemo(
-    () => pageRows.filter((r) => r.status === 'error'),
-    [pageRows],
-  )
-
-  const handleRetryFailedOcr = async () => {
-    if (errorPagesList.length === 0) return
-    const spans = groupErrorSpans(errorPagesList.map((r) => r.page), OCR_CHUNK_SIZE)
-    await runChunks(spans, false)
-  }
-
-  const pageStatusMap = useMemo(() => {
-    const map = new Map<number, BookPageStatus>()
-    for (const row of pageRows) {
-      map.set(row.page, row.status)
-    }
-    return map
-  }, [pageRows])
-
-  const ocrCounts = useMemo(() => {
-    let done = 0
-    let processing = 0
-    let error = 0
-    for (const row of pageRows) {
-      if (row.status === 'done') done += 1
-      else if (row.status === 'processing') processing += 1
-      else if (row.status === 'error') error += 1
-    }
-    const targetTotal = Math.max(normalizedRange.count, pageRows.length)
-    const pending = Math.max(0, targetTotal - done - processing - error)
-    return { done, processing, error, pending, total: targetTotal }
-  }, [pageRows, normalizedRange.count])
-
-  const handleBuildDraftChapters = async () => {
-    if (!selectedBook) return
-    setBuildingChapters(true)
-    setFeedback(null)
-    try {
-      let query = supabase
-        .from('book_pages')
-        .select('book_id, page, status, ocr, error, updated_at')
-        .eq('book_id', selectedBook.id)
-        .eq('status', 'done')
-        .order('page', { ascending: true })
-
-      if (normalizedRange.count > 0) {
-        query = query
-          .gte('page', normalizedRange.from)
-          .lte('page', normalizedRange.to)
-      }
-
-      const { data: rawDonePages, error: pagesErr } = await query
-
-      if (pagesErr) throw pagesErr
-      const donePages = (rawDonePages as BookPageRecord[] | null) ?? []
-      if (donePages.length === 0) {
-        setFeedback({
-          ok: false,
-          msg: 'নির্বাচিত রেঞ্জে কোনো Done OCR পেজ পাওয়া যায়নি। আগে Step 2 থেকে OCR চালান।',
-        })
-        return
-      }
-
-      const hints = parseChapterHints(chapterHintsText)
-      const builtChapters = buildDraftChaptersFromPages(donePages, {
+      const hints = parseChapterHintsText(chapterHintsRaw)
+      const builtChapters = buildDraftChaptersFromPages(bookPageRecords, {
         chapterHints: hints.length > 0 ? hints : undefined,
-      })
+      }).map((ch) => ({
+        ...ch,
+        blocks: quarantineOverlappingDiagramText(ch.blocks),
+      }))
 
       if (builtChapters.length === 0) {
-        setFeedback({ ok: false, msg: 'OCR ডেটা থেকে কোনো অধ্যায় তৈরি করা যায়নি।' })
-        return
+        throw new Error('নির্বাচিত পেজগুলোতে কোনো অধ্যায় বা লেখা পাওয়া যায়নি।')
       }
 
-      const nowIso = new Date().toISOString()
+      // 5. Save chapters & drafts + record book_assets
+      setProgressLabel('ড্রাফট সেভ হচ্ছে...')
+      setProgressPct(95)
 
-      // Upsert chapters cleanly without overwriting existing `published_blocks`
-      const { data: upsertedChapters, error: chapErr } = await supabase
+      await supabase.from('book_chapters').delete().eq('book_id', currentBook.id)
+
+      const chapterRowsToInsert = builtChapters.map((ch) => ({
+        book_id: currentBook.id,
+        idx: ch.idx,
+        title: ch.title,
+        start_page: ch.startPage,
+        end_page: ch.endPage,
+        word_count: countWordsInBlocks(ch.blocks.filter((b) => !b.hidden)),
+      }))
+
+      const { data: insertedChapters, error: chapInsertErr } = await supabase
         .from('book_chapters')
-        .upsert(
-          builtChapters.map((ch) => ({
-            book_id: selectedBook.id,
-            idx: ch.idx,
-            title: ch.title,
-            start_page: ch.startPage,
-            end_page: ch.endPage,
-            word_count: countWordsInBlocks(ch.blocks),
-          })),
-          { onConflict: 'book_id,idx' },
-        )
+        .insert(chapterRowsToInsert)
         .select('*')
-
-      if (chapErr || !upsertedChapters) {
-        throw chapErr || new Error('book_chapters সেভ করা যায়নি')
+      if (chapInsertErr || !insertedChapters) {
+        throw chapInsertErr ?? new Error('অধ্যায় সেভ করা যায়নি')
       }
 
-      const chapterRecordByIdx = new Map<number, BookChapterRecord>()
-      for (const row of upsertedChapters as BookChapterRecord[]) {
-        chapterRecordByIdx.set(row.idx, row)
-      }
+      const savedChapters = (insertedChapters as BookChapterRecord[]).sort(
+        (a, b) => a.idx - b.idx,
+      )
 
-      const draftRows = builtChapters
-        .map((ch) => {
-          const rec = chapterRecordByIdx.get(ch.idx)
-          if (!rec) return null
+      const draftRows = savedChapters.map((savedCh, i) => ({
+        chapter_id: savedCh.id,
+        blocks: builtChapters[i]?.blocks ?? [],
+        updated_by: user?.id ?? null,
+      }))
+
+      const { error: draftErr } = await supabase
+        .from('book_chapter_drafts')
+        .upsert(draftRows, { onConflict: 'chapter_id' })
+      if (draftErr) throw draftErr
+
+      if (pendingAssets.length > 0) {
+        const assetRows = pendingAssets.map((asset) => {
+          const matchingChapter =
+            savedChapters.find(
+              (c) =>
+                (c.start_page ?? 0) <= asset.page &&
+                (c.end_page ?? Number.MAX_SAFE_INTEGER) >= asset.page,
+            ) ?? savedChapters[0]
+
           return {
-            chapter_id: rec.id,
-            blocks: ch.blocks,
-            updated_at: nowIso,
+            book_id: currentBook.id,
+            chapter_id: matchingChapter.id,
+            page: asset.page,
+            kind: 'figure' as const,
+            storage_path: asset.storagePath,
+            width: asset.width,
+            height: asset.height,
+            bbox: asset.bbox,
           }
         })
-        .filter((r): r is NonNullable<typeof r> => r !== null)
-
-      if (draftRows.length > 0) {
-        const { error: draftErr } = await supabase
-          .from('book_chapter_drafts')
-          .upsert(draftRows, { onConflict: 'chapter_id' })
-
-        if (draftErr) throw draftErr
+        await supabase.from('book_assets').insert(assetRows)
       }
 
-      // Prune stale unpublished draft chapters beyond new idx count
-      await supabase
-        .from('book_chapters')
-        .delete()
-        .eq('book_id', selectedBook.id)
-        .gt('idx', builtChapters.length)
-        .is('published_at', null)
-
-      const nextStatus: BookRecord['status'] =
-        selectedBook.status === 'published' ? 'published' : 'review'
-
-      const { data: updatedBook } = await supabase
+      const { data: reviewBook, error: reviewStatusErr } = await supabase
         .from('books')
-        .update({ status: nextStatus, updated_at: nowIso })
-        .eq('id', selectedBook.id)
+        .update({ status: 'review' })
+        .eq('id', currentBook.id)
         .select('*')
         .single()
-
-      if (updatedBook) {
-        setBooks((prev) =>
-          prev.map((b) => (b.id === selectedBook.id ? (updatedBook as BookRecord) : b)),
-        )
+      if (!reviewStatusErr && reviewBook) {
+        setActiveBook(reviewBook as BookRecord)
       }
 
-      const entries: StudioChapterEntry[] = builtChapters
-        .map((ch) => {
-          const rec = chapterRecordByIdx.get(ch.idx)
-          return rec ? buildStudioEntry(rec, ch.blocks) : null
-        })
-        .filter((item): item is StudioChapterEntry => item !== null)
-      setStudioChapters(entries)
-
-      setFeedback({
-        ok: true,
-        msg: `${builtChapters.length}টি চ্যাপ্টার ড্রাফট তৈরি ও সেভ হয়েছে! নিচে "Review & Publish" দিয়ে সম্পাদনা ও প্রকাশ করুন।`,
-      })
+      setProgressPct(100)
+      await Promise.all([loadBookChapters(currentBook.id), fetchBooksList()])
+      setStep('review')
     } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: 'চ্যাপ্টার ড্রাফট তৈরি ব্যর্থ হয়েছে।',
+      setErrorBanner({
+        message: 'PDF প্রসেস করতে সমস্যা হয়েছে।',
         detail: toErrorDetail(err),
       })
-    } finally {
-      setBuildingChapters(false)
+      setStep('upload')
     }
   }
 
-  const totalUncroppedFigures = useMemo(
-    () => studioChapters.reduce((sum, ch) => sum + ch.uncroppedFigureCount, 0),
-    [studioChapters],
-  )
-
-  const publishedChapterCount = useMemo(
-    () => studioChapters.filter((ch) => Boolean(ch.chapter.published_at)).length,
-    [studioChapters],
-  )
-
-  const handleAutoCropAllFigures = async () => {
-    if (!selectedBook || !pdfDoc || totalUncroppedFigures === 0) return
-    setAutoCroppingAll(true)
-    setFeedback(null)
-    let croppedTotal = 0
-    let quarantinedTotal = 0
-
+  const handlePublishAllChapters = async () => {
+    if (!activeBook || chapters.length === 0) return
+    setPublishingAll(true)
+    setErrorBanner(null)
     try {
-      const updatedEntries: StudioChapterEntry[] = []
+      const nowIso = new Date().toISOString()
 
-      for (const entry of studioChapters) {
-        if (entry.uncroppedFigureCount === 0) {
-          updatedEntries.push(entry)
-          continue
-        }
+      for (const entry of chapters) {
+        const compiled = compileDraftBlocksForPublish(entry.draftBlocks)
+        const words = countWordsInBlocks(compiled)
 
-        let nextBlocks = [...entry.draftBlocks]
-        let modified = false
-
-        for (let idx = 0; idx < nextBlocks.length; idx++) {
-          const b = nextBlocks[idx]
-          if (b.hidden || b.type !== 'figure' || b.imageUrl || !b.src?.bbox) {
-            continue
-          }
-
-          const { page, bbox } = b.src
-          const { blob, width, height } = await cropPdfPageRegion(pdfDoc, page, bbox, 2.5)
-          const publicUrl = await uploadAndRecordFigureAsset({
-            bookId: selectedBook.id,
-            chapterId: entry.chapter.id,
-            page,
-            blob,
-            width,
-            height,
-            bbox,
-            suffix: String(croppedTotal),
+        const { error: chapErr } = await supabase
+          .from('book_chapters')
+          .update({
+            published_blocks: compiled,
+            word_count: words,
+            published_at: nowIso,
           })
-
-          const applied = applyCroppedFigureToBlocks({
-            blocks: nextBlocks,
-            targetFigureId: b.id,
-            imageUrl: publicUrl,
-            width,
-            height,
-            page,
-            bbox,
-          })
-          nextBlocks = applied.blocks
-          quarantinedTotal += applied.quarantinedCount
-          croppedTotal += 1
-          modified = true
-        }
-
-        if (modified) {
-          const { error: saveErr } = await supabase
-            .from('book_chapter_drafts')
-            .upsert(
-              {
-                chapter_id: entry.chapter.id,
-                blocks: nextBlocks,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'chapter_id' },
-            )
-          if (saveErr) throw saveErr
-        }
-
-        updatedEntries.push(buildStudioEntry(entry.chapter, nextBlocks))
+          .eq('id', entry.chapter.id)
+        if (chapErr) throw chapErr
       }
 
-      setStudioChapters(updatedEntries)
-      setFeedback({
-        ok: true,
-        msg: `${croppedTotal}টি ফিগার ২.৫× রেজুলেশনে ক্রপ হয়েছে এবং ${quarantinedTotal}টি ওভারল্যাপিং লেবেল কোয়ারেন্টাইন করা হয়েছে!`,
-      })
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: err instanceof Error ? err.message : 'Auto-crop ব্যর্থ হয়েছে।',
-      })
-    } finally {
-      setAutoCroppingAll(false)
-    }
-  }
-
-  const handleConfirmRightsFromHeader = async (checked: boolean) => {
-    if (!selectedBook || !checked || selectedBook.rights_confirmed) return
-    try {
-      const { data, error } = await supabase
+      const { data: publishedBook, error: bookErr } = await supabase
         .from('books')
         .update({
           rights_confirmed: true,
-          updated_at: new Date().toISOString(),
+          status: 'published',
+          published_at: nowIso,
         })
-        .eq('id', selectedBook.id)
+        .eq('id', activeBook.id)
         .select('*')
         .single()
+      if (bookErr) throw bookErr
 
-      if (error) throw error
-      if (data) {
-        setBooks((prev) =>
-          prev.map((b) => (b.id === selectedBook.id ? (data as BookRecord) : b)),
-        )
+      if (publishedBook) {
+        setActiveBook(publishedBook as BookRecord)
       }
+      setJustPublishedBookId(activeBook.id)
+      await Promise.all([loadBookChapters(activeBook.id), fetchBooksList()])
     } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: err instanceof Error ? err.message : 'Rights আপডেট করা যায়নি।',
-      })
-    }
-  }
-
-  const handleToggleBookLive = async () => {
-    if (!selectedBook) return
-    const nextPublished = selectedBook.status !== 'published'
-    if (nextPublished) {
-      if (!selectedBook.rights_confirmed) {
-        setFeedback({
-          ok: false,
-          msg: 'বই লাইভ করার আগে নিচের Rights Confirmation চেকবক্সে টিক দিন।',
-        })
-        return
-      }
-      if (publishedChapterCount === 0) {
-        setFeedback({
-          ok: false,
-          msg: 'বই লাইভ করার আগে কমপক্ষে ১টি অধ্যায় Review & Publish করুন।',
-        })
-        return
-      }
-    }
-
-    setTogglingBookLive(true)
-    setFeedback(null)
-    try {
-      const nowIso = new Date().toISOString()
-      const { data, error } = await supabase
-        .from('books')
-        .update({
-          status: nextPublished ? 'published' : 'review',
-          published_at: nextPublished ? selectedBook.published_at || nowIso : null,
-          updated_at: nowIso,
-        })
-        .eq('id', selectedBook.id)
-        .select('*')
-        .single()
-
-      if (error) throw error
-      if (data) {
-        setBooks((prev) =>
-          prev.map((b) => (b.id === selectedBook.id ? (data as BookRecord) : b)),
-        )
-      }
-      setFeedback({
-        ok: true,
-        msg: nextPublished
-          ? `"${selectedBook.title}" এখন পাঠাগারে লাইভ হয়েছে!`
-          : `"${selectedBook.title}" Unpublish করে Draft/Review মোডে নেওয়া হয়েছে।`,
-      })
-    } catch (err) {
-      setFeedback({
-        ok: false,
-        msg: err instanceof Error ? err.message : 'বইয়ের স্ট্যাটাস পরিবর্তন করা যায়নি।',
+      setErrorBanner({
+        message: 'পাবলিশ করা যায়নি।',
+        detail: toErrorDetail(err),
       })
     } finally {
-      setTogglingBookLive(false)
+      setPublishingAll(false)
     }
   }
 
   const reviewingEntry = useMemo(
-    () =>
-      reviewingChapterId
-        ? studioChapters.find((entry) => entry.chapter.id === reviewingChapterId) ?? null
-        : null,
-    [studioChapters, reviewingChapterId],
+    () => chapters.find((c) => c.chapter.id === reviewingChapterId) ?? null,
+    [chapters, reviewingChapterId],
   )
 
-  const totalBatches = Math.max(1, Math.ceil(totalPdfPages / THUMBS_PER_PAGE))
-  const safeBatchIdx = Math.min(thumbBatchIdx, totalBatches - 1)
-  const batchStartPage = safeBatchIdx * THUMBS_PER_PAGE + 1
-  const batchEndPage = Math.min(totalPdfPages, batchStartPage + THUMBS_PER_PAGE - 1)
-  const visibleBatchPages = useMemo(() => {
-    if (!pdfDoc || totalPdfPages <= 0) return []
-    const arr: number[] = []
-    for (let p = batchStartPage; p <= batchEndPage; p++) {
-      arr.push(p)
-    }
-    return arr
-  }, [pdfDoc, totalPdfPages, batchStartPage, batchEndPage])
+  const publishedChapterCount = useMemo(
+    () => chapters.filter((c) => c.chapter.published_at !== null).length,
+    [chapters],
+  )
 
-  if (selectedBook && reviewingEntry) {
+  if (reviewingEntry && activeBook) {
     return (
       <BookChapterReviewEditor
-        key={reviewingEntry.chapter.id}
-        book={selectedBook}
+        book={activeBook}
         chapter={reviewingEntry.chapter}
         initialBlocks={reviewingEntry.draftBlocks}
         pdfDoc={pdfDoc}
@@ -1340,736 +956,581 @@ export default function AdminBookStudioTab() {
         publishedChapterCount={publishedChapterCount}
         onBack={() => setReviewingChapterId(null)}
         onChapterUpdated={(updatedChapter, latestDraftBlocks) => {
-          setStudioChapters((prev) =>
+          const summary = summarizeBlocks(latestDraftBlocks)
+          setChapters((prev) =>
             prev.map((entry) =>
               entry.chapter.id === updatedChapter.id
-                ? buildStudioEntry(updatedChapter, latestDraftBlocks)
+                ? { chapter: updatedChapter, draftBlocks: latestDraftBlocks, ...summary }
                 : entry,
             ),
           )
+          void fetchBooksList()
         }}
         onBookUpdated={(updatedBook) => {
-          setBooks((prev) =>
-            prev.map((b) => (b.id === updatedBook.id ? updatedBook : b)),
-          )
+          setActiveBook(updatedBook)
+          if (updatedBook.status === 'published') {
+            setJustPublishedBookId(updatedBook.id)
+          }
+          void fetchBooksList()
         }}
       />
     )
   }
 
   return (
-    <div className="space-y-4">
-      {/* ── Book Selector & New Book Header ─────────────────────────────── */}
-      <div className="bg-surface border border-ink/10 rounded-card p-4 sm:p-5 space-y-4 shadow-e1">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
+    <div className="space-y-5">
+      {/* ── Top Bar ────────────────────────────────────────────────────────── */}
+      <section className="rounded-card border border-ink/10 bg-surface p-4 sm:p-5 shadow-e1">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-serif text-xl font-semibold text-ink">
-              Book Studio (OCR & Review Pipeline)
+            <h2 className="text-lg font-bold text-ink flex items-center gap-2">
+              <Sparkles size={18} className="text-brand" />
+              <span>Book Studio (ফ্রি PDF → বই)</span>
             </h2>
             <p className="text-xs text-ink-3 mt-0.5">
-              প্রাইভেট PDF থেকে Mistral OCR চালিয়ে ব্লক রিভিউ, ডায়াগ্রাম ক্রপ ও পাবলিশ করুন।
+              ১০০% ফ্রি (৳০) — পেজ বাছাই, পরিষ্কার টেক্সট + অটো ডায়াগ্রাম ক্রপ এবং ১-ক্লিক পাবলিশ।
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowNewBookDrawer((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-brand text-white text-xs font-semibold press"
-          >
-            <Plus size={14} />
-            <span>{showNewBookDrawer ? 'বন্ধ করুন' : 'নতুন বই (New Book)'}</span>
-          </button>
-        </div>
 
-        {/* New Book Drawer */}
-        {showNewBookDrawer && (
-          <div className="p-4 rounded-card bg-surface-2/60 border border-ink/10 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-2">
-              নতুন বইয়ের তথ্য দিন
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
-                type="text"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                placeholder="বইয়ের নাম (Title) *"
-                className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
-              />
-              <input
-                type="text"
-                value={newAuthor}
-                onChange={(e) => setNewAuthor(e.target.value)}
-                placeholder="লেখকের নাম (Author)"
-                className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
-              />
-              <select
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value as BookCategory)}
-                className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
-              >
-                <option value="nonfiction">Nonfiction</option>
-                <option value="ielts">IELTS</option>
-                <option value="bcs">BCS</option>
-                <option value="story">Story</option>
-              </select>
-              <select
-                value={newLevel}
-                onChange={(e) => setNewLevel(e.target.value as BookLevel)}
-                className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
-              >
-                <option value="easy">Easy</option>
-                <option value="bcs">BCS</option>
-                <option value="advanced">Advanced</option>
-              </select>
-              <input
-                type="text"
-                value={newLicense}
-                onChange={(e) => setNewLicense(e.target.value)}
-                placeholder="License (e.g. Public Domain / CC-BY)"
-                className="px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
-              />
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-ink-3 block">
-                  Page Offset (সাধারণত 0)
-                </label>
-                <input
-                  type="number"
-                  value={newPageOffset}
-                  onChange={(e) => setNewPageOffset(Number.parseInt(e.target.value || '0', 10) || 0)}
-                  placeholder="0"
-                  className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink tabular-nums focus:outline-none focus:border-brand"
-                />
-              </div>
-            </div>
-            <input
-              type="text"
-              value={newRightsNote}
-              onChange={(e) => setNewRightsNote(e.target.value)}
-              placeholder="Rights / Source note (ঐচ্ছিক)"
-              className="w-full px-3 py-2 rounded-xl border border-ink/15 bg-surface text-xs text-ink focus:outline-none focus:border-brand"
-            />
-            <div className="flex justify-end">
+          <div className="flex flex-wrap items-center gap-2">
+            {books.length > 0 && (
               <button
                 type="button"
-                onClick={handleCreateBook}
-                disabled={creatingBook}
-                className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 press disabled:opacity-60"
+                onClick={() => setShowBooksList((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-ink/15 bg-paper px-3 py-2 text-xs font-semibold text-ink-2 hover:bg-ink/5 press"
               >
-                {creatingBook && <Loader2 size={14} className="animate-spin" />}
-                <span>বই তৈরি করুন</span>
+                <BookOpen size={14} />
+                <span>আমার বই ({books.length})</span>
+                {showBooksList ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
-            </div>
-          </div>
-        )}
-
-        {/* Books Selector List */}
-        {loadingBooks ? (
-          <div className="py-6 flex items-center justify-center text-xs text-ink-3 gap-2">
-            <Loader2 size={16} className="animate-spin text-brand" />
-            <span>বইয়ের তালিকা লোড হচ্ছে...</span>
-          </div>
-        ) : books.length === 0 ? (
-          <div className="p-4 rounded-xl bg-surface-2/50 border border-ink/10 text-center text-xs text-ink-3">
-            এখনও কোনো Book Studio বই নেই। ওপরের "নতুন বই" বাটনে ক্লিক করে শুরু করুন।
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {books.map((b) => {
-              const isSelected = b.id === selectedBookId
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedBookId(b.id)
-                    setFeedback(null)
-                  }}
-                  className={`p-3 rounded-xl border text-left transition-all press space-y-1.5 ${
-                    isSelected
-                      ? 'border-brand bg-brand-50/60 shadow-e1'
-                      : 'border-ink/10 bg-surface hover:border-brand/40'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="font-serif text-sm font-semibold text-ink line-clamp-1">
-                      {b.title}
-                    </p>
-                    <BookStatusBadge status={b.status} />
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px] text-ink-3 tabular-nums">
-                    <span>{b.page_count ? `${b.page_count} পৃষ্ঠা` : 'PDF নেই'}</span>
-                    {b.start_page && b.end_page && (
-                      <span>
-                        · রেঞ্জ {b.start_page}–{b.end_page}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        )}
-
-        {/* Selected Book Publish Live / Rights Controls */}
-        {selectedBook && (
-          <div className="pt-3 border-t border-ink/10 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedBook.rights_confirmed ? (
-                <span className="inline-flex items-center gap-1 text-brand font-semibold">
-                  <ShieldCheck size={14} />
-                  <span>Rights confirmed</span>
-                </span>
-              ) : (
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gold-soft/70 border border-gold/30 text-ink font-medium cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={false}
-                    onChange={(e) => handleConfirmRightsFromHeader(e.target.checked)}
-                    className="rounded border-ink/30 text-brand"
-                  />
-                  <span>Publish rights confirmed</span>
-                </label>
-              )}
-
-              {(selectedBook.status === 'published' || publishedChapterCount > 0) && (
-                <Link
-                  to={`/book/${selectedBook.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-leaf-soft text-brand-900 border border-brand/20 font-semibold press"
-                >
-                  <span>Open Reader</span>
-                  <ExternalLink size={12} />
-                </Link>
-              )}
-            </div>
-
+            )}
             <button
               type="button"
-              onClick={handleToggleBookLive}
-              disabled={
-                togglingBookLive ||
-                (selectedBook.status !== 'published' &&
-                  (!selectedBook.rights_confirmed || publishedChapterCount === 0))
-              }
-              title={
-                selectedBook.status !== 'published' &&
-                (!selectedBook.rights_confirmed || publishedChapterCount === 0)
-                  ? 'Rights confirm করুন এবং কমপক্ষে ১টি অধ্যায় পাবলিশ করুন'
-                  : undefined
-              }
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border font-semibold press disabled:opacity-45 ${
-                selectedBook.status === 'published'
-                  ? 'bg-terra-soft border-terra/30 text-terra'
-                  : 'bg-brand text-white border-brand shadow-e1'
-              }`}
+              onClick={handleStartNewPdf}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand/90 press shadow-e1"
             >
-              {togglingBookLive ? (
-                <Loader2 size={13} className="animate-spin" />
-              ) : (
-                <BookOpen size={13} />
-              )}
-              <span>
-                {selectedBook.status === 'published'
-                  ? 'Unpublish to Draft'
-                  : 'Publish Book Live'}
-              </span>
+              <Plus size={15} />
+              <span>+ নতুন PDF যোগ করুন</span>
             </button>
           </div>
-        )}
-      </div>
+        </div>
 
-      {/* Feedback Banner */}
-      {feedback && (
-        <div
-          className={`p-3.5 rounded-card border text-xs font-semibold flex items-start gap-2 ${
-            feedback.ok
-              ? 'bg-brand-50 border-brand/25 text-brand'
-              : 'bg-terra-soft border-terra/25 text-terra'
-          }`}
-        >
-          {feedback.ok ? (
-            <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
-          ) : (
-            <AlertCircle size={16} className="shrink-0 mt-0.5" />
-          )}
-          <div className="min-w-0 flex-1">
-            <span>{feedback.msg}</span>
-            {feedback.detail && (
-              <code className="block text-[11px] font-mono opacity-80 mt-1 break-all font-normal">
-                {feedback.detail}
-              </code>
+        {/* Compact Toggleable Existing Books List */}
+        {showBooksList && (
+          <div className="mt-4 pt-4 border-t border-ink/10 space-y-2">
+            {loadingBooks ? (
+              <div className="flex items-center gap-2 text-xs text-ink-3 py-2">
+                <Loader2 size={14} className="animate-spin" />
+                <span>লোড হচ্ছে...</span>
+              </div>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {books.map((book) => {
+                  const chapCount = chapterCountByBook[book.id] ?? 0
+                  const isPublished = book.status === 'published'
+                  return (
+                    <div
+                      key={book.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-ink/10 bg-paper p-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-bold text-ink">
+                            {book.title}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              isPublished
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {isPublished ? 'Published' : 'Draft'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-ink-3 mt-0.5">
+                          {chapCount} অধ্যায় · {book.page_count ?? 0} পৃষ্ঠা
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenExistingBook(book)}
+                          className="rounded-lg border border-brand/30 bg-brand-50 px-2.5 py-1.5 text-[11px] font-semibold text-brand hover:bg-brand/10 press"
+                        >
+                          খুলুন (Open)
+                        </button>
+                        {isPublished && (
+                          <Link
+                            to={`/book/${book.id}`}
+                            className="rounded-lg border border-ink/15 bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-ink-2 hover:bg-ink/5 inline-flex items-center gap-1"
+                          >
+                            <span>রিডারে দেখুন</span>
+                            <ExternalLink size={11} />
+                          </Link>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteBook(book)}
+                          disabled={deletingBookId === book.id}
+                          title="ডিলিট"
+                          className="rounded-lg border border-red-200 bg-red-50 p-1.5 text-red-600 hover:bg-red-100 disabled:opacity-50 press"
+                        >
+                          {deletingBookId === book.id ? (
+                            <Loader2 size={13} className="animate-spin" />
+                          ) : (
+                            <Trash2 size={13} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             )}
+          </div>
+        )}
+      </section>
+
+      {/* Error Banner */}
+      {errorBanner && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800">
+          <div className="flex items-start gap-2">
+            <AlertCircle size={16} className="shrink-0 mt-0.5 text-red-600" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">{errorBanner.message}</p>
+              {errorBanner.detail && (
+                <p className="mt-1 font-mono text-[11px] text-red-700 break-all">
+                  {errorBanner.detail}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       )}
 
-      {selectedBook && (
-        <>
-          {/* ── STEP 1: PDF Upload & Thumbnail Range Picker ───────────────── */}
-          <section className="bg-surface border border-ink/10 rounded-card p-4 sm:p-5 space-y-4 shadow-e1">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-brand">
-                  Step 1 · PDF Upload & Range Picker
-                </span>
-                <h3 className="font-serif text-lg font-semibold text-ink">
-                  {selectedBook.title}
-                </h3>
+      {/* ── STEP 1: PDF Upload & Visual Page Range Picker ─────────────────── */}
+      {step === 'upload' && (
+        <section className="rounded-card border border-ink/10 bg-surface p-4 sm:p-6 shadow-e1 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand">
+              ধাপ ১/৩ · PDF দিন ও পেজ রেঞ্জ বাছাই করুন
+            </span>
+          </div>
+
+          {/* Drag-and-Drop PDF Picker */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault()
+              setIsDraggingFile(true)
+            }}
+            onDragLeave={() => setIsDraggingFile(false)}
+            onDrop={handleDrop}
+            onClick={() => fileInputRef.current?.click()}
+            className={`cursor-pointer rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
+              isDraggingFile
+                ? 'border-brand bg-brand-50/70'
+                : 'border-ink/20 bg-paper hover:border-brand/50'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
+            {loadingPdf ? (
+              <div className="flex flex-col items-center gap-2 py-2">
+                <Loader2 size={28} className="animate-spin text-brand" />
+                <p className="text-sm font-semibold text-ink">PDF লোড হচ্ছে...</p>
               </div>
-
-              <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-2 hover:bg-brand-50 border border-ink/15 text-xs font-semibold text-ink cursor-pointer press">
-                {uploadingPdf ? (
-                  <Loader2 size={14} className="animate-spin text-brand" />
-                ) : (
-                  <Upload size={14} className="text-brand" />
-                )}
-                <span>
-                  {uploadingPdf
-                    ? 'আপলোড হচ্ছে...'
-                    : selectedBook.source_path
-                      ? 'নতুন PDF আপলোড'
-                      : '.PDF আপলোড করুন'}
-                </span>
-                <input
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  onChange={handleUploadPdf}
-                  disabled={uploadingPdf}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {loadingPdf && (
-              <div className="py-8 flex items-center justify-center gap-2 text-xs text-ink-3">
-                <Loader2 size={16} className="animate-spin text-brand" />
-                <span>PDF থাম্বনেইল লোড হচ্ছে...</span>
+            ) : selectedFile && pdfDoc ? (
+              <div className="flex flex-col items-center gap-1.5">
+                <FileText size={28} className="text-brand" />
+                <p className="text-sm font-bold text-ink">{selectedFile.name}</p>
+                <p className="text-xs text-ink-3">
+                  মোট {totalPdfPages} পৃষ্ঠা · অন্য PDF দিতে এখানে ক্লিক করুন
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2 py-2">
+                <Upload size={28} className="text-brand" />
+                <p className="text-sm font-bold text-ink">
+                  এখানে PDF ড্র্যাগ করে ছাড়ুন বা ক্লিক করে ফাইল বাছাই করুন
+                </p>
+                <p className="text-xs text-ink-3">
+                  ইংরেজি বই, গল্প বা যেকোনো ডিজিটাল PDF — সম্পূর্ণ ফ্রি (৳০)
+                </p>
               </div>
             )}
+          </div>
 
-            {!loadingPdf && totalPdfPages > 0 && (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-surface-2/60 border border-ink/10">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-ink-3 mr-1">
-                      ট্যাপ মোড:
-                    </span>
+          {pdfDoc && totalPdfPages > 0 && (
+            <div className="space-y-5 pt-2">
+              {/* Book Metadata */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="text-xs font-semibold text-ink-2">বইয়ের নাম *</span>
+                  <input
+                    type="text"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="যেমন: The Apology of Socrates"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-paper px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-semibold text-ink-2">লেখকের নাম (ঐচ্ছিক)</span>
+                  <input
+                    type="text"
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                    placeholder="যেমন: Plato"
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-paper px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-semibold text-ink-2">ক্যাটাগরি</span>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as BookCategory)}
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-paper px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                  >
+                    <option value="story">Story (গল্প / সাহিত্য)</option>
+                    <option value="nonfiction">Nonfiction (নন-ফিকশন)</option>
+                    <option value="bcs">BCS (বিসিএস প্রস্তুতি)</option>
+                    <option value="ielts">IELTS (আইইএলটিএস)</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-xs font-semibold text-ink-2">লেভেল</span>
+                  <select
+                    value={level}
+                    onChange={(e) => setLevel(e.target.value as BookLevel)}
+                    className="mt-1 w-full rounded-xl border border-ink/15 bg-paper px-3 py-2 text-sm text-ink focus:border-brand focus:outline-none"
+                  >
+                    <option value="easy">Easy (সহজ)</option>
+                    <option value="bcs">BCS (মাঝারি)</option>
+                    <option value="advanced">Advanced (উচ্চতর)</option>
+                  </select>
+                </label>
+              </div>
+
+              {/* Visual Page Range Picker */}
+              <div className="rounded-2xl border border-ink/10 bg-paper p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-ink">
+                      পেজ রেঞ্জ সিলেক্ট করুন (মোট {totalPdfPages} পৃষ্ঠা)
+                    </h3>
+                    <p className="text-xs text-ink-3 mt-0.5">
+                      কভার, সূচিপত্র বা শুরুর আজাইরা পেজ বাদ দিয়ে মূল লেখা যে পেজ থেকে শুরু সেটা Start দিন।
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setPickTarget('start')}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border press ${
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors press ${
                         pickTarget === 'start'
-                          ? 'bg-brand text-white border-brand'
-                          : 'bg-surface text-ink-2 border-ink/15'
+                          ? 'bg-brand text-white'
+                          : 'border border-ink/15 bg-surface text-ink-2'
                       }`}
                     >
-                      Select Start
+                      শুরুর পেজ ধরুন
                     </button>
                     <button
                       type="button"
                       onClick={() => setPickTarget('end')}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border press ${
+                      className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors press ${
                         pickTarget === 'end'
-                          ? 'bg-gold text-white border-gold'
-                          : 'bg-surface text-ink-2 border-ink/15'
+                          ? 'bg-emerald-700 text-white'
+                          : 'border border-ink/15 bg-surface text-ink-2'
                       }`}
                     >
-                      Select End
-                    </button>
-                    <span className="hidden sm:inline text-[11px] text-ink-3 ml-1">
-                      (অথবা Click = Start, Shift+Click = End)
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-xs">
-                    <label className="flex items-center gap-1 text-ink-2">
-                      <span>Start</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={totalPdfPages}
-                        value={normalizedRange.from}
-                        onChange={(e) => {
-                          const v = Number.parseInt(e.target.value || '1', 10) || 1
-                          setRangeStart(Math.max(1, Math.min(totalPdfPages, v)))
-                        }}
-                        className="w-16 px-2 py-1 rounded-lg border border-ink/15 bg-surface text-ink tabular-nums text-xs"
-                      />
-                    </label>
-                    <label className="flex items-center gap-1 text-ink-2">
-                      <span>End</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={totalPdfPages}
-                        value={normalizedRange.to}
-                        onChange={(e) => {
-                          const v = Number.parseInt(e.target.value || '1', 10) || 1
-                          setRangeEnd(Math.max(1, Math.min(totalPdfPages, v)))
-                        }}
-                        className="w-16 px-2 py-1 rounded-lg border border-ink/15 bg-surface text-ink tabular-nums text-xs"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {pdfDoc && visibleBatchPages.length > 0 && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-ink-2 tabular-nums">
-                        পৃষ্ঠা {batchStartPage}–{batchEndPage} (মোট {totalPdfPages} পৃষ্ঠা)
-                      </span>
-                      {totalBatches > 1 && (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setThumbBatchIdx((idx) => Math.max(0, idx - 1))}
-                            disabled={safeBatchIdx === 0}
-                            className="p-1.5 rounded-lg border border-ink/15 bg-surface disabled:opacity-40 press"
-                            aria-label="Previous thumbnails"
-                          >
-                            <ChevronLeft size={14} />
-                          </button>
-                          <span className="text-[11px] font-semibold text-ink-2 tabular-nums px-1">
-                            {safeBatchIdx + 1}/{totalBatches}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setThumbBatchIdx((idx) => Math.min(totalBatches - 1, idx + 1))
-                            }
-                            disabled={safeBatchIdx >= totalBatches - 1}
-                            className="p-1.5 rounded-lg border border-ink/15 bg-surface disabled:opacity-40 press"
-                            aria-label="Next thumbnails"
-                          >
-                            <ChevronRight size={14} />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-                      {visibleBatchPages.map((pNum) => (
-                        <PdfPageThumb
-                          key={`${selectedBook.id}-${pNum}`}
-                          pdfDoc={pdfDoc}
-                          pageNumber={pNum}
-                          isSelected={
-                            pNum >= normalizedRange.from && pNum <= normalizedRange.to
-                          }
-                          isStart={pNum === normalizedRange.from}
-                          isEnd={pNum === normalizedRange.to}
-                          pageStatus={pageStatusMap.get(pNum)}
-                          onPick={handleThumbPick}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="p-3.5 rounded-xl bg-brand-50 border border-brand/20 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-brand tabular-nums">
-                        Selected: Page {normalizedRange.from} – {normalizedRange.to} (
-                        {normalizedRange.count} pages) · Local Parse: ফ্রি (৳0)
-                      </p>
-                      <p className="text-[11px] text-ink-3 tabular-nums mt-0.5">
-                        স্ক্যান করা ছবির PDF-এর জন্য Mistral OCR (~$
-                        {(normalizedRange.count * OCR_COST_PER_PAGE_USD).toFixed(2)}) ব্যবহার করতে পারেন।
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleSaveRange}
-                      disabled={savingRange || runningOcr}
-                      className="px-3.5 py-2 rounded-full bg-surface border border-brand/30 text-xs font-semibold text-brand press disabled:opacity-50"
-                    >
-                      {savingRange ? 'Saving...' : 'Save Range'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRunLocalParse}
-                      disabled={runningOcr || !pdfDoc || normalizedRange.count <= 0}
-                      className="px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-e1 press disabled:opacity-50"
-                    >
-                      {runningOcr ? (
-                        <Loader2 size={14} className="animate-spin" />
-                      ) : (
-                        <Zap size={14} />
-                      )}
-                      <span>ফ্রি লোকাল পার্স করুন (৳0)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleRunRangeOcr}
-                      disabled={runningOcr || !selectedBook.source_path}
-                      className="px-3.5 py-2 rounded-full bg-surface border border-ink/20 text-ink text-xs font-semibold inline-flex items-center gap-1.5 hover:border-brand/40 press disabled:opacity-50"
-                    >
-                      <Play size={13} />
-                      <span>Mistral OCR (Scanned PDF)</span>
+                      শেষের পেজ ধরুন
                     </button>
                   </div>
                 </div>
-              </>
-            )}
-          </section>
 
-          {/* ── STEP 2: Chunked OCR Runner Status ────────────────────────── */}
-          <section className="bg-surface border border-ink/10 rounded-card p-4 sm:p-5 space-y-3.5 shadow-e1">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-brand">
-                  Step 2 · Chunked OCR Runner (20 pages/chunk)
-                </span>
-                <h3 className="font-serif text-base font-semibold text-ink">
-                  OCR প্রসেসিং ও পেজ স্ট্যাটাস
-                </h3>
-              </div>
+                {/* Direct Start / End Inputs */}
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-ink-2">
+                    <span>শুরুর পেজ (Start):</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={totalPdfPages}
+                      value={startPage}
+                      onChange={(e) => {
+                        const val = Math.max(1, Math.min(Number(e.target.value) || 1, totalPdfPages))
+                        setStartPage(val)
+                        if (val > endPage) setEndPage(val)
+                      }}
+                      className="w-20 rounded-lg border border-ink/15 bg-surface px-2.5 py-1.5 text-sm font-bold text-ink"
+                    />
+                  </label>
 
-              <div className="flex items-center gap-2">
-                {runningOcr && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      abortOcrRef.current = true
-                    }}
-                    className="px-3 py-1.5 rounded-full bg-terra-soft border border-terra/30 text-terra text-xs font-semibold inline-flex items-center gap-1 press"
-                  >
-                    <Square size={12} />
-                    <span>Stop</span>
-                  </button>
-                )}
+                  <label className="flex items-center gap-2 text-xs font-semibold text-ink-2">
+                    <span>শেষের পেজ (End):</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={totalPdfPages}
+                      value={endPage}
+                      onChange={(e) => {
+                        const val = Math.max(1, Math.min(Number(e.target.value) || 1, totalPdfPages))
+                        setEndPage(val)
+                        if (val < startPage) setStartPage(val)
+                      }}
+                      className="w-20 rounded-lg border border-ink/15 bg-surface px-2.5 py-1.5 text-sm font-bold text-ink"
+                    />
+                  </label>
 
-                {errorPagesList.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleRetryFailedOcr}
-                    disabled={runningOcr}
-                    className="px-3.5 py-1.5 rounded-full bg-gold-soft border border-gold/30 text-gold-ink text-xs font-semibold inline-flex items-center gap-1.5 press disabled:opacity-50"
-                  >
-                    <RotateCcw size={13} />
-                    <span>Retry Failed Pages ({errorPagesList.length})</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {runningOcr && ocrTotalChunks > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold text-brand tabular-nums">
-                  <span>{ocrProgressLabel || 'OCR চলছে...'}</span>
-                  <span>
-                    {ocrCompletedChunks}/{ocrTotalChunks} chunks
+                  <span className="rounded-full bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand">
+                    নির্বাচিত: {Math.max(1, endPage - startPage + 1)} পৃষ্ঠা
                   </span>
                 </div>
-                <div className="h-2 rounded-full bg-brand-100 overflow-hidden">
-                  <div
-                    className="h-full bg-brand transition-all duration-300"
-                    style={{
-                      width: `${Math.round((ocrCompletedChunks / ocrTotalChunks) * 100)}%`,
-                    }}
-                  />
+
+                {/* Paginated 0.3x Thumbnail Grid */}
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 pt-1">
+                  {thumbPages.map((pNum) => (
+                    <PdfPageThumbnail
+                      key={pNum}
+                      pdfDoc={pdfDoc}
+                      pageNumber={pNum}
+                      isStart={pNum === startPage}
+                      isEnd={pNum === endPage}
+                      inRange={pNum >= startPage && pNum <= endPage}
+                      onSelect={handleThumbSelect}
+                    />
+                  ))}
                 </div>
-              </div>
-            )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
-              <div className="p-2.5 rounded-xl bg-brand-50 border border-brand/20">
-                <span className="text-[11px] text-ink-3 block">Done</span>
-                <span className="text-base font-bold text-brand">{ocrCounts.done}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-gold-soft border border-gold/25">
-                <span className="text-[11px] text-gold-ink block">Processing</span>
-                <span className="text-base font-bold text-gold-ink">{ocrCounts.processing}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-terra-soft border border-terra/25">
-                <span className="text-[11px] text-terra block">Error</span>
-                <span className="text-base font-bold text-terra">{ocrCounts.error}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-surface-2/70 border border-ink/10">
-                <span className="text-[11px] text-ink-3 block">Pending</span>
-                <span className="text-base font-bold text-ink">{ocrCounts.pending}</span>
-              </div>
-            </div>
-
-            {scannedPageCount > 0 && (
-              <div className="p-3 rounded-xl bg-gold-soft border border-gold/30 flex items-start gap-2 text-xs font-semibold text-gold-ink">
-                <AlertTriangle size={15} className="shrink-0 mt-0.5" />
-                <span>
-                  {scannedPageCount}টি পেজে সিলেক্টেবল টেক্সট পাওয়া যায়নি (সম্ভবত স্ক্যান করা ছবি) — ওগুলোর জন্য Mistral OCR বা Draw-Crop ব্যবহার করুন।
-                </span>
-              </div>
-            )}
-
-            {errorPagesList.length > 0 && (
-              <div className="p-3 rounded-xl bg-terra-soft border border-terra/20 space-y-1 text-xs text-terra">
-                {errorPagesList.slice(0, 5).map((row) => (
-                  <p key={row.page} className="truncate tabular-nums">
-                    p.{row.page}: {row.error || 'Unknown error'}
-                  </p>
-                ))}
-                {errorPagesList.length > 5 && (
-                  <p className="text-[11px] opacity-80">
-                    +{errorPagesList.length - 5}টি আরও এরর পেজ আছে।
-                  </p>
+                {totalThumbGridPages > 1 && (
+                  <div className="flex items-center justify-between pt-2 border-t border-ink/10 text-xs">
+                    <button
+                      type="button"
+                      disabled={thumbGridPage === 0}
+                      onClick={() => setThumbGridPage((p) => Math.max(0, p - 1))}
+                      className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-surface px-2.5 py-1 font-semibold text-ink-2 disabled:opacity-40"
+                    >
+                      <ChevronLeft size={14} />
+                      <span>আগের পেজগুলো</span>
+                    </button>
+                    <span className="text-ink-3 font-medium">
+                      গ্রিড {thumbGridPage + 1} / {totalThumbGridPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={thumbGridPage >= totalThumbGridPages - 1}
+                      onClick={() =>
+                        setThumbGridPage((p) =>
+                          Math.min(totalThumbGridPages - 1, p + 1),
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-ink/15 bg-surface px-2.5 py-1 font-semibold text-ink-2 disabled:opacity-40"
+                    >
+                      <span>পরের পেজগুলো</span>
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
                 )}
               </div>
-            )}
-          </section>
 
-          {/* ── STEP 3 & 4: Build Draft Chapters + Review & Publish List ───── */}
-          <section className="bg-surface border border-ink/10 rounded-card p-4 sm:p-5 space-y-4 shadow-e1">
-            <div>
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-brand">
-                Step 3 & 4 · Draft Chapters, Review & Publish
-              </span>
-              <h3 className="font-serif text-base font-semibold text-ink">
-                চ্যাপ্টার ড্রাফট তৈরি, রিভিউ ও পাবলিশ
-              </h3>
+              {/* Optional Collapsible Chapter Hints */}
+              <div className="rounded-xl border border-ink/10 bg-paper">
+                <button
+                  type="button"
+                  onClick={() => setShowChapterHints((prev) => !prev)}
+                  className="w-full flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-ink-2"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <SlidersHorizontal size={14} />
+                    <span>অধ্যায়ের পেজ (ঐচ্ছিক)</span>
+                  </span>
+                  {showChapterHints ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </button>
+                {showChapterHints && (
+                  <div className="px-3.5 pb-3.5 pt-1 border-t border-ink/10">
+                    <p className="text-[11px] text-ink-3 mb-1.5">
+                      অটো-স্প্লিট কাজ না করলে প্রতি লাইনে লিখুন: <code className="font-mono">অধ্যায়ের নাম | শুরুর পেজ</code> (যেমন <code className="font-mono">Chapter 1 | 7</code>)
+                    </p>
+                    <textarea
+                      rows={3}
+                      value={chapterHintsRaw}
+                      onChange={(e) => setChapterHintsRaw(e.target.value)}
+                      placeholder={'Chapter 1: Introduction | 7\nChapter 2: The Argument | 15'}
+                      className="w-full rounded-xl border border-ink/15 bg-surface p-2.5 text-xs font-mono text-ink focus:border-brand focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* ONE Big Emerald Action Button */}
+              <button
+                type="button"
+                onClick={() => void handleRunFreePipeline()}
+                className="w-full rounded-2xl bg-brand py-3.5 px-5 text-sm font-bold text-white shadow-e2 hover:bg-brand/90 press flex items-center justify-center gap-2"
+              >
+                <Sparkles size={17} />
+                <span>ফ্রি প্রসেস ও ড্রাফট তৈরি করুন (৳০)</span>
+              </button>
             </div>
+          )}
+        </section>
+      )}
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-ink-2 block">
-                ঐচ্ছিক Manual Chapter Start Pages (অটো-ডিটেক্ট করতে চাইলে খালি রাখুন):
-              </label>
-              <textarea
-                rows={3}
-                value={chapterHintsText}
-                onChange={(e) => setChapterHintsText(e.target.value)}
-                placeholder={'12: Chapter 1 - The Surprising Power\n34: Chapter 2 - Identity'}
-                className="w-full p-3 rounded-xl border border-ink/15 bg-surface-2/40 text-xs font-mono text-ink focus:outline-none focus:border-brand"
+      {/* ── STEP 2: Automatic All-in-One Pipeline Progress ─────────────────── */}
+      {step === 'processing' && (
+        <section className="rounded-card border border-ink/10 bg-surface p-6 sm:p-8 shadow-e1 text-center space-y-4">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-bold text-brand">
+            ধাপ ২/৩ · সম্পূর্ণ অটোমেটিক প্রসেসিং (৳০)
+          </span>
+          <div className="flex justify-center">
+            <Loader2 size={36} className="animate-spin text-brand" />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-ink">{progressLabel}</h3>
+            <p className="text-xs text-ink-3 mt-1">
+              ট্যাব বন্ধ করবেন না — টেক্সট, ডায়াগ্রাম ক্রপ ও অধ্যায় একসাথে তৈরি হচ্ছে।
+            </p>
+          </div>
+          <div className="max-w-md mx-auto">
+            <div className="h-3 w-full overflow-hidden rounded-full bg-paper border border-ink/10">
+              <div
+                className="h-full bg-brand transition-all duration-300"
+                style={{ width: `${Math.min(100, Math.max(4, progressPct))}%` }}
               />
             </div>
+            <p className="mt-1.5 text-xs font-bold text-brand">{progressPct}%</p>
+          </div>
+        </section>
+      )}
 
-            <button
-              type="button"
-              onClick={handleBuildDraftChapters}
-              disabled={buildingChapters || ocrCounts.done === 0}
-              className="w-full py-3 px-4 rounded-full bg-brand text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 press disabled:opacity-50"
-            >
-              {buildingChapters ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : (
-                <Layers size={16} />
-              )}
+      {/* ── STEP 3: Review Summary, Diagram Fix & 1-Click Publish ─────────── */}
+      {step === 'review' && activeBook && (
+        <section className="space-y-4">
+          {/* Amber warning if scanned image-only pages were encountered */}
+          {lowTextPageCount > 0 && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900 flex items-center gap-2">
+              <AlertTriangle size={16} className="shrink-0 text-amber-600" />
               <span>
-                {buildingChapters
-                  ? 'চ্যাপ্টার ড্রাফট তৈরি হচ্ছে...'
-                  : 'Build / Rebuild Draft Chapters'}
+                {lowTextPageCount}টি পেজ স্ক্যান করা ছবির মতো — সেগুলো রিভিউ স্ক্রিনে ক্রপ করে বসাতে পারবেন।
               </span>
-            </button>
+            </div>
+          )}
 
-            {studioChapters.length > 0 && (
-              <div className="space-y-3 pt-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-ink-2 flex items-center gap-1.5">
-                    <FileText size={14} className="text-brand" />
-                    <span>
-                      অধ্যায় তালিকা ({studioChapters.length}টি · {publishedChapterCount} Published)
-                    </span>
-                  </span>
-
-                  {totalUncroppedFigures > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleAutoCropAllFigures}
-                      disabled={autoCroppingAll || !pdfDoc}
-                      className="px-3 py-1.5 rounded-full bg-gold-soft border border-gold/30 text-gold-ink text-xs font-semibold inline-flex items-center gap-1.5 press disabled:opacity-50"
-                    >
-                      {autoCroppingAll ? (
-                        <Loader2 size={12} className="animate-spin" />
-                      ) : (
-                        <Sparkles size={12} />
-                      )}
-                      <span>
-                        Auto-Crop All Figures ({totalUncroppedFigures})
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="divide-y divide-ink/10 rounded-xl border border-ink/10 overflow-hidden">
-                  {studioChapters.map((entry) => {
-                    const { chapter } = entry
-                    const isPublished = Boolean(chapter.published_at)
-                    return (
-                      <div
-                        key={chapter.id}
-                        className="p-3 bg-surface-2/30 flex flex-col gap-2.5 text-xs"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <p className="font-serif font-semibold text-ink truncate">
-                                {chapter.idx}. {chapter.title}
-                              </p>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                                  isPublished
-                                    ? 'bg-leaf-soft text-brand-900 border-brand/25'
-                                    : 'bg-surface border-ink/15 text-ink-3'
-                                }`}
-                              >
-                                {isPublished ? 'Published ✓' : 'Draft'}
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-ink-3 tabular-nums mt-0.5">
-                              {chapter.start_page && chapter.end_page
-                                ? `Page ${chapter.start_page}–${chapter.end_page}`
-                                : 'Page range N/A'}{' '}
-                              · {chapter.word_count} শব্দ
-                            </p>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {isPublished && (
-                              <Link
-                                to={`/book/${selectedBook.id}?chapter=${chapter.idx}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1.5 rounded-full bg-surface border border-ink/15 text-ink-2 hover:text-brand font-semibold inline-flex items-center gap-1 press"
-                              >
-                                <span>Read</span>
-                                <ExternalLink size={11} />
-                              </Link>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setReviewingChapterId(chapter.id)}
-                              className="px-3.5 py-1.5 rounded-full bg-brand text-white font-semibold inline-flex items-center gap-1 press shadow-e1"
-                            >
-                              <span>Review & Publish</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold tabular-nums">
-                          <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand">
-                            {entry.visibleCount} visible
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full bg-gold-soft text-gold-ink inline-flex items-center gap-1">
-                            <EyeOff size={11} />
-                            {entry.quarantinedCount} hidden
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full bg-surface border border-ink/15 text-ink-2 inline-flex items-center gap-1">
-                            <ImageIcon size={11} />
-                            {entry.figureCount} figures
-                            {entry.uncroppedFigureCount > 0 &&
-                              ` (${entry.uncroppedFigureCount} uncropped)`}
-                          </span>
-                        </div>
-                      </div>
-                    )
-                  })}
+          {/* Published Success Banner */}
+          {justPublishedBookId === activeBook.id && (
+            <div className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-emerald-900">
+                <CheckCircle2 size={20} className="text-emerald-600 shrink-0" />
+                <div>
+                  <p className="text-sm font-bold">বইটি সফলভাবে পাবলিশ হয়েছে!</p>
+                  <p className="text-xs text-emerald-700">
+                    সব অধ্যায় এখন রিডারে পড়ার জন্য উন্মুক্ত।
+                  </p>
                 </div>
               </div>
-            )}
-          </section>
-        </>
+              <Link
+                to={`/book/${activeBook.id}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 press"
+              >
+                <span>রিডারে বইটি খুলুন →</span>
+              </Link>
+            </div>
+          )}
+
+          {/* Top Publish Card */}
+          <div className="rounded-card border border-ink/10 bg-surface p-4 sm:p-5 shadow-e1 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-[11px] font-bold text-brand mb-1.5">
+                  ধাপ ৩/৩ · প্রিভিউ, ডায়াগ্রাম ফিক্স ও ১-ক্লিক পাবলিশ
+                </span>
+                <h3 className="text-base font-bold text-ink">{activeBook.title}</h3>
+                <p className="text-xs text-ink-3">
+                  {chapters.length} অধ্যায় · পৃষ্ঠা {activeBook.start_page ?? 1}–
+                  {activeBook.end_page ?? activeBook.page_count ?? 1}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handlePublishAllChapters()}
+                disabled={publishingAll || chapters.length === 0}
+                className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-3 text-sm font-bold text-white shadow-e2 hover:bg-brand/90 disabled:opacity-50 press"
+              >
+                {publishingAll ? (
+                  <Loader2 size={16} className="animate-spin" />
+                ) : (
+                  <CheckCircle2 size={16} />
+                )}
+                <span>সব অধ্যায় একসাথে পাবলিশ করুন</span>
+              </button>
+            </div>
+
+            {/* Chapters List */}
+            <div className="space-y-2.5 pt-2 border-t border-ink/10">
+              {chapters.map((entry) => {
+                const words = countWordsInBlocks(
+                  entry.draftBlocks.filter((b) => !b.hidden),
+                )
+                return (
+                  <div
+                    key={entry.chapter.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink/10 bg-paper p-3.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-ink truncate">
+                          {entry.chapter.idx}. {entry.chapter.title}
+                        </span>
+                        {entry.chapter.published_at && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Published
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-ink-3">
+                        <span>
+                          পৃষ্ঠা {entry.chapter.start_page ?? '?'}–
+                          {entry.chapter.end_page ?? '?'}
+                        </span>
+                        <span>{words.toLocaleString()} শব্দ</span>
+                        <span className="inline-flex items-center gap-1">
+                          <ImageIcon size={11} />
+                          {entry.figureCount} ছবি/ডায়াগ্রাম
+                        </span>
+                        {entry.quarantinedCount > 0 && (
+                          <span className="inline-flex items-center gap-1">
+                            <EyeOff size={11} />
+                            {entry.quarantinedCount} অটো-হাইড
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setReviewingChapterId(entry.chapter.id)}
+                      className="rounded-xl border border-brand/30 bg-brand-50 px-3.5 py-2 text-xs font-bold text-brand hover:bg-brand/10 press"
+                    >
+                      রিভিউ / ডায়াগ্রাম ক্রপ করুন
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        </section>
       )}
     </div>
   )
