@@ -1,12 +1,22 @@
 import { useState, useEffect, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Trophy, Zap, BookMarked, AlertTriangle, Sparkles,
   CheckCircle2, XCircle, Volume2, ArrowRight, RotateCcw,
-  Clock, Loader2, Play, History
+  Clock, Loader2, Play, History, type LucideIcon
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import { useDailySummary } from '../../hooks/useDailySummary'
+import { getDhakaTodayISO } from '../../lib/dhakaDate'
+import { applyQuizResult } from '../../lib/quizSrs'
+import { recordStreakIfEligible } from '../../lib/streak'
+import {
+  VOCAB_TRACKS,
+  getDedicatedTrackTopics,
+  getVocabTrack,
+  matchesVocabTrackSource,
+} from '../../lib/vocabTracks'
 import type { DictionaryWord, QuizSession } from '../../types'
 import {
   buildQuizQuestions,
@@ -17,6 +27,51 @@ import {
 import Logo from '../../components/Logo'
 
 type ScreenMode = 'setup' | 'playing' | 'report'
+type QuizCountOption = 5 | 10 | 20
+
+const QUIZ_COUNT_STORAGE_KEY = 'englipro_quiz_count'
+const QUIZ_COUNT_OPTIONS: readonly QuizCountOption[] = [5, 10, 20]
+
+function getStoredQuizCount(): QuizCountOption {
+  try {
+    const raw = localStorage.getItem(QUIZ_COUNT_STORAGE_KEY)
+    const parsed = Number(raw)
+    if (parsed === 5 || parsed === 10 || parsed === 20) {
+      return parsed
+    }
+  } catch {
+    // Ignore storage read issues
+  }
+  return 10
+}
+
+function toBnDigits(value: number): string {
+  const bn = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
+  return String(value).replace(/\d/g, d => bn[Number(d)])
+}
+
+function filterWordsForTrack(words: DictionaryWord[], trackId: string): DictionaryWord[] {
+  const track = getVocabTrack(trackId)
+  if (track.topicFilter === null) return words
+  if (track.topicFilter === 'general') {
+    const dedicatedTopics = getDedicatedTrackTopics()
+    return words.filter(w => !w.topic || !dedicatedTopics.includes(w.topic))
+  }
+  return words.filter(w => w.topic === track.topicFilter)
+}
+
+interface JoinedUserWordRow {
+  is_saved: boolean | null
+  is_seen: boolean | null
+  drip_set: number | null
+  next_review: string | null
+  source: string | null
+  word: DictionaryWord | DictionaryWord[] | null
+}
+
+interface JoinedWeakAnswerRow {
+  word: DictionaryWord | DictionaryWord[] | null
+}
 
 interface AnswerRecord {
   question: GeneratedQuestion
@@ -26,13 +81,16 @@ interface AnswerRecord {
 }
 
 export default function QuizPage() {
-  const { user } = useAuth()
+  const { user, profile } = useAuth()
+  const { refresh: refreshSummary } = useDailySummary()
+  const [searchParams] = useSearchParams()
 
   const [screen, setScreen] = useState<ScreenMode>('setup')
   const [loadingPool, setLoadingPool] = useState(true)
 
   // Word pools
   const [allBank, setAllBank] = useState<DictionaryWord[]>([])
+  const [dueWords, setDueWords] = useState<DictionaryWord[]>([])
   const [todayWords, setTodayWords] = useState<DictionaryWord[]>([])
   const [savedWords, setSavedWords] = useState<DictionaryWord[]>([])
   const [weakWords, setWeakWords] = useState<DictionaryWord[]>([])
@@ -40,7 +98,9 @@ export default function QuizPage() {
 
   // Setup choices
   const [quizType, setQuizType] = useState<QuizSourceType>('all')
+  const [selectedTrack, setSelectedTrack] = useState<string>(profile?.daily_track || 'general')
   const [questionMode, setQuestionMode] = useState<QuizQuestionMode>('mixed')
+  const [questionCount, setQuestionCount] = useState<QuizCountOption>(getStoredQuizCount)
   const [setupError, setSetupError] = useState<string | null>(null)
 
   // Active quiz state
@@ -50,9 +110,21 @@ export default function QuizPage() {
   const [answers, setAnswers] = useState<AnswerRecord[]>([])
   const [elapsedSecs, setElapsedSecs] = useState(0)
   const [savingReport, setSavingReport] = useState(false)
+  const [missedAddedCount, setMissedAddedCount] = useState(0)
 
   const questionStartRef = useRef<number>(Date.now())
   const timerRef = useRef<number | null>(null)
+  const trackManuallyChangedRef = useRef<boolean>(false)
+  const defaultSourcePickedRef = useRef<boolean>(false)
+  const answeredWordIdsRef = useRef<Set<string>>(new Set())
+  const pendingSrsRef = useRef<Promise<void>[]>([])
+  const reviewedDueInSessionRef = useRef<boolean>(false)
+
+  useEffect(() => {
+    if (!trackManuallyChangedRef.current && profile?.daily_track) {
+      setSelectedTrack(profile.daily_track)
+    }
+  }, [profile?.daily_track])
 
   // Load word pools & recent sessions
   const loadQuizData = async () => {
@@ -67,30 +139,73 @@ export default function QuizPage() {
       setAllBank(bank)
 
       if (user) {
-        // 1. User words (for today's drip set & saved words)
+        const today = getDhakaTodayISO()
+        const activeTrack = profile?.daily_track || 'general'
+
+        // 1. User words (due reviews, today's drip set & saved words)
         const { data: uWords } = await supabase
           .from('user_words')
-          .select('is_saved, drip_set, word:dictionary(*)')
+          .select('is_saved, is_seen, drip_set, next_review, source, word:dictionary(*)')
           .eq('user_id', user.id)
 
+        let nextDueWords: DictionaryWord[] = []
+        let nextTodayWords: DictionaryWord[] = []
+
         if (uWords) {
-          const normalized = (uWords as any[])
+          const normalized = (uWords as JoinedUserWordRow[])
             .map(r => ({
               ...r,
               word: Array.isArray(r.word) ? r.word[0] : r.word,
             }))
-            .filter(r => r.word)
+            .filter((r): r is JoinedUserWordRow & { word: DictionaryWord } => Boolean(r.word))
 
-          const dripRows = normalized.filter(r => r.drip_set !== null && r.drip_set !== undefined)
-          if (dripRows.length > 0) {
-            const maxSet = Math.max(...dripRows.map(r => r.drip_set))
-            setTodayWords(dripRows.filter(r => r.drip_set === maxSet).map(r => r.word))
-            setQuizType('today')
+          nextDueWords = normalized
+            .filter(
+              r =>
+                r.is_seen === true &&
+                r.next_review !== null &&
+                r.next_review <= today
+            )
+            .map(r => r.word)
+          setDueWords(nextDueWords)
+
+          const trackDripRows = normalized.filter(
+            r =>
+              r.drip_set !== null &&
+              r.drip_set !== undefined &&
+              matchesVocabTrackSource(r.source, activeTrack)
+          )
+          if (trackDripRows.length > 0) {
+            const maxSet = Math.max(...trackDripRows.map(r => r.drip_set ?? 0))
+            nextTodayWords = trackDripRows
+              .filter(r => r.drip_set === maxSet)
+              .map(r => r.word)
+            setTodayWords(nextTodayWords)
           } else {
             setTodayWords([])
           }
 
           setSavedWords(normalized.filter(r => r.is_saved).map(r => r.word))
+        } else {
+          setDueWords([])
+          setTodayWords([])
+          setSavedWords([])
+        }
+
+        // Default source selection on initial load or explicit ?source=due
+        const requestedSource = searchParams.get('source')
+        if (requestedSource === 'due' && nextDueWords.length > 0) {
+          setQuizType('due')
+          defaultSourcePickedRef.current = true
+        } else if (!defaultSourcePickedRef.current) {
+          if (nextDueWords.length > 0) {
+            setQuizType('due')
+          } else if (nextTodayWords.length > 0) {
+            setQuizType('today')
+          } else {
+            setQuizType('all')
+          }
+          defaultSourcePickedRef.current = true
         }
 
         // 2. Weak words (words answered incorrectly in previous quizzes)
@@ -105,11 +220,11 @@ export default function QuizPage() {
         if (wrongAns) {
           const seen = new Set<string>()
           const uniqueWeak: DictionaryWord[] = []
-          ;(wrongAns as any[]).forEach(r => {
+          ;(wrongAns as JoinedWeakAnswerRow[]).forEach(r => {
             const w = Array.isArray(r.word) ? r.word[0] : r.word
             if (w && !seen.has(w.id)) {
               seen.add(w.id)
-              uniqueWeak.push(w as DictionaryWord)
+              uniqueWeak.push(w)
             }
           })
           setWeakWords(uniqueWeak)
@@ -124,6 +239,12 @@ export default function QuizPage() {
           .limit(5)
 
         if (sessData) setRecentSessions(sessData as QuizSession[])
+      } else {
+        setDueWords([])
+        setTodayWords([])
+        setSavedWords([])
+        setWeakWords([])
+        setQuizType('all')
       }
     } catch (err) {
       console.error('Error loading quiz pools:', err)
@@ -134,7 +255,7 @@ export default function QuizPage() {
 
   useEffect(() => {
     loadQuizData()
-  }, [user])
+  }, [user, profile?.daily_track])
 
   // Quiz timer while playing
   useEffect(() => {
@@ -161,11 +282,23 @@ export default function QuizPage() {
     }
   }
 
+  const wordBankPool = filterWordsForTrack(allBank, selectedTrack)
+
   const getPoolForType = (type: QuizSourceType): DictionaryWord[] => {
+    if (type === 'due') return dueWords
     if (type === 'today') return todayWords
     if (type === 'saved') return savedWords
     if (type === 'weak') return weakWords
-    return allBank
+    return wordBankPool
+  }
+
+  const handleSelectQuestionCount = (count: QuizCountOption) => {
+    setQuestionCount(count)
+    try {
+      localStorage.setItem(QUIZ_COUNT_STORAGE_KEY, String(count))
+    } catch {
+      // Ignore storage write issues
+    }
   }
 
   const startQuiz = (overrideWords?: DictionaryWord[], overrideType?: QuizSourceType) => {
@@ -174,11 +307,20 @@ export default function QuizPage() {
     const pool = overrideWords || getPoolForType(activeType)
 
     if (pool.length === 0) {
-      setSetupError('এই বিভাগে কুইজ দেওয়ার মতো পর্যাপ্ত শব্দ এখনো নেই। অন্য একটি বিভাগ বেছে নিন।')
+      setSetupError('এই বিভাগে কুইজ দেওয়ার মতো পর্যাপ্ত শব্দ এখনো নেই। অন্য একটি বিভাগ বা ট্র্যাক বেছে নিন।')
       return
     }
 
-    const generated = buildQuizQuestions(pool, allBank, questionMode, Math.min(10, pool.length))
+    const generated = buildQuizQuestions(
+      pool,
+      allBank,
+      questionMode,
+      Math.min(questionCount, pool.length)
+    )
+    answeredWordIdsRef.current = new Set()
+    pendingSrsRef.current = []
+    reviewedDueInSessionRef.current = false
+    setMissedAddedCount(0)
     setQuestions(generated)
     setCurrentIdx(0)
     setSelectedOption(null)
@@ -204,6 +346,25 @@ export default function QuizPage() {
         timeSecs: timeSpent,
       },
     ])
+
+    const wordId = q.word.id
+    if (user && !wordId.startsWith('fallback-') && !answeredWordIdsRef.current.has(wordId)) {
+      answeredWordIdsRef.current.add(wordId)
+      const srsTask = applyQuizResult({
+        userId: user.id,
+        wordId,
+        correct: isCorrect,
+        today: getDhakaTodayISO(),
+      }).then(outcome => {
+        if (outcome.reviewedDueWord) {
+          reviewedDueInSessionRef.current = true
+        }
+        if (outcome.missedAddedToTomorrow) {
+          setMissedAddedCount(prev => prev + 1)
+        }
+      })
+      pendingSrsRef.current.push(srsTask)
+    }
   }
 
   const handleNextOrFinish = async () => {
@@ -219,14 +380,21 @@ export default function QuizPage() {
     if (user) {
       setSavingReport(true)
       try {
+        await Promise.all(pendingSrsRef.current)
+        if (reviewedDueInSessionRef.current) {
+          await recordStreakIfEligible(user.id)
+          await refreshSummary()
+        }
+
         const correctCount = answers.filter(a => a.isCorrect).length
         const scorePct = Math.round((correctCount / questions.length) * 100)
+        const sessionQuizType = quizType === 'due' ? 'weak' : quizType
 
         const { data: sessionRow, error: sessErr } = await supabase
           .from('quiz_sessions')
           .insert({
             user_id: user.id,
-            quiz_type: quizType,
+            quiz_type: sessionQuizType,
             question_type: questionMode,
             total_q: questions.length,
             correct: correctCount,
@@ -274,9 +442,17 @@ export default function QuizPage() {
       title: string
       sub: string
       count: number
-      icon: any
+      icon: LucideIcon
       needsLogin?: boolean
     }[] = [
+      {
+        id: 'due',
+        title: 'আজকের রিভিশন (Due)',
+        sub: 'রিভিশনের সময় হয়েছে এমন শব্দ থেকে কুইজ',
+        count: dueWords.length,
+        icon: RotateCcw,
+        needsLogin: true,
+      },
       {
         id: 'today',
         title: 'আজকের সেটের শব্দ (Daily Set)',
@@ -304,14 +480,14 @@ export default function QuizPage() {
       {
         id: 'all',
         title: 'সব শব্দ থেকে কুইজ (Word Bank)',
-        sub: 'সম্পূর্ণ ওয়ার্ড ব্যাংক থেকে র‍্যান্ডম প্রশ্ন',
-        count: allBank.length,
+        sub: 'ট্র্যাক বেছে নিয়ে ওয়ার্ড ব্যাংক থেকে র‍্যান্ডম প্রশ্ন',
+        count: wordBankPool.length,
         icon: Sparkles,
       },
     ]
 
     return (
-      <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+      <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-5 animate-fade-in font-ui">
         <header className="flex items-center justify-between pb-2 border-b border-slate-200">
           <Logo className="h-9 w-auto" />
           <span className="text-xs font-bold px-3 py-1 rounded-full bg-emerald-50 text-[#0A5C46] border border-emerald-200 flex items-center gap-1.5">
@@ -345,45 +521,77 @@ export default function QuizPage() {
                 {sourceCards.map(card => {
                   const Icon = card.icon
                   const isActive = quizType === card.id
-                  const disabled = card.count === 0
+                  const disabled = card.id === 'all' ? allBank.length === 0 : card.count === 0
                   return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => {
-                        setQuizType(card.id)
-                        setSetupError(null)
-                      }}
-                      className={`w-full text-left p-4 rounded-2xl border transition-all flex items-center gap-3.5 ${
-                        disabled
-                          ? 'bg-white/60 border-slate-200 opacity-55 cursor-not-allowed'
-                          : isActive
-                          ? 'bg-[#F0FAF5] border-[#0A5C46] shadow-sm'
-                          : 'bg-white border-[#E8E3DA] hover:border-slate-300'
-                      }`}
-                    >
-                      <div
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                          isActive ? 'bg-[#0A5C46] text-white' : 'bg-slate-100 text-slate-600'
+                    <div key={card.id} className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          setQuizType(card.id)
+                          setSetupError(null)
+                        }}
+                        className={`w-full text-left p-4 rounded-2xl border transition-all flex items-center gap-3.5 ${
+                          disabled
+                            ? 'bg-white/60 border-slate-200 opacity-55 cursor-not-allowed'
+                            : isActive
+                            ? 'bg-[#F0FAF5] border-[#0A5C46] shadow-sm'
+                            : 'bg-white border-[#E8E3DA] hover:border-slate-300'
                         }`}
                       >
-                        <Icon size={19} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-bold text-[#0B2A22]">{card.title}</p>
-                        <p className="text-xs text-slate-500 mt-0.5">{card.sub}</p>
-                      </div>
-                      <span
-                        className={`text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                          isActive
-                            ? 'bg-[#0A5C46] text-white'
-                            : 'bg-slate-100 text-slate-600 border border-slate-200'
-                        }`}
-                      >
-                        {card.count} শব্দ
-                      </span>
-                    </button>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                            isActive ? 'bg-[#0A5C46] text-white' : 'bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          <Icon size={19} />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-bold text-[#0B2A22]">{card.title}</p>
+                          <p className="text-xs text-slate-500 mt-0.5">{card.sub}</p>
+                        </div>
+                        <span
+                          className={`text-[11px] font-bold px-2.5 py-1 rounded-full shrink-0 ${
+                            isActive
+                              ? 'bg-[#0A5C46] text-white'
+                              : 'bg-slate-100 text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {card.count} শব্দ
+                        </span>
+                      </button>
+
+                      {card.id === 'all' && isActive && (
+                        <div className="px-3 py-2.5 rounded-2xl bg-white border border-[#E8E3DA] space-y-2">
+                          <p className="text-[11px] font-bold text-slate-500">
+                            Word Bank ট্র্যাক নির্বাচন করুন:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {VOCAB_TRACKS.map(track => {
+                              const trackActive = selectedTrack === track.id
+                              return (
+                                <button
+                                  key={track.id}
+                                  type="button"
+                                  onClick={() => {
+                                    trackManuallyChangedRef.current = true
+                                    setSelectedTrack(track.id)
+                                    setSetupError(null)
+                                  }}
+                                  className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                                    trackActive
+                                      ? 'bg-[#0A5C46] text-white border-[#0A5C46] shadow-sm'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300'
+                                  }`}
+                                >
+                                  {track.labelBn}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   )
                 })}
               </div>
@@ -416,6 +624,32 @@ export default function QuizPage() {
                       }`}
                     >
                       {mode.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Question Count Selection */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                ৩. প্রশ্নের সংখ্যা
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {QUIZ_COUNT_OPTIONS.map(count => {
+                  const active = questionCount === count
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => handleSelectQuestionCount(count)}
+                      className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all ${
+                        active
+                          ? 'bg-[#0A5C46] text-white border-[#0A5C46] shadow-sm'
+                          : 'bg-white text-slate-700 border-[#E8E3DA] hover:border-slate-300'
+                      }`}
+                    >
+                      {toBnDigits(count)}টি প্রশ্ন
                     </button>
                   )
                 })}
@@ -477,7 +711,7 @@ export default function QuizPage() {
     const currentScore = answers.filter(a => a.isCorrect).length
 
     return (
-      <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+      <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-5 animate-fade-in font-ui">
         {/* Top bar */}
         <div className="flex items-center justify-between pb-2 border-b border-slate-200">
           <span className="text-xs font-bold text-[#0A5C46] bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
@@ -609,9 +843,10 @@ export default function QuizPage() {
   const totalCount = questions.length || 1
   const scorePct = Math.round((correctCount / totalCount) * 100)
   const wrongAnswers = answers.filter(a => !a.isCorrect)
+  const missedBannerCount = missedAddedCount > 0 ? missedAddedCount : wrongAnswers.length
 
   return (
-    <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+    <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-5 animate-fade-in font-ui">
       <header className="flex items-center justify-between pb-2 border-b border-slate-200">
         <Logo className="h-9 w-auto" />
         {savingReport && (
@@ -640,6 +875,11 @@ export default function QuizPage() {
             ? 'ভালো চেষ্টা! ভুল শব্দগুলো আরেকবার দেখে নিলে পুরোপুরি আয়ত্তে চলে আসবে।'
             : 'চিন্তা নেই! দুর্বল শব্দগুলো নিয়ে আরেকবার প্র্যাকটিস করুন।'}
         </p>
+        {user && wrongAnswers.length > 0 && (
+          <p className="text-xs font-bold text-[#0A5C46] bg-white/80 border border-emerald-200 rounded-xl px-3 py-2 inline-block">
+            {missedBannerCount}টি ভুল শব্দ আগামীকালের রিভিশনে যুক্ত হয়েছে
+          </p>
+        )}
       </div>
 
       {/* Wrong Answers Breakdown + Practice Weak Words */}

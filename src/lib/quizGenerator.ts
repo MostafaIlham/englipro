@@ -1,6 +1,6 @@
 import type { DictionaryWord } from '../types'
 
-export type QuizSourceType = 'today' | 'saved' | 'weak' | 'all'
+export type QuizSourceType = 'due' | 'today' | 'saved' | 'weak' | 'all'
 export type QuizQuestionMode = 'mixed' | 'meaning' | 'synonym' | 'fill_blank'
 export type ConcreteQuestionType = 'meaning' | 'synonym' | 'fill_blank'
 
