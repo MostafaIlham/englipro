@@ -14,8 +14,9 @@ import {
   LEITNER_INTERVAL_DAYS,
   type JoinedDailyWord,
 } from '../../lib/dailyDrip'
-import { addDhakaDaysISO, getDhakaTodayISO } from '../../lib/dhakaDate'
+import { addDhakaDaysISO, dhakaDayStartISO, getDhakaTodayISO } from '../../lib/dhakaDate'
 import { reviewWordWithFSRS, isWordLeech } from '../../lib/fsrsScheduler'
+import { recordStreakIfEligible } from '../../lib/streak'
 import { useDailySummary } from '../../hooks/useDailySummary'
 
 type DailyTab = 'current' | 'review' | 'learned'
@@ -113,14 +114,25 @@ export default function DailyWords() {
     const today = getDhakaTodayISO()
     const intervalDays = Math.max(1, LEITNER_INTERVAL_DAYS[item.leitner_box || 1] || 1)
     const nextReview = addDhakaDaysISO(today, intervalDays)
+    const nowISO = new Date().toISOString()
+    const updatePayload: {
+      is_seen: boolean
+      last_reviewed: string
+      next_review: string
+      seen_at?: string
+    } = {
+      is_seen: true,
+      last_reviewed: today,
+      next_review: nextReview,
+    }
+    if (!item.is_seen) {
+      updatePayload.seen_at = nowISO
+    }
+
     try {
       const { error } = await supabase
         .from('user_words')
-        .update({
-          is_seen: true,
-          last_reviewed: today,
-          next_review: nextReview,
-        })
+        .update(updatePayload)
         .eq('id', item.id)
         .eq('user_id', user.id)
 
@@ -131,6 +143,13 @@ export default function DailyWords() {
         const exists = prev.some(w => w.id === item.id)
         return exists ? prev.map(w => (w.id === item.id ? updated : w)) : [...prev, updated]
       })
+
+      const nextLearnedCount = currentSetWords.some(w => w.id === item.id)
+        ? currentSetWords.filter(w => (w.id === item.id ? true : w.is_seen)).length
+        : learnedToday + (item.is_seen ? 0 : 1)
+      if (nextLearnedCount >= goal || nextLearnedCount >= dailyGoal) {
+        await recordStreakIfEligible(user.id)
+      }
       await refreshSummary()
     } catch (err) {
       console.error('Error marking word learned:', err)
@@ -207,15 +226,29 @@ export default function DailyWords() {
       const fsrsResult = await reviewWordWithFSRS(current.word_id || current.id, gotIt, responseMs)
       const nextBox = fsrsResult.leitnerBox
       const nextReview = fsrsResult.nextReviewISO < minTomorrow ? minTomorrow : fsrsResult.nextReviewISO
+      const nowISO = new Date().toISOString()
+
+      const updatePayload: {
+        is_seen: boolean
+        leitner_box: 1 | 2 | 3 | 4 | 5
+        next_review: string
+        last_reviewed: string
+        last_reviewed_at: string
+        seen_at?: string
+      } = {
+        is_seen: true,
+        leitner_box: nextBox,
+        next_review: nextReview,
+        last_reviewed: today,
+        last_reviewed_at: nowISO,
+      }
+      if (!current.is_seen) {
+        updatePayload.seen_at = nowISO
+      }
 
       const { error } = await supabase
         .from('user_words')
-        .update({
-          is_seen: true,
-          leitner_box: nextBox,
-          next_review: nextReview,
-          last_reviewed: today,
-        })
+        .update(updatePayload)
         .eq('id', current.id)
         .eq('user_id', user.id)
 
@@ -235,6 +268,37 @@ export default function DailyWords() {
         return exists ? prev.map(w => (w.id === current.id ? updated : w)) : [...prev, updated]
       })
       setDueReviewWords(prev => prev.filter(w => w.id !== current.id))
+
+      const nextLearnedCount = currentSetWords.some(w => w.id === current.id)
+        ? currentSetWords.filter(w => (w.id === current.id ? true : w.is_seen)).length
+        : learnedToday
+      let streakEligible = nextLearnedCount >= goal || nextLearnedCount >= dailyGoal
+
+      if (!streakEligible) {
+        const todayStartISO = dhakaDayStartISO(today)
+        const [dueAfterRes, doneAfterRes] = await Promise.all([
+          supabase
+            .from('user_words')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', user.id)
+            .eq('is_seen', true)
+            .not('next_review', 'is', null)
+            .lte('next_review', today),
+          supabase
+            .from('user_words')
+            .select('id', { count: 'exact', head: true })
+            .eq('user_id', user.id)
+            .gte('last_reviewed_at', todayStartISO),
+        ])
+        const remainingDue = dueAfterRes.count ?? 0
+        const reviewsDoneToday = doneAfterRes.count ?? 0
+        const dueAtStart = remainingDue + reviewsDoneToday
+        streakEligible = dueAtStart > 0 && reviewsDoneToday >= Math.min(5, dueAtStart)
+      }
+
+      if (streakEligible) {
+        await recordStreakIfEligible(user.id)
+      }
       await refreshSummary()
 
       if (flashIndex + 1 < flashcardQueue.length) {

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useId } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
-import { getDhakaTodayISO } from '../lib/dhakaDate'
+import { dhakaDayStartISO, getDhakaTodayISO } from '../lib/dhakaDate'
 
 const DAILY_SUMMARY_REFRESH_EVENT = 'daily-summary:refresh'
 
@@ -69,9 +69,10 @@ export function useDailySummary(): DailySummary {
     }
 
     const today = getDhakaTodayISO()
+    const todayStartISO = dhakaDayStartISO(today)
 
     try {
-      const [dripRes, dueRes, profileRes] = await Promise.all([
+      const [dripRes, dueRes, reviewsDoneRes, profileRes] = await Promise.all([
         supabase
           .from('user_words')
           .select('drip_set, is_seen')
@@ -84,6 +85,11 @@ export function useDailySummary(): DailySummary {
           .eq('is_seen', true)
           .not('next_review', 'is', null)
           .lte('next_review', today),
+        supabase
+          .from('user_words')
+          .select('id', { count: 'exact', head: true })
+          .eq('user_id', user.id)
+          .gte('last_reviewed_at', todayStartISO),
         supabase
           .from('profiles')
           .select('streak, daily_goal')
@@ -111,7 +117,11 @@ export function useDailySummary(): DailySummary {
       }
 
       const dueReviewsCount = dueRes.count ?? 0
-      const doneToday = goal > 0 && learnedToday >= goal
+      const reviewsDoneToday = reviewsDoneRes.count ?? 0
+      const dueAtStart = dueReviewsCount + reviewsDoneToday
+      const doneToday =
+        (goal > 0 && learnedToday >= goal) ||
+        (dueAtStart > 0 && reviewsDoneToday >= Math.min(5, dueAtStart))
 
       setState({
         goal,
