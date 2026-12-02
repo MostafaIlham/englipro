@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
@@ -69,6 +69,17 @@ export default function DailyWords() {
 
   // Learned filter
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
+  const streakSyncRef = useRef(false)
+
+  useEffect(() => {
+    if (!user || summaryLoading || !doneToday || streak !== 0 || streakSyncRef.current) return
+    streakSyncRef.current = true
+    void recordStreakIfEligible(user.id).then(updatedStreak => {
+      if (updatedStreak !== null) {
+        void refreshSummary()
+      }
+    })
+  }, [user, summaryLoading, doneToday, streak, refreshSummary])
 
   const refreshState = async (trackOverride?: string) => {
     if (!user) return
@@ -654,7 +665,7 @@ export default function DailyWords() {
   }
 
   return (
-    <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
+    <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-5 animate-fade-in font-ui">
       {/* Top Bar */}
       <header className="flex items-center justify-between pb-2 border-b border-slate-200">
         <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A5C46]">
@@ -670,7 +681,7 @@ export default function DailyWords() {
           দৈনিক শব্দভাণ্ডার (Daily Words)
         </h1>
         <p className="text-xs text-slate-600 mt-1">
-          আপনার লক্ষ্য ({goal}টি শব্দ/সেট): Basic → BCS → Advanced ক্রমে সাজানো। আগের সেট শেষ হলেই পরের সেট আনলক হবে।
+          আপনার লক্ষ্য: {dailyGoal}টি শব্দ/সেট · আগের সেট শেষ হলে পরেরটি আনলক হবে।
         </p>
         <div className="mt-2.5 flex items-center gap-2 flex-wrap text-[11px] font-bold">
           <span className="px-2.5 py-1 rounded-full bg-[#FFF5D6] text-[#92580A]">
@@ -803,10 +814,18 @@ export default function DailyWords() {
                           : currentSetWords
                       )
                     }
-                    className="btn-primary w-full text-sm py-2.5"
+                    className={
+                      isCurrentSetFinished
+                        ? 'w-full rounded-full py-2.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2 bg-white border border-[#0A5C46] text-[#0A5C46] hover:bg-emerald-50 transition-colors'
+                        : 'btn-primary w-full text-sm py-2.5'
+                    }
                   >
                     <Layers size={16} />
-                    <span>ফ্ল্যাশকার্ড দিয়ে শিখুন (Flashcards)</span>
+                    <span>
+                      {isCurrentSetFinished
+                        ? 'আবার ফ্ল্যাশকার্ডে ঝালিয়ে নিন'
+                        : 'ফ্ল্যাশকার্ড দিয়ে শিখুন (Flashcards)'}
+                    </span>
                   </button>
                 )}
               </div>
