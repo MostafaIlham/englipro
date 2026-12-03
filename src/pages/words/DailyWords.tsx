@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
   Sparkles, Lock, Unlock, LogIn, Bookmark, BookmarkCheck,
-  BookOpen, Check, X
+  BookOpen, Check, X, Flame
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -33,6 +33,7 @@ function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
 
 export default function DailyWords() {
   const { user, profile, loading: authLoading, refreshProfile } = useAuth()
+  const [searchParams] = useSearchParams()
   const dailyGoal = profile?.daily_goal || 10
   const {
     goal,
@@ -44,11 +45,20 @@ export default function DailyWords() {
     refresh: refreshSummary,
   } = useDailySummary()
 
+  const paramTrack = searchParams.get('track')
+  const paramTab = searchParams.get('tab')
+
   const [activeTrack, setActiveTrack] = useState<string>(() =>
-    getVocabTrack(profile?.daily_track).id
+    paramTrack && VOCAB_TRACKS.some(t => t.id === paramTrack)
+      ? paramTrack
+      : getVocabTrack(profile?.daily_track).id
   )
   const [switchingTrack, setSwitchingTrack] = useState(false)
-  const [activeTab, setActiveTab] = useState<DailyTab>('current')
+  const [activeTab, setActiveTab] = useState<DailyTab>(() =>
+    paramTab === 'review' || paramTab === 'learned' || paramTab === 'current'
+      ? paramTab
+      : 'current'
+  )
   const [loading, setLoading] = useState(true)
   const [unlocking, setUnlocking] = useState(false)
 
@@ -105,10 +115,18 @@ export default function DailyWords() {
   }
 
   useEffect(() => {
-    if (profile?.daily_track) {
+    if (paramTrack && VOCAB_TRACKS.some(t => t.id === paramTrack)) {
+      setActiveTrack(paramTrack)
+    } else if (profile?.daily_track) {
       setActiveTrack(getVocabTrack(profile.daily_track).id)
     }
-  }, [profile?.daily_track])
+  }, [paramTrack, profile?.daily_track])
+
+  useEffect(() => {
+    if (paramTab === 'review' || paramTab === 'learned' || paramTab === 'current') {
+      setActiveTab(paramTab)
+    }
+  }, [paramTab])
 
   useEffect(() => {
     if (authLoading) return
@@ -684,39 +702,51 @@ export default function DailyWords() {
             </div>
           </div>
 
-          {/* Thumb-Zone Grade Buttons (56px tall, equal width) */}
+          {/* Flashcard Reveal-Before-Grade: Hide grade buttons until card is flipped */}
           <div className="space-y-2.5 pt-1">
-            <div className="grid grid-cols-2 gap-3">
+            {!isFlipped ? (
               <button
                 type="button"
-                onClick={() => {
-                  navigator.vibrate?.(8)
-                  void handleFlashcardResult(false)
-                }}
-                disabled={updatingCard}
-                className="h-14 rounded-2xl bg-terra-soft text-terra border border-terra/20 font-semibold flex flex-col items-center justify-center press disabled:opacity-60"
+                onClick={() => setIsFlipped(true)}
+                className="w-full h-14 rounded-2xl bg-brand text-white font-bold text-sm shadow-e1 flex items-center justify-center press"
               >
-                <span className="text-sm leading-tight">আবার</span>
-                <span className="text-[11px] font-medium opacity-85 leading-tight">কাল দেখাব</span>
+                উত্তর দেখুন
               </button>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.vibrate?.(8)
+                      void handleFlashcardResult(false)
+                    }}
+                    disabled={updatingCard}
+                    className="h-14 rounded-2xl bg-terra-soft text-terra border border-terra/20 font-semibold flex flex-col items-center justify-center press disabled:opacity-60"
+                  >
+                    <span className="text-sm leading-tight">আবার</span>
+                    <span className="text-xs font-medium opacity-85 leading-tight">কাল দেখাব</span>
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.vibrate?.(8)
-                  void handleFlashcardResult(true)
-                }}
-                disabled={updatingCard}
-                className="h-14 rounded-2xl bg-brand text-white font-semibold shadow-e1 flex flex-col items-center justify-center press disabled:opacity-60"
-              >
-                <span className="text-sm leading-tight">জানি</span>
-                <span className="text-[11px] font-medium text-white/80 leading-tight">আরও পরে দেখাব</span>
-              </button>
-            </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.vibrate?.(8)
+                      void handleFlashcardResult(true)
+                    }}
+                    disabled={updatingCard}
+                    className="h-14 rounded-2xl bg-brand text-white font-semibold shadow-e1 flex flex-col items-center justify-center press disabled:opacity-60"
+                  >
+                    <span className="text-sm leading-tight">জানি</span>
+                    <span className="text-xs font-medium text-white/85 leading-tight">আরও পরে দেখাব</span>
+                  </button>
+                </div>
 
-            <p className="text-center text-[11px] text-ink-3">
-              বাঁয়ে সোয়াইপ = আবার · ডানে সোয়াইপ = জানি
-            </p>
+                <p className="text-center text-xs text-ink-3">
+                  বাঁয়ে সোয়াইপ = আবার · ডানে সোয়াইপ = জানি
+                </p>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -744,8 +774,9 @@ export default function DailyWords() {
             আপনার লক্ষ্য: {dailyGoal}টি শব্দ/সেট · আগের সেট শেষ হলে পরেরটি আনলক হবে।
           </p>
           <div className="mt-3 flex items-center gap-2 flex-wrap text-xs font-semibold">
-            <span className="px-3 py-1 rounded-full bg-gold-soft text-gold-ink tabular-nums">
-              {summaryLoading ? 'ধারাবাহিকতা: —' : `🔥 ${streak} দিন`}
+            <span className="px-3 py-1 rounded-full bg-gold-soft text-gold-ink tabular-nums inline-flex items-center gap-1">
+              <Flame size={13} />
+              <span>{summaryLoading ? 'ধারাবাহিকতা: —' : `${streak} দিন`}</span>
             </span>
             <span className="px-3 py-1 rounded-full bg-brand-50 text-brand tabular-nums">
               {summaryLoading
@@ -757,30 +788,60 @@ export default function DailyWords() {
           </div>
         </div>
 
-        {/* Track Switcher: Horizontal Snapping Pill Row */}
+        {/* Walnut Book-Spine Track Switcher */}
         <div
-          className="flex items-center gap-2 overflow-x-auto scrollbar-none snap-x py-1"
+          className="walnut-cabinet rounded-[24px] p-4 sm:p-5 text-paper shadow-e1"
           role="group"
           aria-label="শব্দভাণ্ডার ট্র্যাক"
         >
-          {VOCAB_TRACKS.map(track => {
-            const isActive = activeTrack === track.id
-            return (
-              <button
-                key={track.id}
-                type="button"
-                disabled={switchingTrack}
-                onClick={() => void handleSwitchTrack(track.id)}
-                className={`text-xs transition-colors disabled:opacity-60 ${
-                  isActive
-                    ? 'bg-brand text-surface font-semibold px-3.5 py-1.5 rounded-full shadow-e1 press shrink-0 snap-start'
-                    : 'bg-transparent text-ink-3 hover:text-ink hover:bg-surface-2/70 font-medium px-3.5 py-1.5 rounded-full press shrink-0 snap-start'
-                }`}
-              >
-                {track.labelBn}
-              </button>
-            )
-          })}
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <span className="text-xs font-semibold text-amber-200/90">
+              ভোকাবুলারি ট্র্যাক বেছে নিন
+            </span>
+            <span className="text-xs text-white/75">
+              সব ট্র্যাক একই দৈনিক লুপে চলে
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 items-end px-1">
+            {VOCAB_TRACKS.map((track, idx) => {
+              const isActive = activeTrack === track.id
+              const spineStyles = [
+                'bg-[#0A5C46] border-leaf/60 h-[74px]',
+                'bg-[#0B4F6C] border-sky-300/60 h-[82px]',
+                'bg-[#3B1D60] border-amber-300/70 h-[78px]',
+                'bg-[#8C3B19] border-gold/70 h-[70px]',
+              ]
+              const spineCls = spineStyles[idx % spineStyles.length]
+
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  disabled={switchingTrack}
+                  onClick={() => void handleSwitchTrack(track.id)}
+                  className={`press ${spineCls} rounded-t-lg rounded-b-[3px] border-t-[3px] px-2 py-2 flex flex-col items-center justify-between text-white shadow-e2 transition-transform disabled:opacity-60 ${
+                    isActive
+                      ? '-translate-y-1.5 ring-2 ring-leaf'
+                      : 'opacity-80 hover:opacity-100'
+                  }`}
+                >
+                  <span className="w-5 h-[2px] rounded-full bg-white/40" />
+                  <span className="font-serif font-bold text-xs leading-tight text-center line-clamp-2">
+                    {track.labelBn}
+                  </span>
+                  <span
+                    className={`text-xs font-semibold ${
+                      isActive ? 'text-leaf' : 'text-white/70'
+                    }`}
+                  >
+                    {isActive ? 'চালু ✓' : 'ট্র্যাক'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+          <div className="shelf-plank w-full mt-2.5" />
         </div>
 
         {/* Smart Catch-Up Backlog Banner */}

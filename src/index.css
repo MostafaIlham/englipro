@@ -80,6 +80,7 @@
     background-color: rgb(var(--paper));
     color: rgb(var(--ink));
     font-family: 'Inter', 'Hind Siliguri', system-ui, sans-serif;
+    overflow-x: hidden;
   }
 }
 
@@ -398,5 +399,163 @@
 
   .streak-done::after {
     display: none;
+  }
+}
+
+/* ─── Phase 1 Editorial Tactile Surfaces & Desktop-Safe Hover Motions ────── */
+
+.walnut-cabinet {
+  background-color: #3B2415;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(126, 78, 42, 0.26) 0%, rgba(30, 16, 8, 0.54) 85%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 224, 185, 0.025) 0px,
+      rgba(255, 224, 185, 0.025) 2px,
+      transparent 2px,
+      transparent 12px,
+      rgba(16, 8, 3, 0.15) 12px,
+      rgba(16, 8, 3, 0.15) 14px,
+      transparent 14px,
+      transparent 26px
+    );
+}
+
+.newsstand-rack {
+  background-color: #142821;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(201, 154, 46, 0.14) 0%, rgba(10, 22, 18, 0.6) 80%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 250, 235, 0.022) 0px,
+      rgba(255, 250, 235, 0.022) 1px,
+      transparent 1px,
+      transparent 14px
+    );
+}
+
+.shelf-plank {
+  height: 15px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #8B5C33 0%, #6E4624 34%, #4B2E16 42%, #351E0E 100%);
+  box-shadow:
+    0 12px 20px -4px rgba(10, 5, 2, 0.6),
+    0 3px 6px rgba(10, 5, 2, 0.4),
+    inset 0 1px 0 rgba(255, 232, 200, 0.28);
+}
+
+.brass-rail {
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #E8C26A 0%, #C99A2E 52%, #7D5411 100%);
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 248, 225, 0.5);
+}
+
+.book-shell {
+  position: relative;
+  border-radius: 3px 10px 10px 3px;
+  border-right: 4px solid #EAE0CC;
+  overflow: hidden;
+  background: #FAF6EE;
+  box-shadow: 6px 12px 22px rgba(14, 7, 2, 0.5), 2px 3px 6px rgba(14, 7, 2, 0.32);
+}
+
+.book-shell::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 11px;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.26) 0%,
+    rgba(255, 255, 255, 0.22) 35%,
+    rgba(0, 0, 0, 0.12) 65%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.broadsheet-card {
+  position: relative;
+  background: linear-gradient(180deg, #FCF8EE 0%, #F4ECDC 100%);
+  border-radius: 8px 8px 4px 4px;
+  box-shadow: 0 10px 20px -6px rgba(6, 14, 11, 0.5), 0 2px 5px rgba(6, 14, 11, 0.3);
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.art-card {
+  background: #FFFFFF;
+  border-radius: 22px;
+  box-shadow: 0 12px 28px -12px rgba(27, 31, 28, 0.12), 0 2px 6px rgba(27, 31, 28, 0.04);
+  border: 1px solid rgba(27, 31, 28, 0.06);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.sticker-tile {
+  background: #FFFFFF;
+  border-radius: 20px;
+  box-shadow: 0 14px 28px -10px rgba(27, 31, 28, 0.16), 0 2px 6px rgba(27, 31, 28, 0.06);
+  border: 1px solid rgba(27, 31, 28, 0.06);
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hl-mark {
+  position: relative;
+  display: inline-block;
+  z-index: 1;
+}
+
+.hl-mark::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  bottom: 2px;
+  height: 32%;
+  background: rgba(217, 249, 157, 0.75);
+  transform: rotate(-1deg);
+  border-radius: 4px;
+  z-index: -1;
+}
+
+.hover-lift {
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.book-hover-tilt {
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.img-zoom {
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.arrow-slide {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .hover-lift:hover {
+    transform: translateY(-4px);
+  }
+  .group:hover .book-hover-tilt {
+    transform: translateY(-8px) rotate(-1.5deg) scale(1.02);
+  }
+  .group:hover .img-zoom {
+    transform: scale(1.06);
+  }
+  .group:hover .arrow-slide {
+    transform: translateX(4px);
+  }
+  .group:hover .broadsheet-card {
+    transform: translateY(-7px) rotate(-1deg);
+  }
+  .art-card:hover {
+    transform: translateY(-5px);
+  }
+  .sticker-tile:hover {
+    transform: translateY(-6px) rotate(0deg) scale(1.06);
   }
 }

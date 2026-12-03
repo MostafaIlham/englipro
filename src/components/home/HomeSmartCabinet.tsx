@@ -1,0 +1,457 @@
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowRight, BookOpen, Bookmark, Newspaper } from 'lucide-react'
+import type { Article } from '../../types'
+import type { VocabTrackConfig } from '../../lib/vocabTracks'
+import { Skeleton } from '../ui/Skeleton'
+
+export interface CabinetBookItem {
+  id: string
+  title: string
+  author: string | null
+  cover_url: string | null
+  chapterCount: number
+  readChaptersCount: number
+}
+
+export interface HomeSmartCabinetProps {
+  books: CabinetBookItem[]
+  articles: Article[]
+  vocabTracks: readonly VocabTrackConfig[]
+  savedWordsCount: number
+  loading?: boolean
+}
+
+type CabinetTab = 'books' | 'newspaper' | 'vault'
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
+
+function toBnDigits(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d)
+}
+
+function upgradeCoverUrl(url?: string | null): string | undefined {
+  if (!url) return undefined
+  if (url.includes('ichef.bbci.co.uk')) {
+    return url.replace(/\/(240|320|400|480)\//, '/976/')
+  }
+  return url
+}
+
+function extractArticleExcerpt(art: Article): string {
+  if (art.subtitle && art.subtitle.trim()) return art.subtitle.trim()
+  const cleaned = (art.body_md || '')
+    .replace(/[#*_`>[\]()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned || 'ট্যাপ-টু-ট্রান্সলেট সহ মূল সম্পাদকীয় পাঠ।'
+}
+
+function BookCoverShell({ book }: { book: CabinetBookItem }) {
+  const [imgBroken, setImgBroken] = useState(false)
+  const resolved = upgradeCoverUrl(book.cover_url)
+
+  if (resolved && !imgBroken) {
+    return (
+      <img
+        src={resolved}
+        alt={book.title}
+        onError={() => setImgBroken(true)}
+        className="w-full h-full object-cover block"
+        loading="lazy"
+      />
+    )
+  }
+
+  return (
+    <div className="w-full h-full bg-gradient-to-br from-[#FBF8F1] via-[#F2E9D6] to-[#E6D9BE] p-2.5 sm:p-3 flex flex-col justify-between text-center border border-ink/10">
+      <span className="text-xs font-semibold uppercase tracking-widest text-brand line-clamp-1">
+        EngliPro
+      </span>
+      <div className="my-auto space-y-1">
+        <p className="font-serif font-bold text-xs sm:text-sm text-ink leading-snug line-clamp-3">
+          {book.title}
+        </p>
+        <div className="w-8 h-[2px] bg-terra mx-auto rounded-full" />
+      </div>
+      <span className="text-xs font-medium text-ink-3 line-clamp-1">
+        {book.author || 'Reader Edition'}
+      </span>
+    </div>
+  )
+}
+
+function BroadsheetCoverMedia({ art }: { art: Article }) {
+  const [imgBroken, setImgBroken] = useState(false)
+  const resolved = upgradeCoverUrl(art.cover_image)
+
+  if (resolved && !imgBroken) {
+    return (
+      <img
+        src={resolved}
+        alt={art.title}
+        referrerPolicy="no-referrer"
+        onError={() => setImgBroken(true)}
+        className="img-zoom w-full h-full object-cover block"
+        loading="lazy"
+      />
+    )
+  }
+
+  return (
+    <div className="img-zoom w-full h-full bg-gradient-to-br from-[#145341] via-[#0A5C46] to-[#052920] flex items-end p-2.5">
+      <span className="font-serif text-xs font-semibold text-leaf/90 line-clamp-1">
+        {art.source || 'EngliPro Editorial'}
+      </span>
+    </div>
+  )
+}
+
+const TRACK_SHELL_PALETTES = [
+  'from-[#0A5C46] to-[#063D2F] border-leaf/70 text-white',
+  'from-[#0B4F6C] to-[#073347] border-sky-200/70 text-white',
+  'from-[#3B1D60] to-[#24103D] border-amber-300/80 text-white',
+  'from-[#8C3B19] to-[#59230D] border-gold/80 text-white',
+]
+
+export default function HomeSmartCabinet({
+  books,
+  articles,
+  vocabTracks,
+  savedWordsCount,
+  loading = false,
+}: HomeSmartCabinetProps) {
+  const [activeTab, setActiveTab] = useState<CabinetTab>('books')
+  const isNewspaper = activeTab === 'newspaper'
+
+  const prioritizedBooks = [...books]
+    .sort((a, b) => {
+      const aInProg =
+        a.readChaptersCount > 0 && a.readChaptersCount < a.chapterCount ? 2 : a.readChaptersCount > 0 ? 1 : 0
+      const bInProg =
+        b.readChaptersCount > 0 && b.readChaptersCount < b.chapterCount ? 2 : b.readChaptersCount > 0 ? 1 : 0
+      return bInProg - aInProg
+    })
+    .slice(0, 3)
+
+  const latestArticles = articles.slice(0, 3)
+
+  const headerMeta: Record<
+    CabinetTab,
+    { kicker: string; title: string; ctaLabel: string; ctaTo: string }
+  > = {
+    books: {
+      kicker: 'চলমান পড়া ও সংগ্রহ',
+      title: 'আমার বইয়ের তাক',
+      ctaLabel: 'সব বই',
+      ctaTo: '/articles?category=story',
+    },
+    newspaper: {
+      kicker: 'এডিটোরিয়াল নিউজস্ট্যান্ড',
+      title: 'আজকের পত্রিকা ও সম্পাদকীয়',
+      ctaLabel: 'সব পত্রিকা',
+      ctaTo: '/articles?category=newspaper',
+    },
+    vault: {
+      kicker: 'ভোকাবুলারি ট্র্যাক ও সংরক্ষিত শব্দ',
+      title: 'আমার শব্দ ভল্ট',
+      ctaLabel: 'ভল্ট খুলুন',
+      ctaTo: '/daily-words',
+    },
+  }
+
+  const meta = headerMeta[activeTab]
+
+  return (
+    <section
+      className={`${
+        isNewspaper ? 'newsstand-rack' : 'walnut-cabinet'
+      } rounded-[28px] p-5 sm:p-6 text-paper shadow-e2 border border-white/10 transition-colors duration-300`}
+    >
+      {/* Top Header Row inside Cabinet */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+        <div>
+          <span className="text-xs font-semibold text-amber-200/90 block">
+            {meta.kicker}
+          </span>
+          <h2 className="font-bold text-lg sm:text-xl text-paper">
+            {meta.title}
+          </h2>
+        </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
+          <div
+            role="tablist"
+            aria-label="স্মার্ট ক্যাবিনেট"
+            className="inline-flex items-center gap-1 bg-black/25 p-1 rounded-full border border-white/10"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'books'}
+              onClick={() => setActiveTab('books')}
+              className={`press px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                activeTab === 'books'
+                  ? 'bg-leaf text-ink shadow-e1'
+                  : 'text-white/80 hover:text-white'
+              }`}
+            >
+              <BookOpen size={13} />
+              <span>বই</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'newspaper'}
+              onClick={() => setActiveTab('newspaper')}
+              className={`press px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                activeTab === 'newspaper'
+                  ? 'bg-leaf text-ink shadow-e1'
+                  : 'text-white/80 hover:text-white'
+              }`}
+            >
+              <Newspaper size={13} />
+              <span>পত্রিকা</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'vault'}
+              onClick={() => setActiveTab('vault')}
+              className={`press px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                activeTab === 'vault'
+                  ? 'bg-leaf text-ink shadow-e1'
+                  : 'text-white/80 hover:text-white'
+              }`}
+            >
+              <Bookmark size={13} />
+              <span>শব্দ ভল্ট</span>
+            </button>
+          </div>
+
+          <Link
+            to={meta.ctaTo}
+            className="group press px-3.5 py-1.5 rounded-full bg-gold hover:brightness-105 text-ink text-xs font-bold shadow-e1 inline-flex items-center gap-1 transition"
+          >
+            <span>{meta.ctaLabel}</span>
+            <ArrowRight size={13} className="arrow-slide" />
+          </Link>
+        </div>
+      </div>
+
+      {/* Tab 1: Books Shelf */}
+      {activeTab === 'books' && (
+        <>
+          {loading ? (
+            <div className="grid grid-cols-3 gap-3 sm:gap-5 px-1">
+              {[0, 1, 2].map((idx) => (
+                <div key={idx} className="flex flex-col items-center gap-2">
+                  <Skeleton className="w-20 sm:w-28 aspect-[2/3] bg-white/15 rounded-md" />
+                  <Skeleton className="h-[52px] w-full max-w-[144px] bg-white/15 rounded-xl" />
+                </div>
+              ))}
+            </div>
+          ) : prioritizedBooks.length === 0 ? (
+            <div className="rounded-2xl bg-black/20 border border-white/10 p-6 text-center space-y-2">
+              <p className="text-sm font-semibold text-paper">
+                এখনো কোনো প্রকাশিত বই নেই
+              </p>
+              <p className="text-xs text-paper/75">
+                সব পড়া লেখা ও বই দেখতে লাইব্রেরি ঘুরে আসুন।
+              </p>
+              <Link
+                to="/articles?category=story"
+                className="inline-flex items-center gap-1.5 mt-2 px-4 py-2 rounded-full bg-leaf text-ink text-xs font-bold press"
+              >
+                <span>লাইব্রেরি দেখুন</span>
+                <ArrowRight size={13} />
+              </Link>
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-3 sm:gap-5 items-end px-1">
+              {prioritizedBooks.map((book) => {
+                const isCompleted =
+                  book.chapterCount > 0 &&
+                  book.readChaptersCount >= book.chapterCount
+                const isInProgress =
+                  book.readChaptersCount > 0 &&
+                  book.readChaptersCount < book.chapterCount
+
+                const statusLabel = isCompleted
+                  ? 'সম্পন্ন ✓'
+                  : isInProgress
+                    ? 'চলমান'
+                    : `${toBnDigits(book.chapterCount || 1)} অধ্যায়`
+
+                return (
+                  <div key={book.id} className="group flex flex-col items-center">
+                    <span
+                      className={`mb-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold shadow-e1 ${
+                        isCompleted ? 'bg-leaf text-ink' : 'bg-gold text-ink'
+                      }`}
+                    >
+                      {statusLabel}
+                    </span>
+                    <Link
+                      to={`/book/${book.id}`}
+                      className="press book-shell book-hover-tilt w-20 sm:w-28 aspect-[2/3] block"
+                    >
+                      <BookCoverShell book={book} />
+                    </Link>
+                    <Link
+                      to={`/book/${book.id}`}
+                      className="press mt-2.5 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
+                    >
+                      <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
+                        {book.title}
+                      </span>
+                      <span className="text-xs text-ink-3 block truncate">
+                        {book.readChaptersCount > 0
+                          ? `${toBnDigits(book.readChaptersCount)}/${toBnDigits(book.chapterCount)} পড়া`
+                          : book.author || 'ইংরেজি বই'}
+                      </span>
+                    </Link>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <div className="shelf-plank w-full mt-3.5" />
+        </>
+      )}
+
+      {/* Tab 2: Editorial Newsstand */}
+      {activeTab === 'newspaper' && (
+        <>
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              {[0, 1, 2].map((idx) => (
+                <Skeleton key={idx} className="h-48 w-full bg-white/15 rounded-lg" />
+              ))}
+            </div>
+          ) : latestArticles.length === 0 ? (
+            <div className="rounded-2xl bg-black/20 border border-white/10 p-6 text-center">
+              <p className="text-sm font-semibold text-paper">
+                এখনো কোনো প্রকাশিত সম্পাদকীয় নেই
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 items-end px-0.5">
+              {latestArticles.map((art) => (
+                <Link
+                  key={art.id}
+                  to={`/article/${art.id}`}
+                  className="group press text-left flex flex-col w-full"
+                >
+                  <div className="broadsheet-card p-3.5 text-ink w-full border border-ink/15">
+                    <div className="border-b-2 border-double border-ink/35 pb-1.5 mb-2 flex items-baseline justify-between gap-1">
+                      <span className="font-serif font-bold text-xs text-brand truncate">
+                        {art.source || art.author || 'EngliPro Desk'}
+                      </span>
+                      <span className="text-xs font-semibold text-ink-3 shrink-0">
+                        {toBnDigits(art.read_minutes || 4)} মিনিট
+                      </span>
+                    </div>
+                    <div className="rounded overflow-hidden aspect-[16/9] mb-2 border border-ink/10 relative">
+                      <BroadsheetCoverMedia art={art} />
+                      {art.level && (
+                        <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded text-xs font-bold bg-nav/85 text-leaf uppercase">
+                          {art.level}
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="font-serif font-bold text-sm leading-snug text-ink group-hover:text-brand transition-colors line-clamp-2">
+                      {art.title}
+                    </h3>
+                    <p className="text-xs text-ink-3 mt-1 line-clamp-2 leading-relaxed">
+                      {extractArticleExcerpt(art)}
+                    </p>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          )}
+          <div className="brass-rail w-full mt-4" />
+        </>
+      )}
+
+      {/* Tab 3: Word Vault (Dynamic VOCAB_TRACKS + Saved Words) */}
+      {activeTab === 'vault' && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 items-end px-1">
+            {vocabTracks.map((track, idx) => {
+              const palette =
+                TRACK_SHELL_PALETTES[idx % TRACK_SHELL_PALETTES.length]
+              return (
+                <div key={track.id} className="group flex flex-col items-center">
+                  <span className="mb-1.5 px-2.5 py-0.5 rounded-full bg-leaf text-ink text-xs font-bold shadow-e1">
+                    {track.topicFilter ? track.topicFilter.toUpperCase() : 'ALL'}
+                  </span>
+                  <Link
+                    to={`/daily-words?track=${encodeURIComponent(track.id)}`}
+                    className={`press book-shell book-hover-tilt w-20 sm:w-24 aspect-[2/3] bg-gradient-to-br ${palette} border-t-4 p-2.5 flex flex-col justify-between text-center`}
+                  >
+                    <span className="text-xs font-semibold text-white/75 tracking-wider uppercase">
+                      Track
+                    </span>
+                    <span className="font-serif font-bold text-sm leading-snug">
+                      {track.labelBn}
+                    </span>
+                    <span className="text-xs text-leaf font-semibold">
+                      শুরু →
+                    </span>
+                  </Link>
+                  <Link
+                    to={`/daily-words?track=${encodeURIComponent(track.id)}`}
+                    className="press mt-2 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
+                  >
+                    <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
+                      {track.labelBn}
+                    </span>
+                    <span className="text-xs text-ink-3 block truncate">
+                      দৈনিক সেট ও রিভিশন
+                    </span>
+                  </Link>
+                </div>
+              )
+            })}
+
+            <div className="group flex flex-col items-center">
+              <span className="mb-1.5 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1 tabular-nums">
+                {savedWordsCount} সেভড
+              </span>
+              <Link
+                to="/daily-words?tab=learned"
+                className="press book-shell book-hover-tilt w-20 sm:w-24 aspect-[2/3] bg-gradient-to-br from-[#1B365D] to-[#10213A] border-t-4 border-gold/80 text-white p-2.5 flex flex-col justify-between text-center"
+              >
+                <span className="text-xs font-semibold text-amber-200 tracking-wider uppercase">
+                  Vault
+                </span>
+                <span className="font-serif font-bold text-sm leading-snug">
+                  সেভড শব্দ
+                </span>
+                <span className="text-xs text-amber-200 font-semibold">
+                  দেখুন →
+                </span>
+              </Link>
+              <Link
+                to="/daily-words?tab=learned"
+                className="press mt-2 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
+              >
+                <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
+                  সেভড শব্দ তালিকা
+                </span>
+                <span className="text-xs text-ink-3 block truncate">
+                  {toBnDigits(savedWordsCount)}টি সংরক্ষিত
+                </span>
+              </Link>
+            </div>
+          </div>
+          <div className="shelf-plank w-full mt-3.5" />
+        </>
+      )}
+    </section>
+  )
+}
