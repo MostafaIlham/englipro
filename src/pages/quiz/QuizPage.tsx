@@ -573,7 +573,7 @@ export default function QuizPage() {
     return (
       <div className="min-h-screen bg-paper">
         <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-6 animate-fade-in">
-          <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+          <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
             <Logo className="h-9 w-auto" />
             <span className="text-xs font-semibold px-3 py-1 rounded-full bg-brand-50 text-brand border border-brand/20 flex items-center gap-1.5">
               <Trophy size={13} />
@@ -1006,7 +1006,7 @@ export default function QuizPage() {
   return (
     <div className="min-h-screen bg-paper">
       <div className="max-w-xl mx-auto px-4 py-5 pb-28 space-y-5 animate-fade-in">
-        <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+        <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
           <Logo className="h-9 w-auto" />
           {savingReport && (
             <span className="text-xs text-ink-3 flex items-center gap-1">

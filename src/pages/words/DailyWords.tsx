@@ -54,6 +54,7 @@ export default function DailyWords() {
 
   const paramTrack = searchParams.get('track')
   const paramTab = searchParams.get('tab')
+  const paramSource = searchParams.get('source')
 
   const [activeTrack, setActiveTrack] = useState<string>(() =>
     paramTrack && VOCAB_TRACKS.some(t => t.id === paramTrack)
@@ -88,7 +89,9 @@ export default function DailyWords() {
 
   // Learned & Review filters
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
-  const [reviewSourceFilter, setReviewSourceFilter] = useState<string>('all')
+  const [reviewSourceFilter, setReviewSourceFilter] = useState<string>(
+    () => paramSource || 'all'
+  )
   const streakSyncRef = useRef(false)
 
   useEffect(() => {
@@ -135,6 +138,10 @@ export default function DailyWords() {
       setActiveTab(paramTab)
     }
   }, [paramTab])
+
+  useEffect(() => {
+    setReviewSourceFilter(paramSource || 'all')
+  }, [paramSource])
 
   useEffect(() => {
     if (authLoading) return
@@ -426,16 +433,13 @@ export default function DailyWords() {
   }, [dueReviewWords])
 
   const filteredDueReviewWords = useMemo(() => {
-    if (
-      reviewSourceFilter === 'all' ||
-      !reviewSourceOptions.some((o) => o.label === reviewSourceFilter)
-    ) {
+    if (reviewSourceFilter === 'all') {
       return dueReviewWords
     }
     return dueReviewWords.filter(
       (item) => getReviewSourceLabel(item) === reviewSourceFilter
     )
-  }, [dueReviewWords, reviewSourceFilter, reviewSourceOptions])
+  }, [dueReviewWords, reviewSourceFilter])
 
   const filteredLearned = useMemo(() => {
     if (learnedFilterSet === 'all') return [...learnedWords].reverse()
@@ -448,7 +452,7 @@ export default function DailyWords() {
     return (
       <div className="min-h-screen bg-paper">
         <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-6 animate-fade-in">
-          <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+          <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
             <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-brand press">
               <ArrowLeft size={16} />
               <span>হোম</span>
@@ -798,7 +802,7 @@ export default function DailyWords() {
     <div className="min-h-screen bg-paper">
       <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-5 animate-fade-in">
         {/* Top Bar */}
-        <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+        <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
           <Link to="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2 hover:text-brand press">
             <ArrowLeft size={16} />
             <span>হোম</span>
@@ -1193,11 +1197,27 @@ export default function DailyWords() {
                 </div>
 
                 {filteredDueReviewWords.length === 0 ? (
-                  <EmptyState
-                    icon={<CheckCircle2 size={22} />}
-                    title="আজকের রিভিশন শেষ ✓"
-                    description="আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।"
-                  />
+                  reviewSourceFilter !== 'all' ? (
+                    <div className="bg-surface border border-ink/10 rounded-card p-6 text-center space-y-3 card-elevated">
+                      <CheckCircle2 size={24} className="text-brand mx-auto" />
+                      <p className="text-sm font-bold text-ink">
+                        &ldquo;{reviewSourceFilter}&rdquo;-এর সব শব্দ আজ রিভিশন হয়ে গেছে ✓
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setReviewSourceFilter('all')}
+                        className="press px-4 py-2 rounded-full bg-brand text-white text-xs font-bold shadow-e1"
+                      >
+                        সব উৎসের রিভিশন দেখুন
+                      </button>
+                    </div>
+                  ) : (
+                    <EmptyState
+                      icon={<CheckCircle2 size={22} />}
+                      title="আজকের রিভিশন শেষ ✓"
+                      description="আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।"
+                    />
+                  )
                 ) : (
                   <div className="space-y-2.5">
                     {filteredDueReviewWords.map(item => (

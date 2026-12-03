@@ -101,7 +101,7 @@ export default function MenuSettings() {
 
   return (
     <div className="max-w-xl mx-auto px-4 py-5 space-y-5 animate-fade-in font-ui">
-      <header className="flex items-center justify-between pb-2 border-b border-slate-200">
+      <header className="md:hidden flex items-center justify-between pb-2 border-b border-slate-200">
         <Logo className="h-9 w-auto" />
         <span className="text-xs font-bold text-slate-500">মেনু ও সেটিংস</span>
       </header>

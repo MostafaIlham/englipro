@@ -1,13 +1,29 @@
-import { useState, useEffect, useMemo, useCallback, type MouseEvent } from 'react'
+import { useState, useEffect, useMemo, useCallback, type MouseEvent, type ChangeEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  Search, BookOpen, Newspaper, BookText,
-  GraduationCap, Calendar, ChevronRight,
-  Sparkles, Filter, ArrowRight,
-  Plus, ChevronUp, Eye, EyeOff, Trash2, type LucideIcon
+  Search,
+  BookOpen,
+  Newspaper,
+  BookText,
+  GraduationCap,
+  ChevronRight,
+  Sparkles,
+  Filter,
+  ArrowRight,
+  Plus,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  Trash2,
+  Loader2,
+  type LucideIcon,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import {
+  compressImageToWebP,
+  uploadBookCoverToStorage,
+} from '../../lib/bookImageHelper'
 import type { Article } from '../../types'
 import type { BookRecord } from '../../types/bookBlocks'
 import Logo from '../../components/Logo'
@@ -15,6 +31,12 @@ import { Skeleton } from '../../components/ui/Skeleton'
 import { EmptyState } from '../../components/ui/EmptyState'
 import AdminArticlesTab from '../admin/AdminArticlesTab'
 import AdminBookTab from '../admin/AdminBookTab'
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
+
+function toBnDigits(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d)
+}
 
 function upgradeCoverUrl(url?: string | null): string | undefined {
   if (!url) return undefined
@@ -35,7 +57,7 @@ const CORE_STOPWORDS = new Set([
 ])
 
 function computeArticleCoverage(bodyMd: string, knownSet: Set<string>) {
-  const words = (bodyMd.toLowerCase().match(/\b[a-z]{3,}\b/g) || [])
+  const words = bodyMd.toLowerCase().match(/\b[a-z]{3,}\b/g) || []
   if (words.length === 0) return { matchPct: 98, newCount: 0 }
   const unknownUnique = new Set<string>()
   let knownCount = 0
@@ -52,20 +74,51 @@ function computeArticleCoverage(bodyMd: string, knownSet: Set<string>) {
 
 type CategoryFilter = 'all' | 'newspaper' | 'story' | 'journal' | 'passage'
 
-const CATEGORIES: { id: CategoryFilter; label: string; sub: string; icon: LucideIcon; color: string; bg: string; border: string }[] = [
-  { id: 'all',       label: 'সবগুলো',            sub: 'All Library',   icon: Sparkles,      color: 'text-ink-2',   bg: 'bg-surface',  border: 'border-ink/10' },
-  { id: 'newspaper', label: 'পত্রিকা ও সম্পাদকীয়', sub: 'Newspapers',   icon: Newspaper,     color: 'text-brand',   bg: 'bg-brand-50', border: 'border-brand/20' },
-  { id: 'story',     label: 'ইংরেজি গল্পের বই',     sub: 'Storybooks',   icon: BookOpen,      color: 'text-brand',   bg: 'bg-brand-50', border: 'border-brand/20' },
-  { id: 'journal',   label: 'জার্নাল ও আর্টিকেল',   sub: 'Journals',     icon: GraduationCap, color: 'text-brand',   bg: 'bg-brand-50', border: 'border-brand/20' },
-  { id: 'passage',   label: 'পরীক্ষার প্যাসেজ',     sub: 'Exam Passages',icon: BookText,      color: 'text-gold-ink',bg: 'bg-gold-soft',border: 'border-gold/25' },
+const CATEGORIES: {
+  id: CategoryFilter
+  label: string
+  icon: LucideIcon
+  color: string
+}[] = [
+  { id: 'all',       label: 'সব',                 icon: Sparkles,      color: 'text-ink-2' },
+  { id: 'newspaper', label: 'পত্রিকা ও সম্পাদকীয়', icon: Newspaper,     color: 'text-brand' },
+  { id: 'story',     label: 'ইংরেজি গল্পের বই',  icon: BookOpen,      color: 'text-brand' },
+  { id: 'journal',   label: 'জার্নাল ও আর্টিকেল', icon: GraduationCap, color: 'text-brand' },
+  { id: 'passage',   label: 'পরীক্ষার প্যাসেজ',  icon: BookText,      color: 'text-gold-ink' },
 ]
+
+interface KnownWordRow {
+  word:
+    | { word: string | null; word_root: string | null }
+    | Array<{ word: string | null; word_root: string | null }>
+    | null
+}
+
+type PublishedBookSummary = Pick<
+  BookRecord,
+  'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
+>
+
+interface UnifiedShelfBook {
+  key: string
+  kind: 'studio' | 'story'
+  id: string
+  href: string
+  title: string
+  author: string | null
+  coverUrl: string | null
+  badgeText: string
+  progressSub: string
+  sourceKey?: string
+  section?: string
+}
 
 function LevelBadge({ level }: { level?: string | null }) {
   if (!level) return null
   if (level === 'easy') {
     return (
       <span className="bg-leaf-soft text-brand-900 text-xs font-semibold px-2.5 py-0.5 rounded-full">
-        সহজ · Easy
+        Easy
       </span>
     )
   }
@@ -97,6 +150,7 @@ function BookCoverThumb({
 }) {
   const [broken, setBroken] = useState(false)
   const resolved = upgradeCoverUrl(src)
+
   if (resolved && !broken) {
     return (
       <img
@@ -104,25 +158,61 @@ function BookCoverThumb({
         alt={title}
         referrerPolicy="no-referrer"
         onError={() => setBroken(true)}
-        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+        className="w-full h-full object-cover block"
         loading="lazy"
       />
     )
   }
+
   return (
-    <div className="w-full h-full bg-gradient-to-br from-[#08543F] via-[#0B3F31] to-[#11231D] p-3.5 flex flex-col justify-between text-white relative overflow-hidden">
-      <div className="absolute left-0 top-0 bottom-0 w-2 bg-[#C6F36B]/85" />
-      <span className="pl-2 text-[10px] font-extrabold uppercase tracking-wider text-[#C6F36B]">
-        EngliPro Book
+    <div className="w-full h-full bg-gradient-to-br from-[#FBF8F1] via-[#F2E9D6] to-[#E6D9BE] p-3 flex flex-col justify-between text-center border border-ink/10">
+      <span className="text-xs font-bold uppercase tracking-widest text-brand line-clamp-1">
+        EngliPro
       </span>
-      <div className="pl-2 space-y-1">
-        <p className="font-display text-sm sm:text-base font-extrabold leading-snug line-clamp-3">
+      <div className="my-auto space-y-1">
+        <p className="font-serif text-xs sm:text-sm font-bold leading-snug text-ink line-clamp-3">
           {title}
         </p>
-        <p className="text-[11px] text-white/75 truncate">
-          {author || 'EngliPro Library'}
-        </p>
+        <div className="w-8 h-[2px] bg-terra mx-auto rounded-full" />
       </div>
+      <p className="text-xs text-ink-3 truncate">{author || 'EngliPro Library'}</p>
+    </div>
+  )
+}
+
+function EditorialCoverImage({
+  src,
+  title,
+  sourceLabel,
+}: {
+  src?: string | null
+  title: string
+  sourceLabel?: string | null
+}) {
+  const [broken, setBroken] = useState(false)
+  const resolved = upgradeCoverUrl(src)
+
+  if (resolved && !broken) {
+    return (
+      <img
+        src={resolved}
+        alt={title}
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        className="img-zoom w-full h-full object-cover object-top block"
+        loading="lazy"
+      />
+    )
+  }
+
+  return (
+    <div className="img-zoom w-full h-full bg-gradient-to-br from-[#145341] via-[#0A5C46] to-[#052920] p-4 flex flex-col justify-between">
+      <span className="text-xs font-bold uppercase tracking-wider text-leaf/90">
+        {sourceLabel || 'EngliPro Editorial'}
+      </span>
+      <p className="font-serif text-base font-bold text-white/95 line-clamp-2 leading-snug">
+        {title}
+      </p>
     </div>
   )
 }
@@ -133,32 +223,32 @@ export default function ReadingPortal() {
   const initialCat = (searchParams.get('category') as CategoryFilter) || 'all'
 
   const [articles, setArticles] = useState<Article[]>([])
-  const [publishedBooks, setPublishedBooks] = useState<
-    Array<
-      Pick<
-        BookRecord,
-        'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
-      >
-    >
-  >([])
+  const [publishedBooks, setPublishedBooks] = useState<PublishedBookSummary[]>([])
+  const [bookChapterCounts, setBookChapterCounts] = useState<Record<string, number>>({})
   const [knownWords, setKnownWords] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>(
-    ['all', 'newspaper', 'story', 'journal', 'passage'].includes(initialCat) ? initialCat : 'all'
+    ['all', 'newspaper', 'story', 'journal', 'passage'].includes(initialCat)
+      ? initialCat
+      : 'all',
   )
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedMonth, setSelectedMonth] = useState<string>('all')
 
-  // Inline Admin uploader state
+  // Inline Admin uploader + shelf cover upload state
   const [showAdminUploader, setShowAdminUploader] = useState(false)
   const [adminUploadMode, setAdminUploadMode] = useState<'article' | 'book'>(
-    initialCat === 'story' ? 'book' : 'article'
+    initialCat === 'story' ? 'book' : 'article',
   )
+  const [updatingCoverKey, setUpdatingCoverKey] = useState<string | null>(null)
+  const [coverError, setCoverError] = useState<string | null>(null)
 
   useEffect(() => {
-    const cat = searchParams.get('category') as CategoryFilter
+    const cat = searchParams.get('category') as CategoryFilter | null
     if (cat && ['all', 'newspaper', 'story', 'journal', 'passage'].includes(cat)) {
       setActiveCategory(cat)
+    } else if (!cat) {
+      setActiveCategory('all')
     }
   }, [searchParams])
 
@@ -182,7 +272,7 @@ export default function ReadingPortal() {
       .then(({ data }) => {
         if (!data) return
         const s = new Set<string>()
-        data.forEach((row: any) => {
+        ;(data as KnownWordRow[]).forEach((row) => {
           const d = Array.isArray(row.word) ? row.word[0] : row.word
           if (d?.word) s.add(d.word.toLowerCase())
           if (d?.word_root) s.add(d.word_root.toLowerCase())
@@ -195,7 +285,9 @@ export default function ReadingPortal() {
     try {
       let query = supabase
         .from('articles')
-        .select('id, title, subtitle, source, author, section, level, cover_image, read_minutes, published_at, created_at, is_published, body_md')
+        .select(
+          'id, title, subtitle, source, author, section, level, cover_image, read_minutes, published_at, created_at, is_published, body_md',
+        )
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
 
@@ -209,18 +301,25 @@ export default function ReadingPortal() {
         .eq('status', 'published')
         .order('published_at', { ascending: false })
 
-      const [{ data }, { data: booksData }] = await Promise.all([query, booksQuery])
+      const chaptersQuery = supabase
+        .from('book_chapters')
+        .select('book_id')
+        .not('published_at', 'is', null)
+
+      const [{ data }, { data: booksData }, { data: chaptersData }] = await Promise.all([
+        query,
+        booksQuery,
+        chaptersQuery,
+      ])
+
       if (data) setArticles(data as Article[])
-      if (booksData) {
-        setPublishedBooks(
-          booksData as Array<
-            Pick<
-              BookRecord,
-              'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
-            >
-          >
-        )
+      if (booksData) setPublishedBooks(booksData as PublishedBookSummary[])
+
+      const counts: Record<string, number> = {}
+      for (const row of (chaptersData ?? []) as Array<{ book_id: string }>) {
+        counts[row.book_id] = (counts[row.book_id] ?? 0) + 1
       }
+      setBookChapterCounts(counts)
     } catch (err) {
       console.error('Error fetching reading portal articles:', err)
     } finally {
@@ -229,7 +328,7 @@ export default function ReadingPortal() {
   }, [isAdmin])
 
   useEffect(() => {
-    fetchPortalContent()
+    void fetchPortalContent()
   }, [fetchPortalContent])
 
   const handleTogglePublish = async (e: MouseEvent, art: Article) => {
@@ -239,7 +338,7 @@ export default function ReadingPortal() {
       .from('articles')
       .update({ is_published: !art.is_published })
       .eq('id', art.id)
-    fetchPortalContent()
+    void fetchPortalContent()
   }
 
   const handleDeleteArticle = async (e: MouseEvent, art: Article) => {
@@ -247,48 +346,128 @@ export default function ReadingPortal() {
     e.stopPropagation()
     if (!window.confirm(`"${art.title}" স্থায়ীভাবে মুছে ফেলতে চান?`)) return
     await supabase.from('articles').delete().eq('id', art.id)
-    fetchPortalContent()
+    void fetchPortalContent()
   }
 
+  const handleCoverUpload = async (
+    e: ChangeEvent<HTMLInputElement>,
+    book: UnifiedShelfBook,
+  ) => {
+    const file = e.target.files?.[0]
+    if (!file || !isAdmin) return
+    setUpdatingCoverKey(book.key)
+    setCoverError(null)
+    try {
+      const comp = await compressImageToWebP(file, 600, 120 * 1024)
+      const url = await uploadBookCoverToStorage(comp.blob, book.title)
+      if (book.kind === 'studio') {
+        const { error } = await supabase
+          .from('books')
+          .update({ cover_url: url })
+          .eq('id', book.id)
+        if (error) throw error
+      } else if (book.sourceKey) {
+        const { error } = await supabase
+          .from('articles')
+          .update({ cover_image: url })
+          .eq('source', book.sourceKey)
+          .eq('section', book.section || 'story')
+        if (error) throw error
+      } else {
+        const { error } = await supabase
+          .from('articles')
+          .update({ cover_image: url })
+          .eq('id', book.id)
+        if (error) throw error
+      }
+      await fetchPortalContent()
+    } catch (err) {
+      setCoverError(
+        err instanceof Error ? err.message : 'কভার আপডেট করা যায়নি।',
+      )
+    } finally {
+      setUpdatingCoverKey(null)
+      e.target.value = ''
+    }
+  }
+
+  // Real category counts across all fetched items
+  const categoryCounts = useMemo<Record<CategoryFilter, number>>(() => {
+    let newspaper = 0
+    let journal = 0
+    let passage = 0
+    const storyGroups = new Set<string>()
+
+    for (const art of articles) {
+      const sec = (art.section || 'newspaper').toLowerCase()
+      if (sec === 'newspaper' || sec === 'editorial' || sec === 'front_page') {
+        newspaper += 1
+      } else if (sec === 'story') {
+        storyGroups.add((art.source || art.title).trim().toLowerCase())
+      } else if (sec === 'journal') {
+        journal += 1
+      } else if (sec === 'passage') {
+        passage += 1
+      }
+    }
+
+    const story = publishedBooks.length + storyGroups.size
+    return {
+      all: newspaper + story + journal + passage,
+      newspaper,
+      story,
+      journal,
+      passage,
+    }
+  }, [articles, publishedBooks.length])
+
   // Filter articles based on active category, search, and month
-  const filteredArticles = articles.filter(art => {
-    if (activeCategory !== 'all') {
-      const sec = art.section?.toLowerCase() || 'newspaper'
-      if (activeCategory === 'newspaper' && (sec === 'newspaper' || sec === 'editorial' || sec === 'front_page')) {
-        // match
-      } else if (sec !== activeCategory) {
-        return false
+  const filteredArticles = useMemo(() => {
+    return articles.filter((art) => {
+      if (activeCategory !== 'all') {
+        const sec = art.section?.toLowerCase() || 'newspaper'
+        if (
+          activeCategory === 'newspaper' &&
+          (sec === 'newspaper' || sec === 'editorial' || sec === 'front_page')
+        ) {
+          // match
+        } else if (sec !== activeCategory) {
+          return false
+        }
       }
-    }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
-      const matchTitle = art.title.toLowerCase().includes(q)
-      const matchSub = art.subtitle?.toLowerCase().includes(q)
-      const matchBody = art.body_md.toLowerCase().includes(q)
-      const matchAuthor = art.author?.toLowerCase().includes(q)
-      if (!matchTitle && !matchSub && !matchBody && !matchAuthor) return false
-    }
-
-    if (selectedMonth !== 'all') {
-      const artMonth = new Date(art.published_at).getMonth()
-      const currentMonth = new Date().getMonth()
-      if (selectedMonth === 'this_month' && artMonth !== currentMonth) return false
-      if (selectedMonth === 'past_3_months') {
-        const diff = (currentMonth - artMonth + 12) % 12
-        if (diff > 3) return false
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase()
+        const matchTitle = art.title.toLowerCase().includes(q)
+        const matchSub = art.subtitle?.toLowerCase().includes(q)
+        const matchBody = art.body_md.toLowerCase().includes(q)
+        const matchAuthor = art.author?.toLowerCase().includes(q)
+        const matchSource = art.source?.toLowerCase().includes(q)
+        if (!matchTitle && !matchSub && !matchBody && !matchAuthor && !matchSource) {
+          return false
+        }
       }
-    }
 
-    return true
-  })
+      if (selectedMonth !== 'all') {
+        const artMonth = new Date(art.published_at).getMonth()
+        const currentMonth = new Date().getMonth()
+        if (selectedMonth === 'this_month' && artMonth !== currentMonth) return false
+        if (selectedMonth === 'past_3_months') {
+          const diff = (currentMonth - artMonth + 12) % 12
+          if (diff > 3) return false
+        }
+      }
+
+      return true
+    })
+  }, [articles, activeCategory, searchQuery, selectedMonth])
 
   // Featured article (exclude storybooks so uploading a book never hijacks it)
   const featured = articles.find(
-    a => a.is_published && (a.section || '').toLowerCase() !== 'story'
+    (a) => a.is_published && (a.section || '').toLowerCase() !== 'story',
   )
 
-  // Group multi-chapter books across all sections into 1 single Book card
+  // Group multi-chapter books across all sections into 1 single Book entry
   const displayItems = useMemo(() => {
     const bookGroups = new Map<string, Article[]>()
     for (const art of filteredArticles) {
@@ -317,25 +496,33 @@ export default function ReadingPortal() {
       const isGroupedBook =
         Boolean(art.source) &&
         (sec === 'story' ||
-          (group.length > 1 && group.every(c => c.title.startsWith(`${c.source} — `))))
+          (group.length > 1 && group.every((c) => c.title.startsWith(`${c.source} — `))))
 
       if (isGroupedBook && key) {
         if (seenBooks.has(key)) continue
         seenBooks.add(key)
 
-        const sorted = [...group].sort((a, b) => a.published_at.localeCompare(b.published_at))
+        const sorted = [...group].sort((a, b) =>
+          a.published_at.localeCompare(b.published_at),
+        )
         const target = sorted[0]
         let resumeChapterId: string | undefined
         let resumeIndex: number | undefined
 
         try {
-          const raw = localStorage.getItem(`englipro_book_resume_${encodeURIComponent(art.source!)}`)
-          const parsed = raw ? JSON.parse(raw) : null
-          if (parsed?.chapterId && sorted.some(c => c.id === parsed.chapterId)) {
+          const raw = localStorage.getItem(
+            `englipro_book_resume_${encodeURIComponent(art.source!)}`,
+          )
+          const parsed = raw
+            ? (JSON.parse(raw) as Partial<{ chapterId: string; chapterIndex: number }>)
+            : null
+          if (parsed?.chapterId && sorted.some((c) => c.id === parsed.chapterId)) {
             resumeChapterId = parsed.chapterId
             resumeIndex = parsed.chapterIndex
           }
-        } catch {}
+        } catch {
+          // Ignore storage error
+        }
 
         items.push({
           article: target,
@@ -365,7 +552,7 @@ export default function ReadingPortal() {
     if (publishedBooks.length === 0) return []
     if (activeCategory !== 'all' && activeCategory !== 'story') return []
 
-    return publishedBooks.filter(book => {
+    return publishedBooks.filter((book) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         const matchTitle = book.title.toLowerCase().includes(q)
@@ -387,57 +574,73 @@ export default function ReadingPortal() {
     })
   }, [publishedBooks, activeCategory, searchQuery, selectedMonth])
 
-  const renderPublishedBookCard = (
-    book: Pick<
-      BookRecord,
-      'id' | 'title' | 'author' | 'category' | 'level' | 'cover_url' | 'published_at'
-    >
-  ) => (
-    <Link
-      key={`book-${book.id}`}
-      to={`/book/${book.id}`}
-      className="group bg-surface rounded-card p-2.5 border border-ink/10 hover:border-brand/40 card-elevated press flex flex-col justify-between"
-    >
-      <div>
-        <div className="aspect-[2/3] rounded-2xl overflow-hidden border border-ink/5 relative bg-surface-2">
-          <BookCoverThumb src={book.cover_url} title={book.title} author={book.author} />
-          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-nav/85 text-leaf text-[10px] font-semibold backdrop-blur-sm uppercase">
-            {book.category}
-          </span>
-        </div>
+  const shelfBooks = useMemo<UnifiedShelfBook[]>(() => {
+    const studioItems: UnifiedShelfBook[] = filteredBooks.map((book) => {
+      const chapCount = bookChapterCounts[book.id] ?? 0
+      return {
+        key: `book-${book.id}`,
+        kind: 'studio',
+        id: book.id,
+        href: `/book/${book.id}`,
+        title: book.title,
+        author: book.author,
+        coverUrl: book.cover_url,
+        badgeText:
+          chapCount > 0 ? `${toBnDigits(chapCount)} অধ্যায়` : book.category.toUpperCase(),
+        progressSub: book.author || 'পড়া শুরু করুন',
+      }
+    })
 
-        <div className="mt-2.5 px-1 space-y-0.5">
-          <h3 className="font-serif text-sm font-semibold text-ink group-hover:text-brand line-clamp-2 leading-snug">
-            {book.title}
-          </h3>
-          <p className="text-[11px] text-ink-3 truncate">
-            {book.author || 'EngliPro Library'}
-          </p>
-        </div>
-      </div>
+    const storyItems: UnifiedShelfBook[] = displayItems
+      .filter(({ article, isBook }) => isBook || (article.section || '').toLowerCase() === 'story')
+      .map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
+        const targetId = resumeChapterId || art.id
+        const bookTitle = art.source || art.title
+        return {
+          key: `art-${art.id}`,
+          kind: 'story',
+          id: art.id,
+          href: `/article/${targetId}`,
+          title: bookTitle,
+          author: art.author,
+          coverUrl: art.cover_image,
+          badgeText: `${toBnDigits(chapterCount)} অধ্যায়`,
+          progressSub: resumeIndex
+            ? `${toBnDigits(resumeIndex)}/${toBnDigits(chapterCount)} পড়া`
+            : 'পড়া শুরু করুন',
+          sourceKey: art.source || undefined,
+          section: art.section || 'story',
+        }
+      })
 
-      <div className="mt-3 px-1 flex items-center justify-between gap-1">
-        <LevelBadge level={book.level} />
-        <span className="text-[10px] font-semibold text-brand flex items-center gap-0.5">
-          পড়ুন <ChevronRight size={12} />
-        </span>
-      </div>
-    </Link>
-  )
+    return [...studioItems, ...storyItems]
+  }, [filteredBooks, bookChapterCounts, displayItems])
+
+  const shelfRows = useMemo(() => {
+    const rows: UnifiedShelfBook[][] = []
+    for (let i = 0; i < shelfBooks.length; i += 3) {
+      rows.push(shelfBooks.slice(i, i + 3))
+    }
+    return rows
+  }, [shelfBooks])
+
+  const editorialDisplayItems = useMemo(() => {
+    if (activeCategory === 'story') return []
+    return displayItems
+  }, [displayItems, activeCategory])
 
   return (
     <div className="min-h-screen bg-paper">
-      <div className="max-w-2xl mx-auto px-4 pt-5 pb-28 animate-fade-in space-y-6">
-
-        {/* ── Top Header ──────────────────────────────────────────────────── */}
-        <header className="flex items-center justify-between gap-2 pb-3 border-b border-ink/10">
+      <div className="max-w-4xl mx-auto px-4 pt-5 pb-28 md:pb-14 animate-fade-in space-y-6">
+        {/* ── Mobile Top Header (Hidden on Desktop where Layout provides Top Nav) */}
+        <header className="md:hidden flex items-center justify-between gap-2 pb-3 border-b border-ink/10">
           <Logo className="h-9 w-auto" />
           <div className="flex items-center gap-2">
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setViewerMode(true)}
-                className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-gold-soft text-gold-ink border border-gold/25 hover:bg-gold/15 flex items-center gap-1 transition-colors press"
+                className="text-xs font-semibold px-2.5 py-1 rounded-full bg-gold-soft text-gold-ink border border-gold/25 hover:bg-gold/15 flex items-center gap-1 transition-colors press"
               >
                 <Eye size={12} />
                 <span>Viewer</span>
@@ -456,19 +659,18 @@ export default function ReadingPortal() {
             ইংরেজি পাঠাগার ও সংগ্রহশালা
           </h1>
           <p className="text-xs sm:text-sm text-ink-2 mt-1.5 max-w-lg mx-auto leading-relaxed">
-            বিগত কয়েক মাসের সম্পাদকীয়, গল্পের বই, গবেষণা জার্নাল ও বিসিএস লিখিত প্যাসেজের সমৃদ্ধ সংকলন।
+            সম্পাদকীয়, গল্পের বই, গবেষণা জার্নাল ও বিসিএস লিখিত প্যাসেজের সমৃদ্ধ সংকলন।
           </p>
         </div>
 
         {/* ── Search & Filter Controls ────────────────────────────────────── */}
         <div className="space-y-3">
-          {/* Search Input */}
           <div className="relative">
             <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3" />
             <input
               type="text"
               value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="সম্পাদকীয়, গল্পের বই বা লেখকের নাম দিয়ে খুঁজুন..."
               className="w-full pl-10 pr-16 py-3 rounded-2xl border border-ink/10 bg-surface text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:border-brand shadow-e1"
             />
@@ -483,11 +685,12 @@ export default function ReadingPortal() {
             )}
           </div>
 
-          {/* Category Segment Tabs */}
+          {/* Live Category Count Pills */}
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            {CATEGORIES.map(cat => {
+            {CATEGORIES.map((cat) => {
               const Icon = cat.icon
               const isActive = activeCategory === cat.id
+              const count = categoryCounts[cat.id]
 
               return (
                 <button
@@ -501,7 +704,9 @@ export default function ReadingPortal() {
                   }`}
                 >
                   <Icon size={15} className={isActive ? 'text-white' : cat.color} />
-                  <span>{cat.label}</span>
+                  <span>
+                    {cat.label} ({toBnDigits(count)})
+                  </span>
                 </button>
               )
             })}
@@ -512,7 +717,7 @@ export default function ReadingPortal() {
             <div className="space-y-3">
               <button
                 type="button"
-                onClick={() => setShowAdminUploader(v => !v)}
+                onClick={() => setShowAdminUploader((v) => !v)}
                 className="w-full py-3 px-4 rounded-card bg-leaf-soft hover:bg-leaf border border-brand/20 text-ink text-xs font-semibold flex items-center justify-between transition-colors shadow-e1 press"
               >
                 <span className="flex items-center gap-2">
@@ -525,7 +730,7 @@ export default function ReadingPortal() {
                       : 'এই বিভাগে নতুন কনটেন্ট যোগ করুন (Admin)'}
                   </span>
                 </span>
-                <span className="text-[11px] font-semibold text-brand">
+                <span className="text-xs font-semibold text-brand">
                   {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
                 </span>
               </button>
@@ -574,14 +779,14 @@ export default function ReadingPortal() {
           )}
 
           {/* Secondary filters row (Month filter & count) */}
-          <div className="flex items-center justify-between text-xs text-ink-3 pt-1">
+          <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-ink-3 pt-1">
             <div className="flex items-center gap-1.5 font-medium">
               <Filter size={13} className="text-brand" />
               <span>সময়কাল:</span>
               <select
                 value={selectedMonth}
-                onChange={e => setSelectedMonth(e.target.value)}
-                className="bg-surface border border-ink/10 rounded-lg px-2 py-1 text-ink font-semibold focus:outline-none focus:border-brand"
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                className="bg-surface border border-ink/10 rounded-lg px-2 py-1 text-xs text-ink font-semibold focus:outline-none focus:border-brand"
               >
                 <option value="all">সব সময় (All Time)</option>
                 <option value="this_month">এই মাসের (This Month)</option>
@@ -590,20 +795,30 @@ export default function ReadingPortal() {
             </div>
 
             <span className="font-semibold text-ink-2 tabular-nums">
-              {displayItems.length + filteredBooks.length} টি পঠন উপাদান পাওয়া গেছে
+              {toBnDigits(
+                activeCategory === 'story'
+                  ? shelfBooks.length
+                  : editorialDisplayItems.length + filteredBooks.length,
+              )}{' '}
+              টি পঠন উপাদান পাওয়া গেছে
             </span>
           </div>
         </div>
 
-        {/* ── Featured Read (If no search query) ─────────────────────────── */}
+        {/* ── Featured Read (Only in 'all' view without search) ───────────── */}
         {!searchQuery && activeCategory === 'all' && featured && (
           <div className="bg-surface border border-ink/10 rounded-hero p-5 sm:p-6 shadow-e1 space-y-3 card-elevated">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span className="bg-brand text-white text-xs font-semibold px-3 py-1 rounded-full">
-                🌟 আজকের সেরা নির্বাচিত পঠন
+              <span className="bg-brand text-white text-xs font-semibold px-3 py-1 rounded-full inline-flex items-center gap-1.5">
+                <Sparkles size={13} />
+                <span>আজকের সেরা নির্বাচিত পঠন</span>
               </span>
               <span className="text-xs text-ink-3 tabular-nums">
-                {new Date(featured.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                {new Date(featured.published_at).toLocaleDateString('en-GB', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
               </span>
             </div>
 
@@ -612,9 +827,7 @@ export default function ReadingPortal() {
             </h2>
 
             {featured.subtitle && (
-              <p className="text-sm text-ink-2 line-clamp-1">
-                {featured.subtitle}
-              </p>
+              <p className="text-sm text-ink-2 line-clamp-1">{featured.subtitle}</p>
             )}
 
             <p className="font-serif text-[15px] text-ink-2 line-clamp-2 leading-relaxed">
@@ -631,14 +844,114 @@ export default function ReadingPortal() {
           </div>
         )}
 
-        {/* ── Main Articles Grid / List ───────────────────────────────────── */}
+        {/* ── Main Content Area ───────────────────────────────────────────── */}
         {loading ? (
-          <div className="space-y-3.5">
-            <Skeleton className="h-48 w-full rounded-card" />
-            <Skeleton className="h-48 w-full rounded-card" />
-            <Skeleton className="h-48 w-full rounded-card" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Skeleton className="h-64 w-full rounded-[22px]" />
+            <Skeleton className="h-64 w-full rounded-[22px]" />
+            <Skeleton className="h-64 w-full rounded-[22px]" />
+            <Skeleton className="h-64 w-full rounded-[22px]" />
           </div>
-        ) : filteredArticles.length === 0 && filteredBooks.length === 0 ? (
+        ) : activeCategory === 'story' ? (
+          shelfBooks.length === 0 ? (
+            <EmptyState
+              icon={<BookOpen size={24} />}
+              title="কোনো বই পাওয়া যায়নি"
+              description="আপনার সার্চ বা সময়কাল ফিল্টারে কোনো বই পাওয়া যায়নি।"
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory('all')
+                    setSearchQuery('')
+                    setSelectedMonth('all')
+                  }}
+                  className="px-4 py-2 rounded-full bg-surface border border-ink/15 text-ink text-xs font-semibold hover:border-brand/40 press"
+                >
+                  সবগুলো দেখুন (Reset Filter)
+                </button>
+              }
+            />
+          ) : (
+            <section className="walnut-cabinet rounded-[28px] p-5 sm:p-6 text-paper shadow-e2 border border-white/10 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold text-amber-200/90 block">
+                    আসল PDF কভার লাইব্রেরি
+                  </span>
+                  <h2 className="font-bold text-xl text-paper">আমার বইয়ের তাক</h2>
+                </div>
+                <span className="px-3 py-1 rounded-full bg-black/25 border border-white/15 text-xs font-semibold text-leaf">
+                  {toBnDigits(shelfBooks.length)}টি বই
+                </span>
+              </div>
+
+              {coverError && (
+                <div className="rounded-xl bg-red-950/70 border border-red-400/40 px-3.5 py-2 text-xs text-red-100">
+                  {coverError}
+                </div>
+              )}
+
+              <div className="space-y-8">
+                {shelfRows.map((row, rowIdx) => (
+                  <div key={`shelf-row-${rowIdx}`}>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-end px-1">
+                      {row.map((book) => {
+                        const isUploading = updatingCoverKey === book.key
+                        return (
+                          <div key={book.key} className="group flex flex-col items-center">
+                            <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1">
+                              {book.badgeText}
+                            </span>
+
+                            <Link
+                              to={book.href}
+                              className="press book-shell book-hover-tilt w-28 sm:w-32 aspect-[2/3] block"
+                            >
+                              <BookCoverThumb
+                                src={book.coverUrl}
+                                title={book.title}
+                                author={book.author}
+                              />
+                            </Link>
+
+                            <div className="mt-2.5 px-2.5 py-2 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[164px]">
+                              <Link to={book.href} className="block">
+                                <span className="font-serif font-bold text-xs text-ink group-hover:text-brand truncate block transition-colors">
+                                  {book.title}
+                                </span>
+                                <span className="text-xs text-ink-3 block truncate mt-0.5">
+                                  {book.progressSub}
+                                </span>
+                              </Link>
+
+                              {isAdmin && (
+                                <label className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-50 text-brand text-xs font-bold cursor-pointer hover:bg-brand-100 transition-colors">
+                                  {isUploading ? (
+                                    <Loader2 size={11} className="animate-spin" />
+                                  ) : null}
+                                  <span>{isUploading ? 'আপলোড...' : 'কভার বদলান'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={isUploading}
+                                    onChange={(ev) => void handleCoverUpload(ev, book)}
+                                    className="hidden"
+                                  />
+                                </label>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <div className="shelf-plank w-full mt-4" />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )
+        ) : editorialDisplayItems.length === 0 && filteredBooks.length === 0 ? (
           <EmptyState
             icon={<BookOpen size={24} />}
             title="কোনো উপাদান পাওয়া যায়নি"
@@ -646,203 +959,210 @@ export default function ReadingPortal() {
             action={
               <button
                 type="button"
-                onClick={() => { setActiveCategory('all'); setSearchQuery(''); setSelectedMonth('all'); }}
+                onClick={() => {
+                  setActiveCategory('all')
+                  setSearchQuery('')
+                  setSelectedMonth('all')
+                }}
                 className="px-4 py-2 rounded-full bg-surface border border-ink/15 text-ink text-xs font-semibold hover:border-brand/40 press"
               >
                 সবগুলো দেখুন (Reset Filter)
               </button>
             }
           />
-        ) : activeCategory === 'story' ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-            {filteredBooks.map(renderPublishedBookCard)}
-            {displayItems.map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
-              const targetId = resumeChapterId || art.id
-              const bookTitle = art.source || art.title
-              const safeTotal = Math.max(1, chapterCount)
-              const pct = resumeIndex ? Math.min(100, Math.round((resumeIndex / safeTotal) * 100)) : 0
-
-              return (
-                <Link
-                  key={art.id}
-                  to={`/article/${targetId}`}
-                  className="group bg-surface rounded-card p-2.5 border border-ink/10 hover:border-brand/40 card-elevated press flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="aspect-[2/3] rounded-2xl overflow-hidden border border-ink/5 relative bg-surface-2">
-                      <BookCoverThumb src={art.cover_image} title={bookTitle} author={art.author} />
-                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-nav/85 text-leaf text-[10px] font-semibold backdrop-blur-sm tabular-nums">
-                        {chapterCount} অধ্যায়
-                      </span>
-                    </div>
-
-                    <div className="mt-2.5 px-1 space-y-0.5">
-                      <h3 className="font-serif text-sm font-semibold text-ink group-hover:text-brand line-clamp-2 leading-snug">
-                        {bookTitle}
-                      </h3>
-                      <p className="text-[11px] text-ink-3 truncate">
-                        {art.author || 'EngliPro Library'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="mt-3 px-1 space-y-1">
-                    <div className="h-1.5 rounded-full bg-brand-100 overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-brand transition-all duration-300"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                    <p className="text-[10px] font-semibold text-brand tabular-nums">
-                      {resumeIndex ? `অধ্যায় ${resumeIndex}/${chapterCount} · ${pct}%` : 'পড়া শুরু করুন'}
-                    </p>
-                  </div>
-                </Link>
-              )
-            })}
-          </div>
         ) : (
-          <div className="space-y-4">
-            {filteredBooks.length > 0 && (
-              <div className="space-y-2.5">
+          <div className="space-y-6">
+            {filteredBooks.length > 0 && activeCategory === 'all' && (
+              <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-serif text-base font-semibold text-ink">
+                  <h2 className="font-serif text-lg font-bold text-ink">
                     প্রকাশিত বইসমূহ
                   </h2>
-                  <span className="text-xs text-ink-3 tabular-nums">
-                    {filteredBooks.length}টি বই
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveCategory('story')}
+                    className="text-xs font-bold text-brand hover:underline"
+                  >
+                    বইয়ের তাক খুলুন →
+                  </button>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-                  {filteredBooks.map(renderPublishedBookCard)}
+                  {filteredBooks.slice(0, 3).map((book) => (
+                    <Link
+                      key={`book-${book.id}`}
+                      to={`/book/${book.id}`}
+                      className="group bg-surface rounded-card p-2.5 border border-ink/10 hover:border-brand/40 card-elevated press flex flex-col justify-between"
+                    >
+                      <div>
+                        <div className="aspect-[2/3] rounded-2xl overflow-hidden border border-ink/5 relative bg-surface-2">
+                          <BookCoverThumb
+                            src={book.cover_url}
+                            title={book.title}
+                            author={book.author}
+                          />
+                        </div>
+                        <div className="mt-2.5 px-1 space-y-0.5">
+                          <h3 className="font-serif text-sm font-semibold text-ink group-hover:text-brand line-clamp-2 leading-snug">
+                            {book.title}
+                          </h3>
+                          <p className="text-xs text-ink-3 truncate">
+                            {book.author || 'EngliPro Library'}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-2.5 px-1 flex items-center justify-between gap-1">
+                        <LevelBadge level={book.level} />
+                        <span className="text-xs font-semibold text-brand flex items-center gap-0.5">
+                          পড়ুন <ChevronRight size={13} />
+                        </span>
+                      </div>
+                    </Link>
+                  ))}
                 </div>
               </div>
             )}
-            {displayItems.map(({ article: art, chapterCount, isBook, resumeChapterId, resumeIndex }) => {
-              const sec = art.section?.toLowerCase() || 'newspaper'
-              const isMultiChapterBook = (isBook || sec === 'story') && chapterCount > 1 && Boolean(art.source)
-              const targetId = resumeChapterId || art.id
 
-              const tagInfo = {
-                newspaper: 'পত্রিকা ও সম্পাদকীয়',
-                editorial: 'পত্রিকা ও সম্পাদকীয়',
-                story:     'গল্পের বই ও সাহিত্য',
-                journal:   'গবেষণা জার্নাল',
-                passage:   'বিসিএস প্যাসেজ',
-              }[sec] || 'সম্পাদকীয়'
-
-              return (
-                <Link
-                  key={art.id}
-                  to={`/article/${targetId}`}
-                  className="block bg-surface border border-ink/10 rounded-card p-4 sm:p-5 card-elevated press transition-colors hover:border-brand/35 group"
-                >
-                  <div className="flex items-center justify-between gap-2 mb-2.5 flex-wrap">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="bg-brand-50 text-brand text-xs font-semibold px-2.5 py-0.5 rounded-full">
-                        {tagInfo}
-                      </span>
-                      <LevelBadge level={art.level} />
-                      {isAdmin && !art.is_published && (
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gold-soft text-gold-ink">
-                          Draft
-                        </span>
-                      )}
-                      {isMultiChapterBook && (
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand text-white tabular-nums">
-                          {chapterCount}টি অধ্যায়
-                        </span>
-                      )}
-                      {coverageMap[art.id] && (
-                        <span className="bg-leaf-soft text-brand-900 text-xs font-medium px-2.5 py-0.5 rounded-full tabular-nums">
-                          {coverageMap[art.id].matchPct}% Match · ~{coverageMap[art.id].newCount} new
-                        </span>
-                      )}
-                      {resumeIndex && isMultiChapterBook && (
-                        <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-gold-soft text-gold-ink tabular-nums">
-                          Resume · অধ্যায় {resumeIndex}/{chapterCount}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-xs text-ink-3 tabular-nums flex items-center gap-1">
-                      <Calendar size={13} />
-                      {new Date(art.published_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+            {editorialDisplayItems.length > 0 && (
+              <div className="space-y-3">
+                {(activeCategory === 'newspaper' || activeCategory === 'all') && (
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-serif text-lg font-bold text-ink">
+                      পত্রিকা ও সম্পাদকীয়
+                    </h2>
+                    <span className="text-xs text-ink-3 tabular-nums">
+                      {toBnDigits(editorialDisplayItems.length)}টি পাঠ
                     </span>
                   </div>
+                )}
 
-                  <h3 className="font-serif font-semibold text-xl sm:text-[22px] leading-[1.3] text-ink group-hover:text-brand transition-colors">
-                    {isMultiChapterBook ? art.source : art.title}
-                  </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {editorialDisplayItems.map(
+                    ({ article: art, chapterCount, isBook, resumeChapterId, resumeIndex }) => {
+                      const sec = art.section?.toLowerCase() || 'newspaper'
+                      const isMultiChapterBook =
+                        (isBook || sec === 'story') &&
+                        chapterCount > 1 &&
+                        Boolean(art.source)
+                      const targetId = resumeChapterId || art.id
 
-                  {art.cover_image && (
-                    <div className="mt-3 rounded-2xl overflow-hidden aspect-[16/9] bg-surface-2 border border-ink/5">
-                      <img
-                        src={upgradeCoverUrl(art.cover_image)}
-                        alt={art.title}
-                        referrerPolicy="no-referrer"
-                        onError={e => {
-                          const parent = e.currentTarget.parentElement
-                          if (parent) parent.style.display = 'none'
-                        }}
-                        className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-300"
-                        loading="lazy"
-                      />
-                    </div>
+                      const tagInfo =
+                        {
+                          newspaper: 'NEWSPAPER',
+                          editorial: 'EDITORIAL',
+                          story: 'STORYBOOK',
+                          journal: 'JOURNAL',
+                          passage: 'BCS PASSAGE',
+                        }[sec] || 'EDITORIAL'
+
+                      const headline = isMultiChapterBook
+                        ? art.source || art.title
+                        : art.title
+                      const cov = coverageMap[art.id]
+
+                      return (
+                        <Link
+                          key={art.id}
+                          to={`/article/${targetId}`}
+                          className="group press hover-lift bg-surface rounded-[22px] overflow-hidden border border-ink/10 shadow-e1 flex flex-col"
+                        >
+                          <div className="aspect-[16/9] w-full overflow-hidden bg-brand-900 relative">
+                            <EditorialCoverImage
+                              src={art.cover_image}
+                              title={headline}
+                              sourceLabel={art.source || art.author}
+                            />
+                            {cov && (
+                              <span className="absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-nav/85 text-leaf tabular-nums">
+                                {cov.matchPct}% Match
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="p-4 flex-1 flex flex-col justify-between space-y-2.5">
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-brand uppercase tracking-wide">
+                                  {tagInfo}
+                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <LevelBadge level={art.level} />
+                                  {isAdmin && !art.is_published && (
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gold-soft text-gold-ink">
+                                      Draft
+                                    </span>
+                                  )}
+                                  {isMultiChapterBook && (
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-brand text-white tabular-nums">
+                                      {toBnDigits(chapterCount)} অধ্যায়
+                                    </span>
+                                  )}
+                                  {resumeIndex && isMultiChapterBook && (
+                                    <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-gold-soft text-gold-ink tabular-nums">
+                                      {toBnDigits(resumeIndex)}/{toBnDigits(chapterCount)} পড়া
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <h3 className="font-serif font-bold text-base sm:text-lg text-ink group-hover:text-brand leading-snug line-clamp-2 transition-colors">
+                                {headline}
+                              </h3>
+                            </div>
+
+                            <div className="pt-2 border-t border-ink/5 flex items-center justify-between gap-2 text-xs text-ink-3">
+                              <span>
+                                {toBnDigits(art.read_minutes || 4)} মিনিট পাঠ
+                              </span>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isAdmin && !isMultiChapterBook && (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => void handleTogglePublish(e, art)}
+                                      title={
+                                        art.is_published
+                                          ? 'Unpublish (Draft করুন)'
+                                          : 'Publish করুন'
+                                      }
+                                      className={`p-1.5 rounded-lg border transition-colors ${
+                                        art.is_published
+                                          ? 'bg-brand-50 border-brand/25 text-brand hover:bg-brand-100'
+                                          : 'bg-gold-soft border-gold/25 text-gold-ink'
+                                      }`}
+                                    >
+                                      {art.is_published ? (
+                                        <Eye size={13} />
+                                      ) : (
+                                        <EyeOff size={13} />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => void handleDeleteArticle(e, art)}
+                                      title="মুছে ফেলুন"
+                                      className="p-1.5 rounded-lg border border-ink/10 text-ink-3 hover:text-terra hover:border-terra/30 hover:bg-terra-soft transition-colors"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                )}
+
+                                <span className="font-bold text-brand inline-flex items-center gap-0.5">
+                                  <span>পড়ুন →</span>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </Link>
+                      )
+                    },
                   )}
-
-                  {art.subtitle && (
-                    <p className="text-xs text-ink-2 line-clamp-1 mt-2 font-medium">
-                      {art.subtitle}
-                    </p>
-                  )}
-
-                  <p className="font-serif text-[15px] leading-relaxed text-ink-2 line-clamp-2 mt-2">
-                    {art.body_md}
-                  </p>
-
-                  <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t border-ink/5">
-                    <span className="text-xs font-medium text-ink-3 truncate max-w-[180px]">
-                      {art.source || art.author || 'Academic Desk'}
-                    </span>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isAdmin && !isMultiChapterBook && (
-                        <div className="flex items-center gap-1.5 mr-1">
-                          <button
-                            type="button"
-                            onClick={e => handleTogglePublish(e, art)}
-                            title={art.is_published ? 'Unpublish (Draft করুন)' : 'Publish করুন'}
-                            className={`p-1.5 rounded-lg border transition-colors ${
-                              art.is_published
-                                ? 'bg-brand-50 border-brand/25 text-brand hover:bg-brand-100'
-                                : 'bg-gold-soft border-gold/25 text-gold-ink'
-                            }`}
-                          >
-                            {art.is_published ? <Eye size={13} /> : <EyeOff size={13} />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={e => handleDeleteArticle(e, art)}
-                            title="মুছে ফেলুন"
-                            className="p-1.5 rounded-lg border border-ink/10 text-ink-3 hover:text-terra hover:border-terra/30 hover:bg-terra-soft transition-colors"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        </div>
-                      )}
-
-                      <span className="text-sm font-semibold text-brand flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                        <span>পড়ুন</span>
-                        <ChevronRight size={15} />
-                      </span>
-                    </div>
-                  </div>
-                </Link>
-              )
-            })}
+                </div>
+              </div>
+            )}
           </div>
         )}
-
       </div>
     </div>
   )

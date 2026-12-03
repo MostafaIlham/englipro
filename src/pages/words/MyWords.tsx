@@ -22,8 +22,15 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import { useDailySummary } from '../../hooks/useDailySummary'
 import type { UserWord, DictionaryWord } from '../../types'
 import Logo from '../../components/Logo'
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
+
+function toBnDigits(value: number | string): string {
+  return String(value).replace(/\d/g, (d) => BN_DIGITS[Number(d)] ?? d)
+}
 
 type DifficultyFilter = 'all' | 'basic' | 'bcs' | 'advanced'
 type SortOption = 'newest' | 'oldest' | 'az'
@@ -46,6 +53,7 @@ function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
 
 export default function MyWords() {
   const { user, loading: authLoading } = useAuth()
+  const { dueReviewsCount, loading: summaryLoading } = useDailySummary()
 
   const [words, setWords] = useState<JoinedUserWord[]>([])
   const [loading, setLoading] = useState(true)
@@ -251,7 +259,7 @@ export default function MyWords() {
     return (
       <div className="min-h-screen bg-paper">
         <div className="max-w-xl mx-auto px-4 py-5 space-y-6 animate-fade-in">
-          <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+          <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
             <Logo className="h-9 w-auto" />
           </header>
 
@@ -284,7 +292,7 @@ export default function MyWords() {
     <div className="min-h-screen bg-paper">
       <div className="max-w-xl mx-auto px-4 pt-5 pb-28 space-y-5 animate-fade-in">
         {/* ── Top Header ──────────────────────────────────────────────── */}
-        <header className="flex items-center justify-between pb-3 border-b border-ink/10">
+        <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
           <Logo className="h-9 w-auto" />
           <span className="text-xs font-bold px-3 py-1 rounded-full bg-brand-50 text-brand border border-brand/20 flex items-center gap-1.5 tabular-nums">
             <BookMarked size={13} />
@@ -330,6 +338,57 @@ export default function MyWords() {
             </Link>
           </nav>
         </div>
+
+        {/* ── Prominent 1-Tap Revision Status Card ────────────────────── */}
+        {!summaryLoading && user && (
+          sourceFilter !== 'all' ? (
+            <div className="bg-brand-50 border border-brand/20 rounded-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-ink">
+                  &ldquo;{sourceFilter}&rdquo; থেকে শব্দ রিভিশন ({toBnDigits(filteredAndSorted.length)}টি)
+                </p>
+                <p className="text-xs text-ink-2 mt-0.5">
+                  এই উৎসের শব্দগুলো ফ্ল্যাশকার্ডে ঝালিয়ে নিন
+                </p>
+              </div>
+              <Link
+                to={`/daily-words?tab=review&source=${encodeURIComponent(sourceFilter)}`}
+                className="press shrink-0 bg-brand text-white rounded-full px-4 py-2 text-xs font-bold text-center shadow-e1"
+              >
+                এই উৎসের রিভিশন করুন →
+              </Link>
+            </div>
+          ) : dueReviewsCount > 0 ? (
+            <div className="bg-gold-soft border border-gold/30 rounded-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-gold-ink">
+                  আজ {toBnDigits(dueReviewsCount)}টি শব্দ রিভিশন বাকি
+                </p>
+                <p className="text-xs text-gold-ink/85 mt-0.5">
+                  বই, পত্রিকা ও দৈনিক সেট থেকে জমে থাকা সব শব্দ একসাথে ফ্ল্যাশকার্ডে ঝালিয়ে নিন
+                </p>
+              </div>
+              <Link
+                to="/daily-words?tab=review"
+                className="press shrink-0 bg-brand text-white rounded-full px-4 py-2 text-xs font-bold text-center shadow-e1"
+              >
+                রিভিশন শুরু করুন →
+              </Link>
+            </div>
+          ) : (
+            <div className="bg-leaf-soft/70 border border-brand/15 rounded-card px-4 py-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-brand-900">
+                আজকের সব রিভিশন সম্পন্ন ✓
+              </span>
+              <Link
+                to="/daily-words"
+                className="text-xs font-bold text-brand hover:underline shrink-0"
+              >
+                দৈনিক সেট দেখুন →
+              </Link>
+            </div>
+          )
+        )}
 
         {/* ── Action Bar (Revision & Quiz Links) ─────────────────────── */}
         {!loading && user && filteredAndSorted.length > 0 && (

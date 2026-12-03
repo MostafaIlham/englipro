@@ -502,7 +502,7 @@ export default function Home() {
     <div className="max-w-4xl w-full mx-auto bg-paper px-4 pt-2 pb-28 space-y-6 animate-fade-in">
       {/* ── Single Clean Top Header ───────────────────────────────────────── */}
       <header
-        className={`sticky top-0 z-30 -mx-4 px-4 py-3 flex items-center justify-between gap-2 transition-all duration-200 ${
+        className={`md:hidden sticky top-0 z-30 -mx-4 px-4 py-3 flex items-center justify-between gap-2 transition-all duration-200 ${
           scrolled
             ? 'bg-paper/85 backdrop-blur-md border-b border-ink/5'
             : 'bg-transparent border-b border-transparent'
