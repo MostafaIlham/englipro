@@ -84,7 +84,8 @@ export async function loadUserDripState(
   const { data: existingRows, error } = await supabase
     .from('user_words')
     .select(`
-      id, user_id, word_id, source, is_saved, note, saved_at,
+      id, user_id, word_id, source, source_title, source_type, context_sentence,
+      is_saved, note, saved_at,
       assigned_date, drip_set, is_seen, leitner_box, next_review,
       last_reviewed, created_at,
       word:dictionary(*)
@@ -181,7 +182,8 @@ export async function assignDripSet(
     .from('user_words')
     .upsert(payload, { onConflict: 'user_id,word_id' })
     .select(`
-      id, user_id, word_id, source, is_saved, note, saved_at,
+      id, user_id, word_id, source, source_title, source_type, context_sentence,
+      is_saved, note, saved_at,
       assigned_date, drip_set, is_seen, leitner_box, next_review,
       last_reviewed, created_at,
       word:dictionary(*)

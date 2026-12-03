@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
   Sparkles, Lock, Unlock, LogIn, Bookmark, BookmarkCheck,
-  BookOpen, Check, X, Flame
+  BookOpen, Check, X, Flame, Newspaper
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -22,6 +22,13 @@ import { VOCAB_TRACKS, getVocabTrack } from '../../lib/vocabTracks'
 import { useDailySummary } from '../../hooks/useDailySummary'
 
 type DailyTab = 'current' | 'review' | 'learned'
+
+function getReviewSourceLabel(item: JoinedDailyWord): string {
+  return (
+    item.source_title?.trim() ||
+    (item.source === 'article' ? 'পাঠাগার' : 'দৈনিক সেট')
+  )
+}
 
 function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
   if (!difficulty) return null
@@ -79,8 +86,9 @@ export default function DailyWords() {
   const [typedFeedback, setTypedFeedback] = useState<'idle' | 'correct' | 'hint'>('idle')
   const [cardShownAt, setCardShownAt] = useState<number>(() => Date.now())
 
-  // Learned filter
+  // Learned & Review filters
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
+  const [reviewSourceFilter, setReviewSourceFilter] = useState<string>('all')
   const streakSyncRef = useRef(false)
 
   useEffect(() => {
@@ -408,6 +416,27 @@ export default function DailyWords() {
     return Array.from(sets).sort((a, b) => b - a)
   }, [learnedWords])
 
+  const reviewSourceOptions = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const item of dueReviewWords) {
+      const label = getReviewSourceLabel(item)
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    return Array.from(counts.entries()).map(([label, count]) => ({ label, count }))
+  }, [dueReviewWords])
+
+  const filteredDueReviewWords = useMemo(() => {
+    if (
+      reviewSourceFilter === 'all' ||
+      !reviewSourceOptions.some((o) => o.label === reviewSourceFilter)
+    ) {
+      return dueReviewWords
+    }
+    return dueReviewWords.filter(
+      (item) => getReviewSourceLabel(item) === reviewSourceFilter
+    )
+  }, [dueReviewWords, reviewSourceFilter, reviewSourceOptions])
+
   const filteredLearned = useMemo(() => {
     if (learnedFilterSet === 'all') return [...learnedWords].reverse()
     const num = Number(learnedFilterSet)
@@ -637,9 +666,21 @@ export default function DailyWords() {
                 {/* BACK FACE */}
                 <div className="flip-face flip-back col-start-1 row-start-1 rounded-hero bg-surface border border-ink/10 shadow-e2 p-6 flex flex-col justify-between">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-brand-50 text-brand">
-                      {modeBadge}
-                    </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="px-3 py-1 rounded-full text-xs font-semibold bg-brand-50 text-brand">
+                        {modeBadge}
+                      </span>
+                      {item.source_title && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface-2 text-ink-2">
+                          {item.source_type === 'book' ? (
+                            <BookOpen size={12} className="text-brand" />
+                          ) : (
+                            <Newspaper size={12} className="text-brand" />
+                          )}
+                          <span className="max-w-[140px] truncate">{item.source_title}</span>
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
                       onClick={e => {
@@ -1109,19 +1150,49 @@ export default function DailyWords() {
                     ভুলে যাওয়া শব্দগুলো ১ দিন পরপর এবং মনে থাকা শব্দগুলো ২, ৪, ৮ ও ১৬ দিন পরপর এখানে রিভিশনের জন্য আসে।
                   </p>
 
-                  {dueReviewWords.length > 0 && (
+                  {reviewSourceOptions.length >= 2 && (
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                      <button
+                        type="button"
+                        onClick={() => setReviewSourceFilter('all')}
+                        className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 press transition-colors ${
+                          reviewSourceFilter === 'all'
+                            ? 'bg-brand text-surface font-semibold shadow-e1'
+                            : 'bg-paper border border-ink/10 text-ink-2 font-medium'
+                        }`}
+                      >
+                        সব উৎস ({dueReviewWords.length})
+                      </button>
+                      {reviewSourceOptions.map(opt => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setReviewSourceFilter(opt.label)}
+                          className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 press transition-colors ${
+                            reviewSourceFilter === opt.label
+                              ? 'bg-brand text-surface font-semibold shadow-e1'
+                              : 'bg-paper border border-ink/10 text-ink-2 font-medium'
+                          }`}
+                        >
+                          {opt.label} ({opt.count})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {filteredDueReviewWords.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => startFlashcards(dueReviewWords)}
+                      onClick={() => startFlashcards(filteredDueReviewWords)}
                       className="w-full rounded-full bg-brand text-white font-semibold text-sm py-3 px-4 shadow-e1 press inline-flex items-center justify-center gap-2"
                     >
                       <RotateCcw size={16} />
-                      <span>{dueReviewWords.length}টি শব্দ রিভিশন শুরু করুন</span>
+                      <span>{filteredDueReviewWords.length}টি শব্দ রিভিশন শুরু করুন</span>
                     </button>
                   )}
                 </div>
 
-                {dueReviewWords.length === 0 ? (
+                {filteredDueReviewWords.length === 0 ? (
                   <EmptyState
                     icon={<CheckCircle2 size={22} />}
                     title="আজকের রিভিশন শেষ ✓"
@@ -1129,15 +1200,27 @@ export default function DailyWords() {
                   />
                 ) : (
                   <div className="space-y-2.5">
-                    {dueReviewWords.map(item => (
+                    {filteredDueReviewWords.map(item => (
                       <div
                         key={item.id}
                         className="bg-surface border border-ink/10 rounded-card px-4 py-3.5 card-elevated flex items-center justify-between gap-3"
                       >
                         <div className="min-w-0">
-                          <p className="font-serif font-semibold text-lg text-ink leading-snug">
-                            {item.word?.word}
-                          </p>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-serif font-semibold text-lg text-ink leading-snug">
+                              {item.word?.word}
+                            </p>
+                            {item.source_title && (
+                              <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-surface-2 text-ink-2">
+                                {item.source_type === 'book' ? (
+                                  <BookOpen size={11} className="text-brand" />
+                                ) : (
+                                  <Newspaper size={11} className="text-brand" />
+                                )}
+                                <span className="max-w-[160px] truncate">{item.source_title}</span>
+                              </span>
+                            )}
+                          </div>
                           <p className="text-sm text-ink-2 leading-[1.6] mt-0.5 line-clamp-1">
                             {item.word?.bangla_meaning}
                           </p>

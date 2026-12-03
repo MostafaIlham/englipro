@@ -17,6 +17,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { chunkEnglishSentence, type PhraseEntry } from '../lib/phraseTagger'
 import { getWordStability } from '../lib/fsrsScheduler'
+import { getDhakaTodayISO } from '../lib/dhakaDate'
 import { Skeleton } from './ui/Skeleton'
 import type { DictionaryWord } from '../types'
 
@@ -35,6 +36,8 @@ interface WordPopupProps {
   word: string | null
   contextSentence?: string | null
   matchedPhrase?: PhraseEntry | null
+  sourceTitle?: string | null
+  sourceType?: string | null
   isOpen: boolean
   onClose: () => void
   onWordSaved?: (
@@ -132,6 +135,8 @@ export default function WordPopup({
   word,
   contextSentence,
   matchedPhrase,
+  sourceTitle,
+  sourceType,
   isOpen,
   onClose,
   onWordSaved,
@@ -666,11 +671,9 @@ export default function WordPopup({
         if (error) throw error
         setIsSaved(false)
       } else {
-        const formNote =
-          tappedForm && tappedForm.toLowerCase() !== lemmaWord.toLowerCase()
-            ? `${tappedForm}${contextSentence ? ` — "${contextSentence}"` : ''}`
-            : contextSentence || null
-        const effectiveNote = note.trim() || formNote
+        const today = getDhakaTodayISO()
+        const nowIso = new Date().toISOString()
+        const cleanPersonalNote = note.trim() || null
 
         const { error } = await supabase
           .from('user_words')
@@ -679,17 +682,21 @@ export default function WordPopup({
               user_id: user.id,
               word_id: targetWordId,
               source: 'article',
+              source_title: sourceTitle?.trim() || null,
+              source_type: sourceType?.trim() || 'article',
+              context_sentence: contextSentence?.trim() || null,
               is_saved: true,
-              note: effectiveNote,
-              saved_at: new Date().toISOString(),
-              assigned_date: new Date().toISOString().split('T')[0],
+              is_seen: true,
+              seen_at: nowIso,
+              note: cleanPersonalNote,
+              saved_at: nowIso,
+              assigned_date: today,
               leitner_box: 1,
-              next_review: new Date().toISOString().split('T')[0],
+              next_review: today,
             },
             { onConflict: 'user_id,word_id' }
           )
         if (error) throw error
-        if (effectiveNote && !note.trim()) setNote(effectiveNote)
         setIsSaved(true)
         onWordSaved?.(lemmaWord, {
           tappedForm: tappedForm || undefined,
@@ -698,7 +705,7 @@ export default function WordPopup({
           antonyms: Array.isArray(wordData.antonyms) ? wordData.antonyms : undefined,
         })
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error saving word:', err)
       setSaveError('শব্দটি সেভ করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।')
     } finally {
@@ -722,16 +729,23 @@ export default function WordPopup({
       if (rpcError) return
       const ensured = Array.isArray(ensuredRows) ? ensuredRows[0] : ensuredRows
       if (!ensured?.id) return
+      const today = getDhakaTodayISO()
+      const nowIso = new Date().toISOString()
       await supabase.from('user_words').upsert(
         {
           user_id: user.id,
           word_id: ensured.id,
           source: 'article',
+          source_title: sourceTitle?.trim() || null,
+          source_type: sourceType?.trim() || 'article',
+          context_sentence: contextSentence?.trim() || null,
           is_saved: true,
-          saved_at: new Date().toISOString(),
-          assigned_date: new Date().toISOString().split('T')[0],
+          is_seen: true,
+          seen_at: nowIso,
+          saved_at: nowIso,
+          assigned_date: today,
           leitner_box: 1,
-          next_review: new Date().toISOString().split('T')[0],
+          next_review: today,
         },
         { onConflict: 'user_id,word_id' }
       )

@@ -702,6 +702,8 @@ export default function BookReaderPage() {
         word={selectedWord}
         contextSentence={selectedSentence}
         matchedPhrase={selectedPhrase}
+        sourceTitle={book?.title ?? null}
+        sourceType="book"
         isOpen={isPopupOpen}
         onClose={() => {
           setIsPopupOpen(false)

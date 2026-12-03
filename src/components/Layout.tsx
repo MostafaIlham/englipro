@@ -15,21 +15,26 @@ export default function Layout() {
   }, [])
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] flex flex-col">
-      {/* Compact return pill while previewing as normal user */}
+    <div className="min-h-screen bg-paper flex flex-col">
+      {/* Slim non-overlapping sticky bar while previewing as normal user */}
       {isRealAdmin && viewerMode && (
-        <button
-          type="button"
-          onClick={() => setViewerMode(false)}
-          className="fixed top-3 right-3 z-50 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#11231D]/95 hover:bg-[#08543F] text-white border border-[#C6F36B]/60 shadow-lg text-[11px] font-extrabold font-ui transition-colors"
-        >
-          <Eye size={13} className="text-[#C6F36B]" />
-          <span>Viewer Mode · Admin-এ ফিরুন</span>
-        </button>
+        <div className="sticky top-0 z-50 w-full bg-nav text-white border-b border-leaf/30 px-4 py-2 flex items-center justify-between text-xs font-semibold">
+          <div className="flex items-center gap-2">
+            <Eye size={14} className="text-leaf shrink-0" />
+            <span>Viewer Mode (সাধারণ ইউজার ভিউ)</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setViewerMode(false)}
+            className="px-3 py-1 rounded-full bg-leaf text-ink font-bold hover:brightness-95 transition press"
+          >
+            Admin-এ ফিরুন
+          </button>
+        </div>
       )}
 
       {/* Page content */}
-      <main className="flex-1 pb-24 bg-[#FAF7F2]">
+      <main className="flex-1 pb-24 bg-paper">
         <Outlet />
       </main>
 

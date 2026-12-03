@@ -64,6 +64,9 @@ export interface UserWord {
   user_id:       string
   word_id:       string
   source:        string | null
+  source_title?: string | null
+  source_type?:  string | null
+  context_sentence?: string | null
   is_saved:      boolean
   note:          string | null
   saved_at:      string | null

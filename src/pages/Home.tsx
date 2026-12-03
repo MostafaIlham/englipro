@@ -1396,6 +1396,8 @@ export default function Home() {
       <WordPopup
         word={featuredWord?.word || 'eloquent'}
         contextSentence={wotdContextSentence || featuredWord?.example_en || null}
+        sourceTitle="Word of the Day"
+        sourceType="wotd"
         isOpen={wotdPopupOpen}
         onClose={() => setWotdPopupOpen(false)}
         onWordSaved={() => {

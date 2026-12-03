@@ -1292,6 +1292,12 @@ export default function NewspaperPage() {
         word={selectedWord}
         contextSentence={selectedSentence}
         matchedPhrase={selectedPhrase}
+        sourceTitle={article?.source || article?.title || null}
+        sourceType={
+          article?.section === 'story'
+            ? 'book'
+            : article?.section || 'newspaper'
+        }
         isOpen={isPopupOpen}
         onClose={() => {
           setIsPopupOpen(false)
