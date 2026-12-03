@@ -12,6 +12,7 @@ export interface CabinetBookItem {
   cover_url: string | null
   chapterCount: number
   readChaptersCount: number
+  href: string
 }
 
 export interface HomeSmartCabinetProps {
@@ -295,13 +296,13 @@ export default function HomeSmartCabinet({
                       {statusLabel}
                     </span>
                     <Link
-                      to={`/book/${book.id}`}
+                      to={book.href}
                       className="press book-shell book-hover-tilt w-20 sm:w-28 aspect-[2/3] block"
                     >
                       <BookCoverShell book={book} />
                     </Link>
                     <Link
-                      to={`/book/${book.id}`}
+                      to={book.href}
                       className="press mt-2.5 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
                     >
                       <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
@@ -380,7 +381,11 @@ export default function HomeSmartCabinet({
       {/* Tab 3: Word Vault (Dynamic VOCAB_TRACKS + Saved Words) */}
       {activeTab === 'vault' && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 items-end px-1">
+          <div
+            className={`grid grid-cols-2 ${
+              vocabTracks.length + 1 === 5 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
+            } gap-3 sm:gap-4 items-end px-1`}
+          >
             {vocabTracks.map((track, idx) => {
               const palette =
                 TRACK_SHELL_PALETTES[idx % TRACK_SHELL_PALETTES.length]

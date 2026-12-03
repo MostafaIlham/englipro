@@ -101,6 +101,15 @@ interface PublishedChapterRef {
   book_id: string
 }
 
+interface StoryArticleBookRow {
+  id: string
+  title: string
+  source: string | null
+  author: string | null
+  cover_image: string | null
+  published_at: string
+}
+
 interface QuickCheckQuestion {
   id: string
   word: string
@@ -222,7 +231,7 @@ export default function Home() {
       const sevenDaysAgoISO = addDhakaDaysISO(todayStr, -6)
       const sevenDaysStart = dhakaDayStartISO(sevenDaysAgoISO)
 
-      const [artsRes, booksRes, chapsRes, wotdTodayRes, dictPoolRes] = await Promise.all([
+      const [artsRes, storyArtsRes, booksRes, chapsRes, wotdTodayRes, dictPoolRes] = await Promise.all([
         supabase
           .from('articles')
           .select('*')
@@ -231,6 +240,12 @@ export default function Home() {
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
           .limit(3),
+        supabase
+          .from('articles')
+          .select('id, title, source, author, cover_image, published_at')
+          .eq('is_published', true)
+          .eq('section', 'story')
+          .order('published_at', { ascending: true }),
         supabase
           .from('books')
           .select('id, title, author, cover_url')
@@ -261,19 +276,77 @@ export default function Home() {
         chapterCounts[ch.book_id] = (chapterCounts[ch.book_id] ?? 0) + 1
       }
 
-      if (booksRes.data) {
-        const mappedBooks: CabinetBookItem[] = (booksRes.data as PublishedBookRow[]).map(
-          (b) => ({
-            id: b.id,
-            title: b.title,
-            author: b.author,
-            cover_url: b.cover_url,
-            chapterCount: chapterCounts[b.id] ?? 0,
-            readChaptersCount: 0,
-          }),
-        )
-        setBooks(mappedBooks)
+      const studioBooks: CabinetBookItem[] = (
+        (booksRes.data ?? []) as PublishedBookRow[]
+      ).map((b) => ({
+        id: b.id,
+        title: b.title,
+        author: b.author,
+        cover_url: b.cover_url,
+        chapterCount: chapterCounts[b.id] ?? 0,
+        readChaptersCount: 0,
+        href: `/book/${b.id}`,
+      }))
+
+      const storyGroups = new Map<string, StoryArticleBookRow[]>()
+      for (const art of (storyArtsRes.data ?? []) as StoryArticleBookRow[]) {
+        const key = (art.source || art.title).trim().toLowerCase()
+        const list = storyGroups.get(key)
+        if (list) {
+          list.push(art)
+        } else {
+          storyGroups.set(key, [art])
+        }
       }
+
+      const storyBooks: CabinetBookItem[] = []
+      for (const group of storyGroups.values()) {
+        const first = group[0]
+        const bookTitle = (first.source || first.title).trim()
+        const firstCover =
+          group.find((item) => Boolean(item.cover_image))?.cover_image ?? null
+
+        let resumeChapterId: string | null = null
+        let readChaptersCount = 0
+        try {
+          const rawResume = localStorage.getItem(
+            `englipro_book_resume_${encodeURIComponent(bookTitle)}`,
+          )
+          if (rawResume) {
+            const parsed = JSON.parse(rawResume) as Partial<{
+              chapterId: string
+              chapterIndex: number
+            }>
+            if (typeof parsed.chapterId === 'string' && parsed.chapterId.trim()) {
+              resumeChapterId = parsed.chapterId
+            }
+            if (
+              typeof parsed.chapterIndex === 'number' &&
+              Number.isFinite(parsed.chapterIndex) &&
+              parsed.chapterIndex > 0
+            ) {
+              readChaptersCount = Math.min(
+                group.length,
+                Math.trunc(parsed.chapterIndex),
+              )
+            }
+          }
+        } catch {
+          // Ignore malformed or restricted storage
+        }
+
+        storyBooks.push({
+          id: first.id,
+          title: bookTitle,
+          author: first.author,
+          cover_url: firstCover,
+          chapterCount: group.length,
+          readChaptersCount,
+          href: `/article/${resumeChapterId || first.id}`,
+        })
+      }
+
+      setBooks([...studioBooks, ...storyBooks])
 
       let wotdRow = wotdTodayRes.data as WotdJoinRow | null
       if (!wotdRow) {
@@ -1164,7 +1237,7 @@ export default function Home() {
           </Link>
 
           <Link
-            to={books[0] ? `/book/${books[0].id}` : '/articles'}
+            to={books[0] ? books[0].href : '/articles'}
             className="art-card press text-left p-5 border-t-[4px] border-t-[#F97316] flex flex-col gap-2.5"
           >
             <span className="w-9 h-9 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center">
