@@ -456,7 +456,7 @@
   border-radius: 3px 10px 10px 3px;
   border-right: 4px solid #EAE0CC;
   overflow: hidden;
-  background: #FAF6EE;
+  background-color: #FAF6EE;
   box-shadow: 6px 12px 22px rgba(14, 7, 2, 0.5), 2px 3px 6px rgba(14, 7, 2, 0.32);
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, BookOpen, Bookmark, Newspaper } from 'lucide-react'
+import { ArrowRight, BookOpen, Bookmark, Newspaper, Zap } from 'lucide-react'
 import type { Article } from '../../types'
 import type { VocabTrackConfig } from '../../lib/vocabTracks'
 import { Skeleton } from '../ui/Skeleton'
@@ -109,9 +109,9 @@ function BroadsheetCoverMedia({ art }: { art: Article }) {
 }
 
 const TRACK_SHELL_PALETTES = [
-  'from-[#0A5C46] to-[#063D2F] border-leaf/70 text-white',
   'from-[#0B4F6C] to-[#073347] border-sky-200/70 text-white',
   'from-[#3B1D60] to-[#24103D] border-amber-300/80 text-white',
+  'from-[#0A5C46] to-[#063D2F] border-leaf/70 text-white',
   'from-[#8C3B19] to-[#59230D] border-gold/80 text-white',
 ]
 
@@ -154,9 +154,9 @@ export default function HomeSmartCabinet({
       ctaTo: '/articles?category=newspaper',
     },
     vault: {
-      kicker: 'ভোকাবুলারি ট্র্যাক ও সংরক্ষিত শব্দ',
+      kicker: 'A–Z শব্দ ব্যাংক ও সংরক্ষিত ভল্ট',
       title: 'আমার শব্দ ভল্ট',
-      ctaLabel: 'ভল্ট খুলুন',
+      ctaLabel: 'দৈনিক শব্দ',
       ctaTo: '/daily-words',
     },
   }
@@ -378,85 +378,116 @@ export default function HomeSmartCabinet({
         </>
       )}
 
-      {/* Tab 3: Word Vault (Dynamic VOCAB_TRACKS + Saved Words) */}
-      {activeTab === 'vault' && (
-        <>
-          <div
-            className={`grid grid-cols-2 ${
-              vocabTracks.length + 1 === 5 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'
-            } gap-3 sm:gap-4 items-end px-1`}
-          >
-            {vocabTracks.map((track, idx) => {
-              const palette =
-                TRACK_SHELL_PALETTES[idx % TRACK_SHELL_PALETTES.length]
-              return (
-                <div key={track.id} className="group flex flex-col items-center">
-                  <span className="mb-1.5 px-2.5 py-0.5 rounded-full bg-leaf text-ink text-xs font-bold shadow-e1">
-                    {track.topicFilter ? track.topicFilter.toUpperCase() : 'ALL'}
-                  </span>
-                  <Link
-                    to={`/daily-words?track=${encodeURIComponent(track.id)}`}
-                    className={`press book-shell book-hover-tilt w-20 sm:w-24 aspect-[2/3] bg-gradient-to-br ${palette} border-t-4 p-2.5 flex flex-col justify-between text-center`}
-                  >
-                    <span className="text-xs font-semibold text-white/75 tracking-wider uppercase">
-                      Track
-                    </span>
-                    <span className="font-serif font-bold text-sm leading-snug">
-                      {track.labelBn}
-                    </span>
-                    <span className="text-xs text-leaf font-semibold">
-                      শুরু →
-                    </span>
-                  </Link>
-                  <Link
-                    to={`/daily-words?track=${encodeURIComponent(track.id)}`}
-                    className="press mt-2 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
-                  >
-                    <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
-                      {track.labelBn}
-                    </span>
-                    <span className="text-xs text-ink-3 block truncate">
-                      দৈনিক সেট ও রিভিশন
-                    </span>
-                  </Link>
-                </div>
-              )
-            })}
+      {/* Tab 3: A–Z Word Banks + Saved Words Shelf + Dedicated Daily Words Card */}
+      {activeTab === 'vault' && (() => {
+        const azBankTracks = vocabTracks.filter((t) => Boolean(t.bankHref))
+        const shelfColsClass =
+          azBankTracks.length + 1 <= 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
 
-            <div className="group flex flex-col items-center">
-              <span className="mb-1.5 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1 tabular-nums">
-                {savedWordsCount} সেভড
-              </span>
+        return (
+          <>
+            <div
+              className={`grid grid-cols-2 ${shelfColsClass} gap-3 sm:gap-5 items-end px-1`}
+            >
+              {azBankTracks.map((track, idx) => {
+                const palette =
+                  TRACK_SHELL_PALETTES[idx % TRACK_SHELL_PALETTES.length]
+                const bankHref = track.bankHref ?? '/daily-words'
+                return (
+                  <div key={track.id} className="group flex flex-col items-center">
+                    <span className="mb-1.5 px-2.5 py-0.5 rounded-full bg-leaf text-ink text-xs font-bold shadow-e1">
+                      A–Z শব্দ
+                    </span>
+                    <Link
+                      to={bankHref}
+                      className={`press book-shell book-hover-tilt w-20 sm:w-28 aspect-[2/3] bg-gradient-to-br ${palette} border-t-4 p-2.5 flex flex-col justify-between text-center`}
+                    >
+                      <span className="text-xs font-semibold text-white/80 tracking-wider uppercase">
+                        Word Bank
+                      </span>
+                      <span className="font-serif font-bold text-sm sm:text-base leading-snug text-white">
+                        {track.labelBn}
+                      </span>
+                      <span className="text-xs text-leaf font-semibold">
+                        A–Z তালিকা →
+                      </span>
+                    </Link>
+                    <Link
+                      to={bankHref}
+                      className="press mt-2.5 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
+                    >
+                      <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
+                        {track.labelBn}
+                      </span>
+                      <span className="text-xs text-ink-3 block truncate">
+                        {track.bankSubtitleBn || 'A–Z শব্দ ব্যাংক'}
+                      </span>
+                    </Link>
+                  </div>
+                )
+              })}
+
+              {/* Saved Words Shell */}
+              <div className="group flex flex-col items-center">
+                <span className="mb-1.5 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1 tabular-nums">
+                  {toBnDigits(savedWordsCount)} সেভড
+                </span>
+                <Link
+                  to="/words"
+                  className="press book-shell book-hover-tilt w-20 sm:w-28 aspect-[2/3] bg-gradient-to-br from-[#1B365D] to-[#10213A] border-t-4 border-gold/80 text-white p-2.5 flex flex-col justify-between text-center"
+                >
+                  <span className="text-xs font-semibold text-amber-200 tracking-wider uppercase">
+                    Vault
+                  </span>
+                  <span className="font-serif font-bold text-sm sm:text-base leading-snug text-white">
+                    সেভড শব্দ
+                  </span>
+                  <span className="text-xs text-amber-200 font-semibold">
+                    দেখুন →
+                  </span>
+                </Link>
+                <Link
+                  to="/words"
+                  className="press mt-2.5 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
+                >
+                  <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
+                    আমার সেভড শব্দ
+                  </span>
+                  <span className="text-xs text-ink-3 block truncate">
+                    সংরক্ষিত শব্দ তালিকা
+                  </span>
+                </Link>
+              </div>
+            </div>
+
+            <div className="shelf-plank w-full mt-3.5" />
+
+            {/* Dedicated Daily Words Section (clearly separated from A–Z Word Banks) */}
+            <div className="mt-4 rounded-2xl bg-black/25 border border-white/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-xl bg-brand text-leaf flex items-center justify-center shrink-0 border border-leaf/30">
+                  <Zap size={18} />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-paper">
+                    দৈনিক শব্দ চর্চা (Daily Words)
+                  </h3>
+                  <p className="text-xs text-paper/80 mt-0.5 leading-relaxed">
+                    প্রতিদিনের লক্ষ্য অনুযায়ী নতুন সেট ও Leitner ৫-বক্স রিভিশন — General, IELTS, Barron&apos;s ও Mixed ট্র্যাক একসাথে।
+                  </p>
+                </div>
+              </div>
               <Link
-                to="/daily-words?tab=learned"
-                className="press book-shell book-hover-tilt w-20 sm:w-24 aspect-[2/3] bg-gradient-to-br from-[#1B365D] to-[#10213A] border-t-4 border-gold/80 text-white p-2.5 flex flex-col justify-between text-center"
+                to="/daily-words"
+                className="press shrink-0 px-4 py-2.5 rounded-full bg-leaf hover:brightness-95 text-ink text-xs font-bold shadow-e1 inline-flex items-center justify-center gap-1.5 transition"
               >
-                <span className="text-xs font-semibold text-amber-200 tracking-wider uppercase">
-                  Vault
-                </span>
-                <span className="font-serif font-bold text-sm leading-snug">
-                  সেভড শব্দ
-                </span>
-                <span className="text-xs text-amber-200 font-semibold">
-                  দেখুন →
-                </span>
-              </Link>
-              <Link
-                to="/daily-words?tab=learned"
-                className="press mt-2 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
-              >
-                <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
-                  সেভড শব্দ তালিকা
-                </span>
-                <span className="text-xs text-ink-3 block truncate">
-                  {toBnDigits(savedWordsCount)}টি সংরক্ষিত
-                </span>
+                <span>দৈনিক শব্দ খুলুন</span>
+                <ArrowRight size={14} />
               </Link>
             </div>
-          </div>
-          <div className="shelf-plank w-full mt-3.5" />
-        </>
-      )}
+          </>
+        )
+      })()}
     </section>
   )
 }

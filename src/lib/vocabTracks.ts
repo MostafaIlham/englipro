@@ -8,12 +8,26 @@ export interface VocabTrackConfig {
    * - Any other string (e.g. `'ielts'`, `'barrons800'`, or future `'gre'`, `'bcs'`) filters by `.eq('topic', topicFilter)`.
    */
   topicFilter: string | null
+  bankHref?: string
+  bankSubtitleBn?: string
 }
 
 export const VOCAB_TRACKS: readonly VocabTrackConfig[] = [
   { id: 'general',    labelBn: 'সাধারণ (General)', topicFilter: 'general' },
-  { id: 'ielts',      labelBn: 'IELTS',            topicFilter: 'ielts' },
-  { id: 'barrons800', labelBn: "Barron's 800",     topicFilter: 'barrons800' },
+  {
+    id: 'ielts',
+    labelBn: 'IELTS',
+    topicFilter: 'ielts',
+    bankHref: '/ielts?view=all',
+    bankSubtitleBn: 'A–Z পূর্ণাঙ্গ শব্দ ব্যাংক',
+  },
+  {
+    id: 'barrons800',
+    labelBn: "Barron's 800",
+    topicFilter: 'barrons800',
+    bankHref: '/barrons-800?view=all',
+    bankSubtitleBn: 'A–Z হাই-ফ্রিকোয়েন্সি',
+  },
   { id: 'mixed',      labelBn: 'মিশ্র (Mixed)',    topicFilter: null },
 ] as const
 

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   GraduationCap,
   Volume2,
@@ -34,6 +34,7 @@ interface IeltsVocabPageProps {
 
 export default function IeltsVocabPage({ topic = 'ielts' }: IeltsVocabPageProps = {}) {
   const { user, isAdmin } = useAuth()
+  const [searchParams] = useSearchParams()
   const isBarrons = topic === 'barrons800'
   const topicLabel = isBarrons ? "Barron's 800" : 'IELTS'
   const [words, setWords] = useState<DictionaryWord[]>([])
@@ -46,7 +47,9 @@ export default function IeltsVocabPage({ topic = 'ielts' }: IeltsVocabPageProps 
   const [showAdminImporter, setShowAdminImporter] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [deleting, setDeleting] = useState(false)
-  const [viewFilter, setViewFilter] = useState<'today' | 'all'>('today')
+  const [viewFilter, setViewFilter] = useState<'today' | 'all'>(() =>
+    searchParams.get('view') === 'all' ? 'all' : 'today'
+  )
   const [selectedLetter, setSelectedLetter] = useState<string>('ALL')
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
 
@@ -82,12 +85,14 @@ export default function IeltsVocabPage({ topic = 'ielts' }: IeltsVocabPageProps 
     }
   }, [user, topic])
 
+  const paramView = searchParams.get('view')
+
   useEffect(() => {
     setSelectedIds(new Set())
     setSelectedLetter('ALL')
-    setViewFilter('today')
+    setViewFilter(paramView === 'all' ? 'all' : 'today')
     setShowAdminImporter(false)
-  }, [topic])
+  }, [topic, paramView])
 
   useEffect(() => {
     loadWords()
