@@ -73,6 +73,55 @@ function computeArticleCoverage(bodyMd: string, knownSet: Set<string>) {
 }
 
 type CategoryFilter = 'all' | 'newspaper' | 'story' | 'journal' | 'passage'
+type BookShelfTab = 'literature' | 'vocab'
+
+interface VocabShelfBook {
+  id: string
+  title: string
+  coverLabel: string
+  subtitle: string
+  badgeText: string
+  ctaLabel: string
+  href: string
+  coverGradient: string
+  accentBarClass: string
+}
+
+const VOCAB_SHELF_BOOKS: readonly VocabShelfBook[] = [
+  {
+    id: 'ielts-az',
+    title: 'IELTS Academic A–Z',
+    coverLabel: 'ENGLIPRO · IELTS A–Z',
+    subtitle: 'IELTS Band 7.5+ ভোকাবুলারি',
+    badgeText: '১,০০০+ শব্দ',
+    ctaLabel: 'পড়া শুরু করুন',
+    href: '/ielts',
+    coverGradient: 'from-[#0D3B4C] via-[#0A5C46] to-[#06242E]',
+    accentBarClass: 'bg-gold',
+  },
+  {
+    id: 'barrons-800',
+    title: "Barron's 800 High-Frequency",
+    coverLabel: "ENGLIPRO · BARRON'S 800",
+    subtitle: 'GRE · BCS · Bank জব শব্দকোষ',
+    badgeText: '৮০০+ শব্দ',
+    ctaLabel: 'পড়া শুরু করুন',
+    href: '/barrons-800',
+    coverGradient: 'from-[#4C1D4B] via-[#6D1D3A] to-[#2C0B24]',
+    accentBarClass: 'bg-amber-300',
+  },
+  {
+    id: 'daily-set',
+    title: 'Daily Vocabulary Set',
+    coverLabel: 'ENGLIPRO · DAILY SET',
+    subtitle: 'প্রতিদিনের বাছাই করা শব্দ ও স্ট্রিক',
+    badgeText: '১০টি / দিন',
+    ctaLabel: 'পড়া শুরু করুন',
+    href: '/daily-words',
+    coverGradient: 'from-[#0A5C46] via-[#0E7452] to-[#063829]',
+    accentBarClass: 'bg-leaf',
+  },
+]
 
 const CATEGORIES: {
   id: CategoryFilter
@@ -218,9 +267,11 @@ function EditorialCoverImage({
 }
 
 export default function ReadingPortal() {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { user, isAdmin, setViewerMode } = useAuth()
   const initialCat = (searchParams.get('category') as CategoryFilter) || 'all'
+  const initialShelf: BookShelfTab =
+    searchParams.get('shelf') === 'vocab' ? 'vocab' : 'literature'
 
   const [articles, setArticles] = useState<Article[]>([])
   const [publishedBooks, setPublishedBooks] = useState<PublishedBookSummary[]>([])
@@ -232,6 +283,7 @@ export default function ReadingPortal() {
       ? initialCat
       : 'all',
   )
+  const [activeShelf, setActiveShelf] = useState<BookShelfTab>(initialShelf)
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedMonth, setSelectedMonth] = useState<string>('all')
 
@@ -250,6 +302,8 @@ export default function ReadingPortal() {
     } else if (!cat) {
       setActiveCategory('all')
     }
+    const shelfParam = searchParams.get('shelf')
+    setActiveShelf(shelfParam === 'vocab' ? 'vocab' : 'literature')
   }, [searchParams])
 
   useEffect(() => {
@@ -624,6 +678,30 @@ export default function ReadingPortal() {
     return rows
   }, [shelfBooks])
 
+  const visibleVocabBooks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    if (!q) return VOCAB_SHELF_BOOKS
+    return VOCAB_SHELF_BOOKS.filter(
+      (b) =>
+        b.title.toLowerCase().includes(q) ||
+        b.subtitle.toLowerCase().includes(q) ||
+        b.coverLabel.toLowerCase().includes(q),
+    )
+  }, [searchQuery])
+
+  const handleSelectShelf = (nextShelf: BookShelfTab) => {
+    setActiveShelf(nextShelf)
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('category', 'story')
+        next.set('shelf', nextShelf)
+        return next
+      },
+      { replace: true },
+    )
+  }
+
   const editorialDisplayItems = useMemo(() => {
     if (activeCategory === 'story') return []
     return displayItems
@@ -797,7 +875,9 @@ export default function ReadingPortal() {
             <span className="font-semibold text-ink-2 tabular-nums">
               {toBnDigits(
                 activeCategory === 'story'
-                  ? shelfBooks.length
+                  ? activeShelf === 'vocab'
+                    ? visibleVocabBooks.length
+                    : shelfBooks.length
                   : editorialDisplayItems.length + filteredBooks.length,
               )}{' '}
               টি পঠন উপাদান পাওয়া গেছে
@@ -853,104 +933,226 @@ export default function ReadingPortal() {
             <Skeleton className="h-64 w-full rounded-[22px]" />
           </div>
         ) : activeCategory === 'story' ? (
-          shelfBooks.length === 0 ? (
-            <EmptyState
-              icon={<BookOpen size={24} />}
-              title="কোনো বই পাওয়া যায়নি"
-              description="আপনার সার্চ বা সময়কাল ফিল্টারে কোনো বই পাওয়া যায়নি।"
-              action={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setActiveCategory('all')
-                    setSearchQuery('')
-                    setSelectedMonth('all')
-                  }}
-                  className="px-4 py-2 rounded-full bg-surface border border-ink/15 text-ink text-xs font-semibold hover:border-brand/40 press"
-                >
-                  সবগুলো দেখুন (Reset Filter)
-                </button>
-              }
-            />
-          ) : (
-            <section className="walnut-cabinet rounded-[28px] p-5 sm:p-6 text-paper shadow-e2 border border-white/10 space-y-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <span className="text-xs font-semibold text-amber-200/90 block">
-                    আসল PDF কভার লাইব্রেরি
-                  </span>
-                  <h2 className="font-bold text-xl text-paper">আমার বইয়ের তাক</h2>
-                </div>
-                <span className="px-3 py-1 rounded-full bg-black/25 border border-white/15 text-xs font-semibold text-leaf">
-                  {toBnDigits(shelfBooks.length)}টি বই
-                </span>
-              </div>
+          <div className="space-y-4">
+            {/* 2-Tab Books Shelf Switcher (সাহিত্য ও পাঠ্যবই | ভোকাবুলারি বই) */}
+            <div
+              role="tablist"
+              aria-label="বইয়ের বিভাগ"
+              className="inline-flex bg-surface border border-ink/10 rounded-full p-1 shadow-e1 gap-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeShelf === 'literature'}
+                onClick={() => handleSelectShelf('literature')}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors press ${
+                  activeShelf === 'literature'
+                    ? 'bg-brand text-white shadow-e1'
+                    : 'text-ink-2 hover:text-ink'
+                }`}
+              >
+                সাহিত্য ও পাঠ্যবই ({toBnDigits(shelfBooks.length)})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeShelf === 'vocab'}
+                onClick={() => handleSelectShelf('vocab')}
+                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors press ${
+                  activeShelf === 'vocab'
+                    ? 'bg-brand text-white shadow-e1'
+                    : 'text-ink-2 hover:text-ink'
+                }`}
+              >
+                ভোকাবুলারি বই ({toBnDigits(VOCAB_SHELF_BOOKS.length)})
+              </button>
+            </div>
 
-              {coverError && (
-                <div className="rounded-xl bg-red-950/70 border border-red-400/40 px-3.5 py-2 text-xs text-red-100">
-                  {coverError}
-                </div>
-              )}
+            {activeShelf === 'vocab' ? (
+              visibleVocabBooks.length === 0 ? (
+                <EmptyState
+                  icon={<BookOpen size={24} />}
+                  title="কোনো ভোকাবুলারি বই পাওয়া যায়নি"
+                  description="সার্চ ফিল্টার পরিষ্কার করে আবার দেখুন।"
+                  action={
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="px-4 py-2 rounded-full bg-surface border border-ink/15 text-ink text-xs font-semibold hover:border-brand/40 press"
+                    >
+                      সার্চ রিসেট করুন
+                    </button>
+                  }
+                />
+              ) : (
+                <section className="walnut-cabinet rounded-[28px] p-5 sm:p-6 text-paper shadow-e2 border border-white/10 space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-semibold text-amber-200/90 block">
+                        ভোকাবুলারি লাইব্রেরি
+                      </span>
+                      <h2 className="font-bold text-xl text-paper">
+                        ভোকাবুলারি বইয়ের তাক
+                      </h2>
+                    </div>
+                    <span className="px-3 py-1 rounded-full bg-black/25 border border-white/15 text-xs font-semibold text-leaf">
+                      {toBnDigits(visibleVocabBooks.length)}টি বই
+                    </span>
+                  </div>
 
-              <div className="space-y-8">
-                {shelfRows.map((row, rowIdx) => (
-                  <div key={`shelf-row-${rowIdx}`}>
+                  <div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-end px-1">
-                      {row.map((book) => {
-                        const isUploading = updatingCoverKey === book.key
-                        return (
-                          <div key={book.key} className="group flex flex-col items-center">
-                            <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1">
-                              {book.badgeText}
-                            </span>
+                      {visibleVocabBooks.map((vBook) => (
+                        <div key={vBook.id} className="group flex flex-col items-center">
+                          <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1">
+                            {vBook.badgeText}
+                          </span>
 
-                            <Link
-                              to={book.href}
-                              className="press book-shell book-hover-tilt w-28 sm:w-32 aspect-[2/3] block"
+                          <Link
+                            to={vBook.href}
+                            className="press book-shell book-hover-tilt w-28 sm:w-32 aspect-[2/3] block"
+                          >
+                            <div
+                              className={`w-full h-full bg-gradient-to-br ${vBook.coverGradient} p-3 flex flex-col justify-between text-center text-white`}
                             >
-                              <BookCoverThumb
-                                src={book.coverUrl}
-                                title={book.title}
-                                author={book.author}
-                              />
+                              <span className="text-xs font-bold uppercase tracking-wider text-amber-200/90 line-clamp-2 leading-tight">
+                                {vBook.coverLabel}
+                              </span>
+                              <div className="my-auto space-y-1.5">
+                                <p className="font-serif text-xs sm:text-sm font-bold leading-snug text-white line-clamp-3">
+                                  {vBook.title}
+                                </p>
+                                <div className={`w-8 h-[2px] ${vBook.accentBarClass} mx-auto rounded-full`} />
+                              </div>
+                              <p className="text-xs text-white/80 line-clamp-1">
+                                EngliPro Edition
+                              </p>
+                            </div>
+                          </Link>
+
+                          <div className="mt-2.5 px-2.5 py-2 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[164px] space-y-1.5">
+                            <Link to={vBook.href} className="block">
+                              <span className="font-serif font-bold text-xs text-ink group-hover:text-brand line-clamp-1 block transition-colors">
+                                {vBook.title}
+                              </span>
+                              <span className="text-xs text-ink-3 block truncate mt-0.5">
+                                {vBook.subtitle}
+                              </span>
                             </Link>
 
-                            <div className="mt-2.5 px-2.5 py-2 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[164px]">
-                              <Link to={book.href} className="block">
-                                <span className="font-serif font-bold text-xs text-ink group-hover:text-brand truncate block transition-colors">
-                                  {book.title}
-                                </span>
-                                <span className="text-xs text-ink-3 block truncate mt-0.5">
-                                  {book.progressSub}
-                                </span>
-                              </Link>
-
-                              {isAdmin && (
-                                <label className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-50 text-brand text-xs font-bold cursor-pointer hover:bg-brand-100 transition-colors">
-                                  {isUploading ? (
-                                    <Loader2 size={11} className="animate-spin" />
-                                  ) : null}
-                                  <span>{isUploading ? 'আপলোড...' : 'কভার বদলান'}</span>
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    disabled={isUploading}
-                                    onChange={(ev) => void handleCoverUpload(ev, book)}
-                                    className="hidden"
-                                  />
-                                </label>
-                              )}
-                            </div>
+                            <Link
+                              to={vBook.href}
+                              className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-brand-50 text-brand text-xs font-bold hover:bg-brand-100 transition-colors"
+                            >
+                              {vBook.ctaLabel}
+                            </Link>
                           </div>
-                        )
-                      })}
+                        </div>
+                      ))}
                     </div>
                     <div className="shelf-plank w-full mt-4" />
                   </div>
-                ))}
-              </div>
-            </section>
-          )
+                </section>
+              )
+            ) : shelfBooks.length === 0 ? (
+              <EmptyState
+                icon={<BookOpen size={24} />}
+                title="কোনো বই পাওয়া যায়নি"
+                description="আপনার সার্চ বা সময়কাল ফিল্টারে কোনো বই পাওয়া যায়নি।"
+                action={
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCategory('all')
+                      setSearchQuery('')
+                      setSelectedMonth('all')
+                    }}
+                    className="px-4 py-2 rounded-full bg-surface border border-ink/15 text-ink text-xs font-semibold hover:border-brand/40 press"
+                  >
+                    সবগুলো দেখুন (Reset Filter)
+                  </button>
+                }
+              />
+            ) : (
+              <section className="walnut-cabinet rounded-[28px] p-5 sm:p-6 text-paper shadow-e2 border border-white/10 space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-semibold text-amber-200/90 block">
+                      আসল PDF কভার লাইব্রেরি
+                    </span>
+                    <h2 className="font-bold text-xl text-paper">আমার বইয়ের তাক</h2>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-black/25 border border-white/15 text-xs font-semibold text-leaf">
+                    {toBnDigits(shelfBooks.length)}টি বই
+                  </span>
+                </div>
+
+                {coverError && (
+                  <div className="rounded-xl bg-red-950/70 border border-red-400/40 px-3.5 py-2 text-xs text-red-100">
+                    {coverError}
+                  </div>
+                )}
+
+                <div className="space-y-8">
+                  {shelfRows.map((row, rowIdx) => (
+                    <div key={`shelf-row-${rowIdx}`}>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-end px-1">
+                        {row.map((book) => {
+                          const isUploading = updatingCoverKey === book.key
+                          return (
+                            <div key={book.key} className="group flex flex-col items-center">
+                              <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1">
+                                {book.badgeText}
+                              </span>
+
+                              <Link
+                                to={book.href}
+                                className="press book-shell book-hover-tilt w-28 sm:w-32 aspect-[2/3] block"
+                              >
+                                <BookCoverThumb
+                                  src={book.coverUrl}
+                                  title={book.title}
+                                  author={book.author}
+                                />
+                              </Link>
+
+                              <div className="mt-2.5 px-2.5 py-2 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[164px]">
+                                <Link to={book.href} className="block">
+                                  <span className="font-serif font-bold text-xs text-ink group-hover:text-brand truncate block transition-colors">
+                                    {book.title}
+                                  </span>
+                                  <span className="text-xs text-ink-3 block truncate mt-0.5">
+                                    {book.progressSub}
+                                  </span>
+                                </Link>
+
+                                {isAdmin && (
+                                  <label className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-brand-50 text-brand text-xs font-bold cursor-pointer hover:bg-brand-100 transition-colors">
+                                    {isUploading ? (
+                                      <Loader2 size={11} className="animate-spin" />
+                                    ) : null}
+                                    <span>{isUploading ? 'আপলোড...' : 'কভার বদলান'}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      disabled={isUploading}
+                                      onChange={(ev) => void handleCoverUpload(ev, book)}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                      <div className="shelf-plank w-full mt-4" />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         ) : editorialDisplayItems.length === 0 && filteredBooks.length === 0 ? (
           <EmptyState
             icon={<BookOpen size={24} />}

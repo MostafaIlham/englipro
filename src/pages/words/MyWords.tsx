@@ -24,7 +24,6 @@ import {
 } from '../../lib/wordRevisionRpc'
 import type { DictionaryWord, UserWord } from '../../types'
 import Logo from '../../components/Logo'
-import WordVaultShelf from '../../components/vocab/WordVaultShelf'
 import WordVaultCard, {
   type VaultSavedWordItem,
   type WordOriginEntry,
@@ -700,9 +699,14 @@ export default function MyWords() {
         <div className="max-w-xl mx-auto px-4 py-5 space-y-6 animate-fade-in">
           <header className="md:hidden flex items-center justify-between pb-3 border-b border-ink/10">
             <Logo className="h-9 w-auto" />
+            <Link
+              to="/articles?category=story&shelf=vocab"
+              className="text-xs font-bold text-brand hover:underline inline-flex items-center gap-1"
+            >
+              <span>ভোকাবুলারি বই দেখুন</span>
+              <ArrowRight size={13} />
+            </Link>
           </header>
-
-          <WordVaultShelf />
 
           <div className="bg-surface border border-ink/10 rounded-card card-elevated text-center py-10 px-5 space-y-4">
             <div className="w-14 h-14 rounded-2xl bg-brand-50 border border-brand/20 text-brand flex items-center justify-center mx-auto">
@@ -719,8 +723,8 @@ export default function MyWords() {
                 <LogIn size={16} />
                 <span>লগইন করুন (Sign In)</span>
               </Link>
-              <Link to="/articles" className="btn-secondary text-sm py-2.5 px-4">
-                <span>পত্রিকা ও বই পড়ুন</span>
+              <Link to="/articles?category=story&shelf=vocab" className="btn-secondary text-sm py-2.5 px-4">
+                <span>ভোকাবুলারি বই দেখুন</span>
               </Link>
             </div>
           </div>
@@ -743,26 +747,37 @@ export default function MyWords() {
         {/* Compact Mobile Top Header */}
         <header className="md:hidden flex items-center justify-between pb-2.5 border-b border-ink/10">
           <Logo className="h-8 w-auto" />
-          <span className="text-xs font-bold px-3 py-1 rounded-full bg-brand-50 text-brand border border-brand/20 flex items-center gap-1.5 tabular-nums">
-            <BookMarked size={13} />
-            <span>{toBnDigits(totalSavedCount)}টি শব্দ</span>
-          </span>
+          <Link
+            to="/articles?category=story&shelf=vocab"
+            className="text-xs font-bold text-brand hover:underline inline-flex items-center gap-1"
+          >
+            <span>ভোকাবুলারি বই দেখুন</span>
+            <ArrowRight size={13} />
+          </Link>
         </header>
 
-        {/* Page Title */}
-        <div>
-          <h1 className="font-serif text-2xl sm:text-3xl font-bold text-ink tracking-tight">
-            আমার শব্দভাণ্ডার
-          </h1>
-          <p className="text-xs text-ink-2 mt-0.5">
-            বই, পত্রিকা ও দৈনিক সেটের সব শব্দ এক জায়গায় সাজানো।
-          </p>
+        {/* Clean Page Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="font-serif text-2xl sm:text-3xl font-bold text-ink tracking-tight">
+              আমার শব্দভাণ্ডার
+            </h1>
+            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-brand-50 text-brand border border-brand/20 inline-flex items-center gap-1 tabular-nums">
+              <BookMarked size={12} />
+              <span>{toBnDigits(totalSavedCount)}টি শব্দ</span>
+            </span>
+          </div>
+
+          <Link
+            to="/articles?category=story&shelf=vocab"
+            className="hidden md:inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline shrink-0"
+          >
+            <span>ভোকাবুলারি বই দেখুন</span>
+            <ArrowRight size={13} />
+          </Link>
         </div>
 
-        {/* ── 1. Compact 1-Row Wooden Word Banks Shelf ────────────────── */}
-        <WordVaultShelf />
-
-        {/* ── 2. Global Calm Revision Plan Card (Backlog-Safe) ─────────── */}
+        {/* ── 1. Primary Global Calm Revision Plan Card (Backlog-Safe) ─── */}
         {!summaryLoading && (
           dueReviewsCount > 30 ? (
             <section
@@ -844,7 +859,7 @@ export default function MyWords() {
                   <span>আজ কিছু বাকি নেই ✓</span>
                 </p>
                 <p className="text-xs text-brand-900/80 mt-0.5">
-                  নতুন শব্দ আগামীকাল রিভিশনে যুক্ত হবে।
+                  বই বা পত্রিকা থেকে নতুন শব্দ সেভ করলে আগামীকাল রিভিশনে যুক্ত হবে।
                 </p>
               </div>
 
@@ -859,14 +874,14 @@ export default function MyWords() {
           )
         )}
 
-        {/* ── 3. 3-Level Source Filter Hub + Search & Sort ─────────────── */}
+        {/* ── 2. 3-Level Source Filter Hub + Search & Sort ─────────────── */}
         <section
-          aria-label="আমার শব্দ ও উৎস"
+          aria-label="সংরক্ষিত শব্দ ও উৎস"
           className="bg-surface border border-ink/10 rounded-card p-4 space-y-3.5 shadow-e1"
         >
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-serif text-lg font-bold text-ink">
-              আমার শব্দ ও উৎস
+              সংরক্ষিত শব্দ ও উৎস
             </h2>
             <span className="text-xs font-semibold text-ink-3 tabular-nums">
               মোট {toBnDigits(totalSavedCount)}টি
