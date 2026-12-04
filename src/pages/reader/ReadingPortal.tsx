@@ -491,7 +491,7 @@ export default function ReadingPortal() {
         }
       }
 
-      if (searchQuery.trim()) {
+      if (activeCategory !== 'story' && searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         const matchTitle = art.title.toLowerCase().includes(q)
         const matchSub = art.subtitle?.toLowerCase().includes(q)
@@ -503,7 +503,7 @@ export default function ReadingPortal() {
         }
       }
 
-      if (selectedMonth !== 'all') {
+      if (activeCategory !== 'story' && selectedMonth !== 'all') {
         const artMonth = new Date(art.published_at).getMonth()
         const currentMonth = new Date().getMonth()
         if (selectedMonth === 'this_month' && artMonth !== currentMonth) return false
@@ -608,14 +608,14 @@ export default function ReadingPortal() {
     if (activeCategory !== 'all' && activeCategory !== 'story') return []
 
     return publishedBooks.filter((book) => {
-      if (searchQuery.trim()) {
+      if (activeCategory !== 'story' && searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         const matchTitle = book.title.toLowerCase().includes(q)
         const matchAuthor = book.author?.toLowerCase().includes(q)
         if (!matchTitle && !matchAuthor) return false
       }
 
-      if (selectedMonth !== 'all' && book.published_at) {
+      if (activeCategory !== 'story' && selectedMonth !== 'all' && book.published_at) {
         const pubMonth = new Date(book.published_at).getMonth()
         const currentMonth = new Date().getMonth()
         if (selectedMonth === 'this_month' && pubMonth !== currentMonth) return false
@@ -686,6 +686,7 @@ export default function ReadingPortal() {
   }, [shelfBooks])
 
   const visibleVocabBooks = useMemo(() => {
+    if (activeCategory === 'story') return VOCAB_SHELF_BOOKS
     const q = searchQuery.trim().toLowerCase()
     if (!q) return VOCAB_SHELF_BOOKS
     return VOCAB_SHELF_BOOKS.filter(
@@ -694,7 +695,7 @@ export default function ReadingPortal() {
         b.subtitle.toLowerCase().includes(q) ||
         b.coverLabel.toLowerCase().includes(q),
     )
-  }, [searchQuery])
+  }, [activeCategory, searchQuery])
 
   const handleSelectShelf = (nextShelf: BookShelfTab) => {
     setActiveShelf(nextShelf)
@@ -741,156 +742,151 @@ export default function ReadingPortal() {
         {/* ── Hero Banner ─────────────────────────────────────────────────── */}
         <div className="text-center pt-1 pb-1">
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-ink tracking-tight">
-            ইংরেজি পাঠাগার ও সংগ্রহশালা
+            {activeCategory === 'story'
+              ? 'ইংরেজি বইয়ের লাইব্রেরি'
+              : 'ইংরেজি পাঠাগার ও সংগ্রহশালা'}
           </h1>
           <p className="text-xs sm:text-sm text-ink-2 mt-1.5 max-w-lg mx-auto leading-relaxed">
-            সম্পাদকীয়, গল্পের বই, গবেষণা জার্নাল ও বিসিএস লিখিত প্যাসেজের সমৃদ্ধ সংকলন।
+            {activeCategory === 'story'
+              ? 'সাহিত্য ও পাঠ্যবই এবং ভোকাবুলারি বই — ওয়ালনাট কাঠের তাকে সাজানো।'
+              : 'সম্পাদকীয়, গল্পের বই, গবেষণা জার্নাল ও বিসিএস লিখিত প্যাসেজের সমৃদ্ধ সংকলন।'}
           </p>
         </div>
 
-        {/* ── Search & Filter Controls ────────────────────────────────────── */}
-        <div className="space-y-3">
-          <div className="relative">
-            <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="সম্পাদকীয়, গল্পের বই বা লেখকের নাম দিয়ে খুঁজুন..."
-              className="w-full pl-10 pr-16 py-3 rounded-2xl border border-ink/10 bg-surface text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:border-brand shadow-e1"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-3 hover:text-ink"
-              >
-                মুছুন
-              </button>
-            )}
-          </div>
-
-          {/* Live Category Count Pills */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-            {CATEGORIES.map((cat) => {
-              const Icon = cat.icon
-              const isActive = activeCategory === cat.id
-              const count = categoryCounts[cat.id]
-
-              return (
+        {/* ── Search & Filter Controls (Hidden on Books view per clean 3-section UI) */}
+        {activeCategory !== 'story' && (
+          <div className="space-y-3">
+            <div className="relative">
+              <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="সম্পাদকীয়, গল্পের বই বা লেখকের নাম দিয়ে খুঁজুন..."
+                className="w-full pl-10 pr-16 py-3 rounded-2xl border border-ink/10 bg-surface text-sm text-ink placeholder:text-ink-3 focus:outline-none focus:border-brand shadow-e1"
+              />
+              {searchQuery && (
                 <button
-                  key={cat.id}
                   type="button"
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold shrink-0 transition-all press border ${
-                    isActive
-                      ? 'bg-brand text-white border-brand shadow-e1'
-                      : 'bg-surface text-ink-2 border-ink/10 hover:text-ink'
-                  }`}
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-3 hover:text-ink"
                 >
-                  <Icon size={15} className={isActive ? 'text-white' : cat.color} />
-                  <span>
-                    {cat.label} ({toBnDigits(count)})
-                  </span>
+                  মুছুন
                 </button>
-              )
-            })}
-          </div>
-
-          {/* ── Inline Admin Uploader (Matching Current Category) ─────────── */}
-          {isAdmin && (
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => setShowAdminUploader((v) => !v)}
-                className="w-full py-3 px-4 rounded-card bg-leaf-soft hover:bg-leaf border border-brand/20 text-ink text-xs font-semibold flex items-center justify-between transition-colors shadow-e1 press"
-              >
-                <span className="flex items-center gap-2">
-                  <span className="w-6 h-6 rounded-full bg-brand text-white flex items-center justify-center">
-                    {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
-                  </span>
-                  <span>
-                    {activeCategory === 'story'
-                      ? 'নতুন বই / গল্প আপলোড করুন (Admin)'
-                      : 'এই বিভাগে নতুন কনটেন্ট যোগ করুন (Admin)'}
-                  </span>
-                </span>
-                <span className="text-xs font-semibold text-brand">
-                  {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
-                </span>
-              </button>
-
-              {showAdminUploader && (
-                <div className="space-y-3 animate-fade-in">
-                  <div className="grid grid-cols-2 gap-1.5 bg-surface p-1.5 rounded-card border border-ink/10 text-xs font-semibold shadow-e1">
-                    <button
-                      type="button"
-                      onClick={() => setAdminUploadMode('article')}
-                      className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
-                        adminUploadMode === 'article'
-                          ? 'bg-brand text-white'
-                          : 'text-ink-2 hover:bg-surface-2'
-                      }`}
-                    >
-                      <Newspaper size={14} />
-                      <span>আর্টিকেল / পত্রিকা</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAdminUploadMode('book')}
-                      className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
-                        adminUploadMode === 'book'
-                          ? 'bg-brand text-white'
-                          : 'text-ink-2 hover:bg-surface-2'
-                      }`}
-                    >
-                      <BookOpen size={14} />
-                      <span>বই (.pdf)</span>
-                    </button>
-                  </div>
-
-                  {adminUploadMode === 'book' ? (
-                    <AdminBookTab onPublished={fetchPortalContent} />
-                  ) : (
-                    <AdminArticlesTab
-                      compact
-                      defaultSection={activeCategory === 'all' ? 'newspaper' : activeCategory}
-                      onPublished={fetchPortalContent}
-                    />
-                  )}
-                </div>
               )}
             </div>
-          )}
 
-          {/* Secondary filters row (Month filter & count) */}
-          <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-ink-3 pt-1">
-            <div className="flex items-center gap-1.5 font-medium">
-              <Filter size={13} className="text-brand" />
-              <span>সময়কাল:</span>
-              <select
-                value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
-                className="bg-surface border border-ink/10 rounded-lg px-2 py-1 text-xs text-ink font-semibold focus:outline-none focus:border-brand"
-              >
-                <option value="all">সব সময় (All Time)</option>
-                <option value="this_month">এই মাসের (This Month)</option>
-                <option value="past_3_months">বিগত ৩ মাস (Past 3 Months)</option>
-              </select>
+            {/* Live Category Count Pills */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+              {CATEGORIES.map((cat) => {
+                const Icon = cat.icon
+                const isActive = activeCategory === cat.id
+                const count = categoryCounts[cat.id]
+
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-full text-xs font-semibold shrink-0 transition-all press border ${
+                      isActive
+                        ? 'bg-brand text-white border-brand shadow-e1'
+                        : 'bg-surface text-ink-2 border-ink/10 hover:text-ink'
+                    }`}
+                  >
+                    <Icon size={15} className={isActive ? 'text-white' : cat.color} />
+                    <span>
+                      {cat.label} ({toBnDigits(count)})
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
-            <span className="font-semibold text-ink-2 tabular-nums">
-              {toBnDigits(
-                activeCategory === 'story'
-                  ? activeShelf === 'vocab'
-                    ? visibleVocabBooks.length
-                    : shelfBooks.length
-                  : editorialDisplayItems.length + filteredBooks.length,
-              )}{' '}
-              টি পঠন উপাদান পাওয়া গেছে
-            </span>
+            {/* ── Inline Admin Uploader (Matching Current Category) ─────────── */}
+            {isAdmin && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setShowAdminUploader((v) => !v)}
+                  className="w-full py-3 px-4 rounded-card bg-leaf-soft hover:bg-leaf border border-brand/20 text-ink text-xs font-semibold flex items-center justify-between transition-colors shadow-e1 press"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-full bg-brand text-white flex items-center justify-center">
+                      {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
+                    </span>
+                    <span>এই বিভাগে নতুন কনটেন্ট যোগ করুন (Admin)</span>
+                  </span>
+                  <span className="text-xs font-semibold text-brand">
+                    {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
+                  </span>
+                </button>
+
+                {showAdminUploader && (
+                  <div className="space-y-3 animate-fade-in">
+                    <div className="grid grid-cols-2 gap-1.5 bg-surface p-1.5 rounded-card border border-ink/10 text-xs font-semibold shadow-e1">
+                      <button
+                        type="button"
+                        onClick={() => setAdminUploadMode('article')}
+                        className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                          adminUploadMode === 'article'
+                            ? 'bg-brand text-white'
+                            : 'text-ink-2 hover:bg-surface-2'
+                        }`}
+                      >
+                        <Newspaper size={14} />
+                        <span>আর্টিকেল / পত্রিকা</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminUploadMode('book')}
+                        className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                          adminUploadMode === 'book'
+                            ? 'bg-brand text-white'
+                            : 'text-ink-2 hover:bg-surface-2'
+                        }`}
+                      >
+                        <BookOpen size={14} />
+                        <span>বই (.pdf)</span>
+                      </button>
+                    </div>
+
+                    {adminUploadMode === 'book' ? (
+                      <AdminBookTab onPublished={fetchPortalContent} />
+                    ) : (
+                      <AdminArticlesTab
+                        compact
+                        defaultSection={activeCategory === 'all' ? 'newspaper' : activeCategory}
+                        onPublished={fetchPortalContent}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Secondary filters row (Month filter & count) */}
+            <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-ink-3 pt-1">
+              <div className="flex items-center gap-1.5 font-medium">
+                <Filter size={13} className="text-brand" />
+                <span>সময়কাল:</span>
+                <select
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className="bg-surface border border-ink/10 rounded-lg px-2 py-1 text-xs text-ink font-semibold focus:outline-none focus:border-brand"
+                >
+                  <option value="all">সব সময় (All Time)</option>
+                  <option value="this_month">এই মাসের (This Month)</option>
+                  <option value="past_3_months">বিগত ৩ মাস (Past 3 Months)</option>
+                </select>
+              </div>
+
+              <span className="font-semibold text-ink-2 tabular-nums">
+                {toBnDigits(editorialDisplayItems.length + filteredBooks.length)} টি পঠন উপাদান পাওয়া গেছে
+              </span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ── Featured Read (Only in 'all' view without search) ───────────── */}
         {!searchQuery && activeCategory === 'all' && featured && (
@@ -941,39 +937,96 @@ export default function ReadingPortal() {
           </div>
         ) : activeCategory === 'story' ? (
           <div className="space-y-4">
-            {/* 2-Tab Books Shelf Switcher (সাহিত্য ও পাঠ্যবই | ভোকাবুলারি বই) */}
-            <div
-              role="tablist"
-              aria-label="বইয়ের বিভাগ"
-              className="inline-flex bg-surface border border-ink/10 rounded-full p-1 shadow-e1 gap-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeShelf === 'literature'}
-                onClick={() => handleSelectShelf('literature')}
-                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors press ${
-                  activeShelf === 'literature'
-                    ? 'bg-brand text-white shadow-e1'
-                    : 'text-ink-2 hover:text-ink'
-                }`}
+            {/* 2-Tab Books Shelf Switcher + Compact Admin Add Book CTA */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div
+                role="tablist"
+                aria-label="বইয়ের বিভাগ"
+                className="inline-flex bg-surface border border-ink/10 rounded-full p-1 shadow-e1 gap-1"
               >
-                সাহিত্য ও পাঠ্যবই ({toBnDigits(shelfBooks.length)})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeShelf === 'vocab'}
-                onClick={() => handleSelectShelf('vocab')}
-                className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors press ${
-                  activeShelf === 'vocab'
-                    ? 'bg-brand text-white shadow-e1'
-                    : 'text-ink-2 hover:text-ink'
-                }`}
-              >
-                ভোকাবুলারি বই ({toBnDigits(VOCAB_SHELF_BOOKS.length)})
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeShelf === 'literature'}
+                  onClick={() => handleSelectShelf('literature')}
+                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors press ${
+                    activeShelf === 'literature'
+                      ? 'bg-brand text-white shadow-e1'
+                      : 'text-ink-2 hover:text-ink'
+                  }`}
+                >
+                  সাহিত্য ও পাঠ্যবই ({toBnDigits(shelfBooks.length)})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeShelf === 'vocab'}
+                  onClick={() => handleSelectShelf('vocab')}
+                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors press ${
+                    activeShelf === 'vocab'
+                      ? 'bg-brand text-white shadow-e1'
+                      : 'text-ink-2 hover:text-ink'
+                  }`}
+                >
+                  ভোকাবুলারি বই ({toBnDigits(VOCAB_SHELF_BOOKS.length)})
+                </button>
+              </div>
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminUploadMode('book')
+                    setShowAdminUploader((v) => !v)
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-leaf-soft hover:bg-leaf border border-brand/20 text-brand text-xs font-bold inline-flex items-center gap-1.5 shadow-e1 press transition-colors"
+                >
+                  {showAdminUploader ? <ChevronUp size={13} /> : <Plus size={13} />}
+                  <span>{showAdminUploader ? 'বন্ধ করুন' : 'নতুন বই'}</span>
+                </button>
+              )}
             </div>
+
+            {isAdmin && showAdminUploader && (
+              <div className="space-y-3 animate-fade-in">
+                <div className="grid grid-cols-2 gap-1.5 bg-surface p-1.5 rounded-card border border-ink/10 text-xs font-semibold shadow-e1">
+                  <button
+                    type="button"
+                    onClick={() => setAdminUploadMode('book')}
+                    className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                      adminUploadMode === 'book'
+                        ? 'bg-brand text-white'
+                        : 'text-ink-2 hover:bg-surface-2'
+                    }`}
+                  >
+                    <BookOpen size={14} />
+                    <span>বই (.pdf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminUploadMode('article')}
+                    className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                      adminUploadMode === 'article'
+                        ? 'bg-brand text-white'
+                        : 'text-ink-2 hover:bg-surface-2'
+                    }`}
+                  >
+                    <Newspaper size={14} />
+                    <span>গল্প / অধ্যায়</span>
+                  </button>
+                </div>
+
+                {adminUploadMode === 'book' ? (
+                  <AdminBookTab onPublished={fetchPortalContent} />
+                ) : (
+                  <AdminArticlesTab
+                    compact
+                    defaultSection="story"
+                    onPublished={fetchPortalContent}
+                  />
+                )}
+              </div>
+            )}
 
             {activeShelf === 'vocab' ? (
               visibleVocabBooks.length === 0 ? (
