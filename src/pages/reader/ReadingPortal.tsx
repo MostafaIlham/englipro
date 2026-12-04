@@ -1271,7 +1271,11 @@ export default function ReadingPortal() {
                       return (
                         <Link
                           key={art.id}
-                          to={`/article/${targetId}`}
+                          to={
+                            isMultiChapterBook && art.source
+                              ? `/book/story/${encodeURIComponent(art.source)}`
+                              : `/article/${targetId}`
+                          }
                           className="group press hover-lift bg-surface rounded-[22px] overflow-hidden border border-ink/10 shadow-e1 flex flex-col"
                         >
                           <div className="aspect-[16/9] w-full overflow-hidden bg-brand-900 relative">

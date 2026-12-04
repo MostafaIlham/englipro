@@ -88,9 +88,18 @@ function cleanStoryChapterTitle(rawTitle: string, sourceTitle: string): string {
   return rawTitle
 }
 
+function safeDecodeParam(raw?: string): string {
+  if (!raw) return ''
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
+}
+
 export default function BookTocPage({ mode }: BookTocPageProps) {
   const { bookId, sourceKey } = useParams<{ bookId?: string; sourceKey?: string }>()
-  const decodedSource = sourceKey ? decodeURIComponent(sourceKey) : ''
+  const decodedSource = safeDecodeParam(sourceKey)
 
   const [loading, setLoading] = useState(true)
   const [bookData, setBookData] = useState<TocBookViewData | null>(null)
@@ -188,7 +197,6 @@ export default function BookTocPage({ mode }: BookTocPageProps) {
           .select(
             'id, title, subtitle, source, author, cover_image, read_minutes, published_at',
           )
-          .eq('section', 'story')
           .eq('source', decodedSource)
           .eq('is_published', true)
           .order('published_at', { ascending: true })

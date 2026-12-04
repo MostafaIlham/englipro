@@ -295,16 +295,20 @@ export default function NewspaperPage() {
           }
 
           // Load sibling book chapters if this is a book/story with a book source
-          if (art.section === 'story' && art.source) {
+          if (art.source) {
             const { data: chData } = await supabase
               .from('articles')
               .select('id, title, subtitle, published_at')
-              .eq('section', 'story')
               .eq('source', art.source)
               .eq('is_published', true)
               .order('published_at', { ascending: true })
 
-            if (chData && chData.length > 0) {
+            const isBookGroup =
+              art.section === 'story' ||
+              (Boolean(chData && chData.length > 1) &&
+                Boolean(chData?.every((c) => c.title.startsWith(`${art.source} — `))))
+
+            if (isBookGroup && chData && chData.length > 0) {
               setBookChapters(chData)
               const idx = chData.findIndex(c => c.id === art.id)
               const resumeKey = `englipro_book_resume_${encodeURIComponent(art.source)}`
@@ -823,7 +827,7 @@ export default function NewspaperPage() {
       {/* ── Minimal Sticky Top Bar + 2px Emerald Scroll Progress Bar ───── */}
       <header className={`sticky top-0 z-30 backdrop-blur-md border-b transition-colors ${stickyHeaderThemeClass}`}>
         <div className="max-w-[65ch] mx-auto px-5 h-14 flex items-center justify-between relative">
-          {article.section === 'story' && article.source ? (
+          {article.source && (article.section === 'story' || bookChapters.length > 1) ? (
             <Link
               to={`/book/story/${encodeURIComponent(article.source)}`}
               className={`h-10 px-3 rounded-full border inline-flex items-center justify-center gap-1 text-xs font-semibold press transition-colors ${controlBtnThemeClass}`}
@@ -834,7 +838,7 @@ export default function NewspaperPage() {
             </Link>
           ) : (
             <Link
-              to={bookChapters.length > 1 ? '/articles?category=story' : '/'}
+              to="/"
               className={`w-10 h-10 rounded-full border flex items-center justify-center press transition-colors ${controlBtnThemeClass}`}
               aria-label="Back"
             >
