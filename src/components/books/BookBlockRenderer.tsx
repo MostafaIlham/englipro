@@ -1,5 +1,7 @@
+import type { CSSProperties } from 'react'
 import TappableText from '../TappableText'
 import type { PhraseEntry } from '../../lib/phraseTagger'
+import { sanitizeVisualSvg } from '../../lib/svgVisualSanitizer'
 import type {
   DraftContentBlock,
   PublishedContentBlock,
@@ -35,6 +37,42 @@ const FONT_SIZE_CLASS: Record<ReaderFontSize, string> = {
   sm: 'text-[16px] leading-[28px]',
   md: 'text-[18px] sm:text-[19px] leading-[30px] sm:leading-[32px]',
   lg: 'text-[20px] sm:text-[21px] leading-[34px] sm:leading-[36px]',
+}
+
+const VISUAL_THEME_VARS: Record<ReaderThemeMode, CSSProperties> = {
+  paper: {
+    '--ep-v-bg': '#F6F2E9',
+    '--ep-v-surface': '#FFFDF8',
+    '--ep-v-soft': '#EEF7F2',
+    '--ep-v-ink': '#1B1F1C',
+    '--ep-v-muted': '#5F695F',
+    '--ep-v-brand': '#0A5C46',
+    '--ep-v-accent': '#C99A2E',
+    '--ep-v-danger': '#B4452F',
+    '--ep-v-border': 'rgba(27, 31, 28, 0.14)',
+  } as CSSProperties,
+  sepia: {
+    '--ep-v-bg': '#F3E9D2',
+    '--ep-v-surface': '#FAF2E0',
+    '--ep-v-soft': '#E9DEC2',
+    '--ep-v-ink': '#2B2118',
+    '--ep-v-muted': '#6B5742',
+    '--ep-v-brand': '#0A5C46',
+    '--ep-v-accent': '#9A6B16',
+    '--ep-v-danger': '#A63B26',
+    '--ep-v-border': 'rgba(59, 47, 34, 0.18)',
+  } as CSSProperties,
+  night: {
+    '--ep-v-bg': '#141917',
+    '--ep-v-surface': '#1D2522',
+    '--ep-v-soft': '#1B332A',
+    '--ep-v-ink': '#E6ECE8',
+    '--ep-v-muted': '#9BA9A2',
+    '--ep-v-brand': '#34D399',
+    '--ep-v-accent': '#FBBF24',
+    '--ep-v-danger': '#F87171',
+    '--ep-v-border': 'rgba(230, 236, 232, 0.16)',
+  } as CSSProperties,
 }
 
 function getThemeTokens(theme: ReaderThemeMode) {
@@ -419,6 +457,81 @@ export default function BookBlockRenderer({
                         selectedWord={highlightedWord}
                         savedWords={savedWords}
                       />
+                    </figcaption>
+                  )}
+                </figure>
+              )
+            }
+
+            case 'visual': {
+              const sanitized = sanitizeVisualSvg(block.svg)
+              if (!sanitized.ok) {
+                return null
+              }
+
+              const cleanSvg = sanitized.svg
+              const aspectRatio =
+                block.aspectRatio || sanitized.aspectRatio || undefined
+              const cleanTerms =
+                block.keyTerms?.map((term) => term.trim()).filter(Boolean) ?? []
+              const hasFigcaption = Boolean(
+                block.ref || block.caption || cleanTerms.length > 0,
+              )
+
+              return (
+                <figure
+                  style={VISUAL_THEME_VARS[theme]}
+                  aria-label={block.title || undefined}
+                  className="my-6 rounded-card overflow-hidden border border-[var(--ep-v-border)] bg-[var(--ep-v-surface)] text-[var(--ep-v-ink)] [content-visibility:auto]"
+                >
+                  <div
+                    style={aspectRatio ? { aspectRatio } : undefined}
+                    className="w-full overflow-hidden p-3 sm:p-4 [&_svg]:w-full [&_svg]:h-auto [&_svg]:block"
+                    dangerouslySetInnerHTML={{ __html: cleanSvg }}
+                  />
+
+                  {hasFigcaption && (
+                    <figcaption className="px-4 py-3 text-xs leading-relaxed font-sans border-t border-[var(--ep-v-border)] bg-[var(--ep-v-bg)] space-y-2">
+                      {(block.ref || block.caption) && (
+                        <p className="text-[var(--ep-v-ink)]">
+                          {block.ref && (
+                            <span className="font-bold text-[var(--ep-v-brand)] mr-1.5">
+                              {block.ref} ·
+                            </span>
+                          )}
+                          {block.caption && (
+                            <span className="text-[var(--ep-v-muted)]">
+                              <TappableText
+                                text={block.caption}
+                                onWordTap={onWordTap}
+                                selectedWord={highlightedWord}
+                                savedWords={savedWords}
+                              />
+                            </span>
+                          )}
+                        </p>
+                      )}
+
+                      {cleanTerms.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-[var(--ep-v-muted)] mr-0.5">
+                            মূল শব্দ:
+                          </span>
+                          {cleanTerms.map((term, idx) => (
+                            <span
+                              key={`${term}-${idx}`}
+                              className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-[var(--ep-v-border)] bg-[var(--ep-v-surface)] text-[var(--ep-v-ink)] text-xs font-medium"
+                            >
+                              <TappableText
+                                text={term}
+                                onWordTap={onWordTap}
+                                selectedWord={highlightedWord}
+                                savedWords={savedWords}
+                              />
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </figcaption>
                   )}
                 </figure>

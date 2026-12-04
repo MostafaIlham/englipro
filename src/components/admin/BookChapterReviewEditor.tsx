@@ -28,6 +28,9 @@ import {
   SkipForward,
   Loader2,
   ShieldCheck,
+  Plus,
+  Wand2,
+  Code2,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import {
@@ -38,6 +41,12 @@ import {
   applyCroppedFigureToBlocks,
   uploadAndRecordFigureAsset,
 } from '../../lib/bookFigureAssets'
+import {
+  MAX_SVG_VISUAL_BYTES,
+  autoFixSvgHardcodedColors,
+  lintSvgHardcodedColors,
+  sanitizeVisualSvg,
+} from '../../lib/svgVisualSanitizer'
 import BookBlockRenderer, {
   type ReaderThemeMode,
 } from '../books/BookBlockRenderer'
@@ -78,6 +87,7 @@ const BLOCK_TYPE_OPTIONS: Array<{ value: ContentBlockBody['type']; label: string
   { value: 'list', label: 'List' },
   { value: 'box', label: 'Callout Box' },
   { value: 'figure', label: 'Figure' },
+  { value: 'visual', label: 'SVG Visual' },
   { value: 'table', label: 'Table' },
   { value: 'divider', label: 'Divider' },
 ]
@@ -101,6 +111,8 @@ function getBlockPreviewText(block: DraftContentBlock): string {
       return block.paragraphs.join('\n\n')
     case 'figure':
       return block.caption || block.alt || ''
+    case 'visual':
+      return block.caption || block.title || '[SVG Visual]'
     case 'table':
       return block.rows.map((r) => r.join(' | ')).join('\n')
     case 'divider':
@@ -159,6 +171,15 @@ function convertBlockType(
         width: 800,
         height: 500,
         alt: text || 'Figure diagram',
+        ...(text ? { caption: text } : {}),
+      }
+    case 'visual':
+      return {
+        ...baseMeta,
+        type: 'visual',
+        kind: 'svg',
+        svg: '',
+        title: text ? text.slice(0, 80) : 'Untitled diagram',
         ...(text ? { caption: text } : {}),
       }
     case 'table': {
@@ -252,6 +273,223 @@ function HiddenReasonBadge({ reason }: { reason?: HiddenReason }) {
   )
 }
 
+type VisualDraftBlock = Extract<DraftContentBlock, { type: 'visual' }>
+
+const VISUAL_PREVIEW_THEMES: Array<{
+  mode: ReaderThemeMode
+  label: string
+  cardClass: string
+}> = [
+  { mode: 'paper', label: 'Paper', cardClass: 'bg-paper text-ink border-ink/10' },
+  {
+    mode: 'sepia',
+    label: 'Sepia',
+    cardClass: 'bg-[#F3E9D2] text-[#3B2F22] border-[#3B2F22]/15',
+  },
+  {
+    mode: 'night',
+    label: 'Night',
+    cardClass: 'bg-[#141917] text-[#E6ECE8] border-[#E6ECE8]/15',
+  },
+]
+
+function parseKeyTermsInput(raw: string): string[] | undefined {
+  const terms = raw
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+  return terms.length > 0 ? terms : undefined
+}
+
+function VisualBlockEditor({
+  block,
+  onChange,
+}: {
+  block: VisualDraftBlock
+  onChange: (next: VisualDraftBlock) => void
+}) {
+  const [keyTermsDraft, setKeyTermsDraft] = useState(
+    () => block.keyTerms?.join(', ') ?? '',
+  )
+
+  const rawBytes = useMemo(
+    () => new TextEncoder().encode(block.svg || '').length,
+    [block.svg],
+  )
+  const sanitized = useMemo(
+    () => (block.svg.trim() ? sanitizeVisualSvg(block.svg) : null),
+    [block.svg],
+  )
+  const colorLint = useMemo(
+    () => (block.svg.trim() ? lintSvgHardcodedColors(block.svg) : { count: 0, samples: [] }),
+    [block.svg],
+  )
+
+  const previewBlocks = useMemo<DraftContentBlock[]>(() => {
+    if (!sanitized || !sanitized.ok) return []
+    return [
+      {
+        id: `${block.id}_preview`,
+        type: 'visual',
+        kind: 'svg',
+        svg: sanitized.svg,
+        title: block.title,
+        ...(block.ref?.trim() ? { ref: block.ref.trim() } : {}),
+        ...(block.caption?.trim() ? { caption: block.caption.trim() } : {}),
+        ...(block.keyTerms && block.keyTerms.length > 0
+          ? { keyTerms: block.keyTerms }
+          : {}),
+        ...(sanitized.aspectRatio ?? block.aspectRatio
+          ? { aspectRatio: sanitized.aspectRatio ?? block.aspectRatio }
+          : {}),
+      },
+    ]
+  }, [block.id, block.title, block.ref, block.caption, block.keyTerms, block.aspectRatio, sanitized])
+
+  const kbUsed = (rawBytes / 1024).toFixed(1)
+  const kbMax = (MAX_SVG_VISUAL_BYTES / 1024).toFixed(0)
+  const isOverLimit = rawBytes > MAX_SVG_VISUAL_BYTES
+
+  const handleSvgChange = (nextSvg: string) => {
+    const check = nextSvg.trim() ? sanitizeVisualSvg(nextSvg) : null
+    onChange({
+      ...block,
+      svg: nextSvg,
+      aspectRatio: check && check.ok ? (check.aspectRatio ?? undefined) : undefined,
+    })
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <input
+          type="text"
+          value={block.title}
+          onChange={(e) => onChange({ ...block, title: e.target.value })}
+          placeholder="Accessible diagram title *"
+          aria-label="Diagram title"
+          className="px-2.5 py-1.5 rounded-lg border border-ink/15 bg-paper text-xs text-ink focus:outline-none focus:border-brand"
+        />
+        <input
+          type="text"
+          value={block.ref ?? ''}
+          onChange={(e) =>
+            onChange({ ...block, ref: e.target.value || undefined })
+          }
+          placeholder="Ref label (ঐচ্ছিক, যেমন Figure 2.1)"
+          aria-label="Diagram reference"
+          className="px-2.5 py-1.5 rounded-lg border border-ink/15 bg-paper text-xs text-ink focus:outline-none focus:border-brand"
+        />
+      </div>
+
+      <input
+        type="text"
+        value={block.caption ?? ''}
+        onChange={(e) =>
+          onChange({ ...block, caption: e.target.value || undefined })
+        }
+        placeholder="Caption (ঐচ্ছিক — খালি রাখলে রিডারে দেখাবে না)"
+        aria-label="Diagram caption"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-ink/15 bg-paper text-xs text-ink focus:outline-none focus:border-brand"
+      />
+
+      <input
+        type="text"
+        value={keyTermsDraft}
+        onChange={(e) => {
+          const val = e.target.value
+          setKeyTermsDraft(val)
+          onChange({ ...block, keyTerms: parseKeyTermsInput(val) })
+        }}
+        placeholder="Key terms comma দিয়ে (ঐচ্ছিক, যেমন rhetoric, logos, ethos)"
+        aria-label="Diagram key terms"
+        className="w-full px-2.5 py-1.5 rounded-lg border border-ink/15 bg-paper text-xs text-ink focus:outline-none focus:border-brand"
+      />
+
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-ink-2">
+            <Code2 size={13} className="text-brand" />
+            <span>Inline SVG Code (&lt;svg&gt;...&lt;/svg&gt;)</span>
+          </span>
+          <span
+            className={`font-semibold tabular-nums ${
+              isOverLimit ? 'text-terra' : 'text-ink-2'
+            }`}
+          >
+            {kbUsed} KB / {kbMax} KB
+          </span>
+        </div>
+
+        <textarea
+          rows={6}
+          value={block.svg}
+          onChange={(e) => handleSvgChange(e.target.value)}
+          placeholder='<svg viewBox="0 0 600 260" xmlns="http://www.w3.org/2000/svg">...</svg>'
+          spellCheck={false}
+          className="w-full px-2.5 py-2 rounded-lg border border-ink/15 bg-paper font-mono text-xs text-ink leading-relaxed focus:outline-none focus:border-brand"
+        />
+      </div>
+
+      {sanitized && !sanitized.ok && (
+        <div className="p-2.5 rounded-xl bg-terra-soft border border-terra/25 text-xs font-semibold text-terra flex items-center gap-2">
+          <AlertCircle size={14} className="shrink-0" />
+          <span>{sanitized.error}</span>
+        </div>
+      )}
+
+      {colorLint.count > 0 && (
+        <div className="p-2.5 rounded-xl bg-gold-soft border border-gold/25 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="text-gold-ink font-medium space-y-0.5 min-w-0">
+            <p className="font-semibold flex items-center gap-1.5">
+              <AlertTriangle size={13} className="shrink-0" />
+              <span>
+                {colorLint.count}টি হার্ডকোডেড রঙ পাওয়া গেছে (থিম অটো-অ্যাডাপ্ট হবে না)
+              </span>
+            </p>
+            <p className="font-mono text-xs opacity-80 truncate">
+              {colorLint.samples.join(', ')}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleSvgChange(autoFixSvgHardcodedColors(block.svg))}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-brand text-white text-xs font-semibold shrink-0 press"
+          >
+            <Wand2 size={12} />
+            <span>Auto-Fix Colors</span>
+          </button>
+        </div>
+      )}
+
+      {previewBlocks.length > 0 && (
+        <div className="space-y-2 pt-1">
+          <p className="text-xs font-semibold text-ink-2">
+            ৩-থিম লাইভ প্রিভিউ (Paper · Sepia · Night)
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            {VISUAL_PREVIEW_THEMES.map((th) => (
+              <div
+                key={th.mode}
+                className={`rounded-xl border p-2.5 ${th.cardClass}`}
+              >
+                <p className="text-xs font-semibold opacity-75 mb-1">
+                  {th.label}
+                </p>
+                <BookBlockRenderer
+                  blocks={previewBlocks}
+                  onWordTap={() => {}}
+                  theme={th.mode}
+                />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function BookChapterReviewEditor({
   book,
   chapter,
@@ -334,6 +572,17 @@ export default function BookChapterReviewEditor({
           page: block.src?.page,
         })
         continue
+      }
+      if (block.type === 'visual') {
+        const res = sanitizeVisualSvg(block.svg)
+        if (!res.ok) {
+          list.push({
+            blockId: block.id,
+            label: 'Invalid or empty SVG visual',
+            page: block.src?.page,
+          })
+          continue
+        }
       }
       if (block.type === 'paragraph') {
         const wc = countWordsSimple(block.text)
@@ -854,6 +1103,36 @@ export default function BookChapterReviewEditor({
     )
   }
 
+  const handleInsertSvgVisual = () => {
+    const newId = `vis_${Date.now().toString(36)}`
+    const newBlock: DraftContentBlock = {
+      id: newId,
+      type: 'visual',
+      kind: 'svg',
+      svg: '',
+      title: 'Diagram',
+    }
+
+    updateBlocks((prev) => {
+      const idx = focusedBlockId
+        ? prev.findIndex((b) => b.id === focusedBlockId)
+        : -1
+      if (idx >= 0) {
+        return [...prev.slice(0, idx + 1), newBlock, ...prev.slice(idx + 1)]
+      }
+      return [...prev, newBlock]
+    })
+
+    setMode('edit')
+    setMobilePane('blocks')
+    setFocusedBlockId(newId)
+    requestAnimationFrame(() => {
+      blockElementRefs.current
+        .get(newId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    })
+  }
+
   const renderBlockInlineEditor = (block: DraftContentBlock, fullIndex: number): ReactNode => {
     switch (block.type) {
       case 'heading':
@@ -1157,6 +1436,15 @@ export default function BookChapterReviewEditor({
             <hr className="border-t border-ink/20 w-24 mx-auto" />
           </div>
         )
+
+      case 'visual':
+        return (
+          <VisualBlockEditor
+            key={block.id}
+            block={block}
+            onChange={(nextVisual) => mutateBlockAt(fullIndex, nextVisual)}
+          />
+        )
     }
   }
 
@@ -1244,6 +1532,16 @@ export default function BookChapterReviewEditor({
                 Live Reader Preview
               </button>
             </div>
+
+            {/* Insert Optional SVG Visual */}
+            <button
+              type="button"
+              onClick={handleInsertSvgVisual}
+              className="px-3 py-2 rounded-full bg-surface border border-brand/30 hover:bg-brand-50 text-xs font-semibold text-brand inline-flex items-center gap-1.5 press"
+            >
+              <Plus size={13} />
+              <span>SVG ভিজ্যুয়াল</span>
+            </button>
 
             {/* Save Draft */}
             <button

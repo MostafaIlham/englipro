@@ -11,6 +11,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { PhraseEntry } from '../../lib/phraseTagger'
+import type { WordOriginInput } from '../../lib/wordRevisionRpc'
 import WordPopup from '../../components/WordPopup'
 import BookBlockRenderer, {
   type ReaderFontSize,
@@ -702,6 +703,17 @@ export default function BookReaderPage() {
         word={selectedWord}
         contextSentence={selectedSentence}
         matchedPhrase={selectedPhrase}
+        origin={
+          book
+            ? ({
+                originType: 'book',
+                originId: book.id,
+                originTitle: book.title,
+                publication: book.author,
+                contextSentence: selectedSentence,
+              } satisfies WordOriginInput)
+            : null
+        }
         sourceTitle={book?.title ?? null}
         sourceType="book"
         isOpen={isPopupOpen}

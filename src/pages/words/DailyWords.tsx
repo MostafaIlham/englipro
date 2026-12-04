@@ -1,9 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
-  Sparkles, Lock, Unlock, LogIn, Bookmark, BookmarkCheck,
-  BookOpen, Check, X, Flame, Newspaper
+  ArrowLeft, ArrowRight, Zap, RotateCcw, CheckCircle2, Volume2, Layers,
+  Sparkles, LogIn, Bookmark, BookmarkCheck,
+  BookOpen, Check, X, Flame, Lock, Unlock
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -21,14 +21,7 @@ import { recordStreakIfEligible } from '../../lib/streak'
 import { VOCAB_TRACKS, getVocabTrack } from '../../lib/vocabTracks'
 import { useDailySummary } from '../../hooks/useDailySummary'
 
-type DailyTab = 'current' | 'review' | 'learned'
-
-function getReviewSourceLabel(item: JoinedDailyWord): string {
-  return (
-    item.source_title?.trim() ||
-    (item.source === 'article' ? 'পাঠাগার' : 'দৈনিক সেট')
-  )
-}
+type DailyTab = 'current' | 'learned'
 
 function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
   if (!difficulty) return null
@@ -45,7 +38,7 @@ export default function DailyWords() {
   const {
     goal,
     learnedToday,
-    dueReviewsCount,
+    todaysPlanCount,
     streak,
     doneToday,
     loading: summaryLoading,
@@ -54,7 +47,6 @@ export default function DailyWords() {
 
   const paramTrack = searchParams.get('track')
   const paramTab = searchParams.get('tab')
-  const paramSource = searchParams.get('source')
 
   const [activeTrack, setActiveTrack] = useState<string>(() =>
     paramTrack && VOCAB_TRACKS.some(t => t.id === paramTrack)
@@ -63,7 +55,7 @@ export default function DailyWords() {
   )
   const [switchingTrack, setSwitchingTrack] = useState(false)
   const [activeTab, setActiveTab] = useState<DailyTab>(() =>
-    paramTab === 'review' || paramTab === 'learned' || paramTab === 'current'
+    paramTab === 'learned' || paramTab === 'current'
       ? paramTab
       : 'current'
   )
@@ -73,10 +65,9 @@ export default function DailyWords() {
   const [currentSetNumber, setCurrentSetNumber] = useState(1)
   const [currentSetWords, setCurrentSetWords] = useState<JoinedDailyWord[]>([])
   const [learnedWords, setLearnedWords] = useState<JoinedDailyWord[]>([])
-  const [dueReviewWords, setDueReviewWords] = useState<JoinedDailyWord[]>([])
   const [bankExhausted, setBankExhausted] = useState(false)
 
-  // Flashcard mode state (can be used for current set or due review)
+  // Flashcard mode state for Current Set study
   const [flashcardQueue, setFlashcardQueue] = useState<JoinedDailyWord[] | null>(null)
   const [flashIndex, setFlashIndex] = useState(0)
   const [isFlipped, setIsFlipped] = useState(false)
@@ -87,11 +78,8 @@ export default function DailyWords() {
   const [typedFeedback, setTypedFeedback] = useState<'idle' | 'correct' | 'hint'>('idle')
   const [cardShownAt, setCardShownAt] = useState<number>(() => Date.now())
 
-  // Learned & Review filters
+  // Learned filter
   const [learnedFilterSet, setLearnedFilterSet] = useState<string>('all')
-  const [reviewSourceFilter, setReviewSourceFilter] = useState<string>(
-    () => paramSource || 'all'
-  )
   const streakSyncRef = useRef(false)
 
   useEffect(() => {
@@ -113,7 +101,6 @@ export default function DailyWords() {
       setCurrentSetNumber(state.currentSetNumber)
       setCurrentSetWords(state.currentSetWords)
       setLearnedWords(state.learnedWords)
-      setDueReviewWords(state.dueReviewWords)
       setBankExhausted(state.allBankExhausted)
       if (state.currentSetWords.length > 0) {
         void refreshSummary()
@@ -134,14 +121,10 @@ export default function DailyWords() {
   }, [paramTrack, profile?.daily_track])
 
   useEffect(() => {
-    if (paramTab === 'review' || paramTab === 'learned' || paramTab === 'current') {
+    if (paramTab === 'learned' || paramTab === 'current') {
       setActiveTab(paramTab)
     }
   }, [paramTab])
-
-  useEffect(() => {
-    setReviewSourceFilter(paramSource || 'all')
-  }, [paramSource])
 
   useEffect(() => {
     if (authLoading) return
@@ -264,7 +247,6 @@ export default function DailyWords() {
         list.map(w => (w.id === item.id ? { ...w, is_saved: nextSaved } : w))
       setCurrentSetWords(patch)
       setLearnedWords(patch)
-      setDueReviewWords(patch)
     } catch (err) {
       console.error('Error toggling bookmark:', err)
     }
@@ -362,7 +344,6 @@ export default function DailyWords() {
         const exists = prev.some(w => w.id === current.id)
         return exists ? prev.map(w => (w.id === current.id ? updated : w)) : [...prev, updated]
       })
-      setDueReviewWords(prev => prev.filter(w => w.id !== current.id))
 
       const nextLearnedCount = currentSetWords.some(w => w.id === current.id)
         ? currentSetWords.filter(w => (w.id === current.id ? true : w.is_seen)).length
@@ -422,24 +403,6 @@ export default function DailyWords() {
     })
     return Array.from(sets).sort((a, b) => b - a)
   }, [learnedWords])
-
-  const reviewSourceOptions = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const item of dueReviewWords) {
-      const label = getReviewSourceLabel(item)
-      counts.set(label, (counts.get(label) ?? 0) + 1)
-    }
-    return Array.from(counts.entries()).map(([label, count]) => ({ label, count }))
-  }, [dueReviewWords])
-
-  const filteredDueReviewWords = useMemo(() => {
-    if (reviewSourceFilter === 'all') {
-      return dueReviewWords
-    }
-    return dueReviewWords.filter(
-      (item) => getReviewSourceLabel(item) === reviewSourceFilter
-    )
-  }, [dueReviewWords, reviewSourceFilter])
 
   const filteredLearned = useMemo(() => {
     if (learnedFilterSet === 'all') return [...learnedWords].reverse()
@@ -676,11 +639,7 @@ export default function DailyWords() {
                       </span>
                       {item.source_title && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface-2 text-ink-2">
-                          {item.source_type === 'book' ? (
-                            <BookOpen size={12} className="text-brand" />
-                          ) : (
-                            <Newspaper size={12} className="text-brand" />
-                          )}
+                          <BookOpen size={12} className="text-brand" />
                           <span className="max-w-[140px] truncate">{item.source_title}</span>
                         </span>
                       )}
@@ -889,28 +848,35 @@ export default function DailyWords() {
           <div className="shelf-plank w-full mt-2.5" />
         </div>
 
-        {/* Smart Catch-Up Backlog Banner */}
-        {!loading && dueReviewWords.length > Math.round(dailyGoal * 1.5) && (
-          <div className="p-4 rounded-card bg-gold-soft border border-gold/25 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold text-gold-ink">
-                Smart Catch-Up · {dueReviewWords.length}টি রিভিশন জমেছে
-              </p>
-              <p className="text-[11px] text-gold-ink/80 mt-0.5">
-                চাপ কমাতে আজকে শুধু ছোট ব্যাচে রিভিশন শেষ করুন।
-              </p>
+        {/* Dedicated /revision Callout (Replaces Duplicate Review Tab) */}
+        {!summaryLoading && (
+          todaysPlanCount > 0 ? (
+            <div className="bg-surface border border-gold/30 rounded-card p-4 shadow-e1 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-gold-soft text-gold-ink flex items-center justify-center shrink-0">
+                  <RotateCcw size={16} />
+                </div>
+                <p className="text-xs font-semibold text-ink">
+                  আজকের পরিকল্পনায় {todaysPlanCount}টি শব্দ রিভিশন বাকি
+                </p>
+              </div>
+              <Link
+                to="/revision"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-brand text-white text-xs font-semibold shadow-e1 shrink-0 press"
+              >
+                <span>রিভিশনে যান</span>
+                <ArrowRight size={14} />
+              </Link>
             </div>
-            <button
-              type="button"
-              onClick={() => startFlashcards(dueReviewWords.slice(0, 20))}
-              className="px-3.5 py-2 rounded-full bg-nav text-white text-xs font-semibold shrink-0 press"
-            >
-              ২০টি রিভিশন
-            </button>
-          </div>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-leaf-soft border border-brand/20 text-xs font-semibold text-brand-900">
+              <CheckCircle2 size={14} className="text-brand shrink-0" />
+              <span>আজকের সব রিভিশন সম্পন্ন ✓</span>
+            </div>
+          )
         )}
 
-        {/* 3 Primary Underline Tabs */}
+        {/* 2 Primary Underline Tabs (Current Set + Learned) */}
         <div className="border-b border-ink/10 flex items-center gap-6 text-sm overflow-x-auto scrollbar-none">
           <button
             type="button"
@@ -923,23 +889,6 @@ export default function DailyWords() {
           >
             <span>আজকের সেট</span>
             <span className="tabular-nums text-xs opacity-80">({currentSetNumber})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('review')}
-            className={`whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
-              activeTab === 'review'
-                ? 'text-brand font-semibold border-b-2 border-brand pb-2.5 -mb-px'
-                : 'text-ink-3 hover:text-ink font-medium border-b-2 border-transparent pb-2.5 -mb-px'
-            }`}
-          >
-            <span>রিভিশন</span>
-            {!summaryLoading && dueReviewsCount > 0 && (
-              <span className="tabular-nums px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gold-soft text-gold-ink">
-                {dueReviewsCount}
-              </span>
-            )}
           </button>
 
           <button
@@ -1143,119 +1092,7 @@ export default function DailyWords() {
               </div>
             )}
 
-            {/* ── TAB 2: Leitner Due Reviews ─────────────────────────────── */}
-            {activeTab === 'review' && (
-              <div className="space-y-4">
-                <div className="bg-surface border border-ink/10 rounded-card p-5 card-elevated space-y-3">
-                  <h2 className="font-serif text-xl font-semibold text-ink">
-                    রিভিশন — আগে শেখা শব্দ
-                  </h2>
-                  <p className="text-xs text-ink-2 leading-relaxed">
-                    ভুলে যাওয়া শব্দগুলো ১ দিন পরপর এবং মনে থাকা শব্দগুলো ২, ৪, ৮ ও ১৬ দিন পরপর এখানে রিভিশনের জন্য আসে।
-                  </p>
-
-                  {reviewSourceOptions.length >= 2 && (
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                      <button
-                        type="button"
-                        onClick={() => setReviewSourceFilter('all')}
-                        className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 press transition-colors ${
-                          reviewSourceFilter === 'all'
-                            ? 'bg-brand text-surface font-semibold shadow-e1'
-                            : 'bg-paper border border-ink/10 text-ink-2 font-medium'
-                        }`}
-                      >
-                        সব উৎস ({dueReviewWords.length})
-                      </button>
-                      {reviewSourceOptions.map(opt => (
-                        <button
-                          key={opt.label}
-                          type="button"
-                          onClick={() => setReviewSourceFilter(opt.label)}
-                          className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 press transition-colors ${
-                            reviewSourceFilter === opt.label
-                              ? 'bg-brand text-surface font-semibold shadow-e1'
-                              : 'bg-paper border border-ink/10 text-ink-2 font-medium'
-                          }`}
-                        >
-                          {opt.label} ({opt.count})
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {filteredDueReviewWords.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => startFlashcards(filteredDueReviewWords)}
-                      className="w-full rounded-full bg-brand text-white font-semibold text-sm py-3 px-4 shadow-e1 press inline-flex items-center justify-center gap-2"
-                    >
-                      <RotateCcw size={16} />
-                      <span>{filteredDueReviewWords.length}টি শব্দ রিভিশন শুরু করুন</span>
-                    </button>
-                  )}
-                </div>
-
-                {filteredDueReviewWords.length === 0 ? (
-                  reviewSourceFilter !== 'all' ? (
-                    <div className="bg-surface border border-ink/10 rounded-card p-6 text-center space-y-3 card-elevated">
-                      <CheckCircle2 size={24} className="text-brand mx-auto" />
-                      <p className="text-sm font-bold text-ink">
-                        &ldquo;{reviewSourceFilter}&rdquo;-এর সব শব্দ আজ রিভিশন হয়ে গেছে ✓
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setReviewSourceFilter('all')}
-                        className="press px-4 py-2 rounded-full bg-brand text-white text-xs font-bold shadow-e1"
-                      >
-                        সব উৎসের রিভিশন দেখুন
-                      </button>
-                    </div>
-                  ) : (
-                    <EmptyState
-                      icon={<CheckCircle2 size={22} />}
-                      title="আজকের রিভিশন শেষ ✓"
-                      description="আগামীকাল আবার নতুন রিভিশন শব্দ আসবে।"
-                    />
-                  )
-                ) : (
-                  <div className="space-y-2.5">
-                    {filteredDueReviewWords.map(item => (
-                      <div
-                        key={item.id}
-                        className="bg-surface border border-ink/10 rounded-card px-4 py-3.5 card-elevated flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className="font-serif font-semibold text-lg text-ink leading-snug">
-                              {item.word?.word}
-                            </p>
-                            {item.source_title && (
-                              <span className="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full bg-surface-2 text-ink-2">
-                                {item.source_type === 'book' ? (
-                                  <BookOpen size={11} className="text-brand" />
-                                ) : (
-                                  <Newspaper size={11} className="text-brand" />
-                                )}
-                                <span className="max-w-[160px] truncate">{item.source_title}</span>
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-sm text-ink-2 leading-[1.6] mt-0.5 line-clamp-1">
-                            {item.word?.bangla_meaning}
-                          </p>
-                        </div>
-                        <span className="text-xs font-semibold tabular-nums px-2.5 py-1 rounded-full bg-gold-soft text-gold-ink shrink-0">
-                          Box {item.leitner_box}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── TAB 3: Learned Words Archive ───────────────────────────── */}
+            {/* ── TAB 2: Learned Words Archive ───────────────────────────── */}
             {activeTab === 'learned' && (
               <div className="space-y-4">
                 {availableSetNumbers.length > 0 && (

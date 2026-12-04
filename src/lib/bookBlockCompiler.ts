@@ -3,6 +3,7 @@ import type {
   PublishedContentBlock,
   TextMark,
 } from '../types/bookBlocks';
+import { sanitizeVisualSvg } from './svgVisualSanitizer';
 
 const WORD_CHAR_PATTERN = /[\p{L}\p{N}]/u;
 
@@ -93,6 +94,31 @@ function toPublishedBlock(block: DraftContentBlock): PublishedContentBlock {
         rows: block.rows.map((row) => [...row]),
         ...(block.caption !== undefined ? { caption: block.caption } : {}),
       };
+    case 'visual': {
+      const res = sanitizeVisualSvg(block.svg);
+      if (!res.ok) {
+        throw new Error(`Visual block "${block.title || block.id}": ${res.error}`);
+      }
+      const cleanRef = block.ref?.trim();
+      const cleanCaption = block.caption?.trim();
+      const cleanKeyTerms = block.keyTerms
+        ?.map((t) => t.trim())
+        .filter(Boolean);
+      const aspectRatio = res.aspectRatio ?? block.aspectRatio;
+      return {
+        id: block.id,
+        type: 'visual',
+        kind: 'svg',
+        svg: res.svg,
+        title: block.title.trim(),
+        ...(cleanRef ? { ref: cleanRef } : {}),
+        ...(cleanCaption ? { caption: cleanCaption } : {}),
+        ...(cleanKeyTerms && cleanKeyTerms.length > 0
+          ? { keyTerms: cleanKeyTerms }
+          : {}),
+        ...(aspectRatio ? { aspectRatio } : {}),
+      };
+    }
     case 'divider':
       return {
         id: block.id,
@@ -181,6 +207,14 @@ export function countWordsInBlocks(
         for (const row of block.rows) {
           for (const cell of row) {
             total += countWordsInText(cell);
+          }
+        }
+        break;
+      case 'visual':
+        total += countWordsInText(block.caption);
+        if (block.keyTerms) {
+          for (const term of block.keyTerms) {
+            total += countWordsInText(term);
           }
         }
         break;

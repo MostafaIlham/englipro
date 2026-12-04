@@ -1,4 +1,13 @@
-import { DefaultScheduler, Rating, type DefaultSchedulerCard } from 'ts-fsrs'
+import {
+  DefaultScheduler,
+  Rating,
+  State,
+  createEmptyCard,
+  fsrs,
+  type Card,
+  type DefaultSchedulerCard,
+  type Grade,
+} from 'ts-fsrs'
 import { addDhakaDaysISO, getDhakaTodayISO } from './dhakaDate'
 
 const STORAGE_KEY = 'englipro_fsrs_cards_v1'
@@ -237,5 +246,227 @@ export async function reviewWordWithFSRS(
     leitnerBox: scheduled.leitner_box,
     stability: scheduled.stability,
     isLeech: scheduled.isLeech,
+  }
+}
+
+export type FsrsRating = 'again' | 'hard' | 'good' | 'easy'
+
+const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
+
+function toBanglaDigits(value: number): string {
+  return String(Math.max(0, Math.round(value))).replace(
+    /\d/g,
+    (d) => BN_DIGITS[Number(d)] ?? d,
+  )
+}
+
+const FSRS_RATING_MAP: Record<FsrsRating, Grade> = {
+  again: Rating.Again,
+  hard: Rating.Hard,
+  good: Rating.Good,
+  easy: Rating.Easy,
+}
+
+const LEGACY_BOX_SEEDS: Record<number, { stability: number; days: number }> = {
+  2: { stability: 2.2, days: 2 },
+  3: { stability: 5.0, days: 4 },
+  4: { stability: 10.5, days: 8 },
+  5: { stability: 22.0, days: 16 },
+}
+
+function parseOptionalDate(val: unknown): Date | undefined {
+  if (val instanceof Date && Number.isFinite(val.getTime())) {
+    return val
+  }
+  if (typeof val === 'string' || typeof val === 'number') {
+    const parsed = new Date(val)
+    if (Number.isFinite(parsed.getTime())) {
+      return parsed
+    }
+  }
+  return undefined
+}
+
+function toValidState(rawState: unknown): State {
+  if (
+    rawState === State.New ||
+    rawState === State.Learning ||
+    rawState === State.Review ||
+    rawState === State.Relearning
+  ) {
+    return rawState
+  }
+  return State.New
+}
+
+export function formatDhakaDate(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka' }).format(date)
+}
+
+export function formatBanglaInterval(
+  dueDate: Date,
+  now: Date,
+  rating?: FsrsRating,
+): string {
+  const diffMs = Math.max(0, dueDate.getTime() - now.getTime())
+  const mins = Math.round(diffMs / 60000)
+  if (mins < 60) {
+    return `${toBanglaDigits(Math.max(1, mins))} মি.`
+  }
+  const hours = Math.round(diffMs / 3600000)
+  if (hours < 24) {
+    return rating === 'again'
+      ? `${toBanglaDigits(Math.max(1, hours))} ঘ.`
+      : '১ দিন'
+  }
+  const days = Math.max(1, Math.round(diffMs / 86400000))
+  if (days < 30) {
+    return `${toBanglaDigits(days)} দিন`
+  }
+  const months = Math.max(1, Math.round(days / 30))
+  return `${toBanglaDigits(months)} মাস`
+}
+
+export function hydrateFsrsCard(
+  raw: Record<string, unknown> | null,
+  fallbackBox?: number,
+): Card {
+  const now = new Date()
+
+  if (raw && typeof raw === 'object') {
+    const due = parseOptionalDate(raw.due)
+    const stability = Number(raw.stability)
+    const difficulty = Number(raw.difficulty)
+    const reps = Number(raw.reps)
+    const lapses = Number(raw.lapses)
+
+    if (
+      due &&
+      Number.isFinite(stability) &&
+      Number.isFinite(difficulty) &&
+      Number.isFinite(reps) &&
+      Number.isFinite(lapses)
+    ) {
+      const scheduledDaysRaw = Number(raw.scheduled_days)
+      const learningStepsRaw = Number(raw.learning_steps)
+      const lastReview = parseOptionalDate(raw.last_review)
+      return {
+        due,
+        stability: Math.max(0, stability),
+        difficulty: Math.max(0, difficulty),
+        scheduled_days: Number.isFinite(scheduledDaysRaw) ? scheduledDaysRaw : 0,
+        learning_steps: Number.isFinite(learningStepsRaw) ? learningStepsRaw : 0,
+        reps: Math.max(0, Math.trunc(reps)),
+        lapses: Math.max(0, Math.trunc(lapses)),
+        state: toValidState(raw.state),
+        ...(lastReview ? { last_review: lastReview } : {}),
+      }
+    }
+  }
+
+  const fresh = createEmptyCard(now)
+  const boxNum = fallbackBox ? Math.trunc(fallbackBox) : 1
+  if (boxNum > 1) {
+    const clamped = Math.min(5, Math.max(2, boxNum))
+    const seed = LEGACY_BOX_SEEDS[clamped]
+    return {
+      ...fresh,
+      state: State.Review,
+      stability: seed.stability,
+      difficulty: 5,
+      reps: clamped,
+      scheduled_days: seed.days,
+      last_review: new Date(now.getTime() - seed.days * 86400000),
+      due: now,
+    }
+  }
+
+  return fresh
+}
+
+function createRevisionFsrs() {
+  return fsrs({
+    request_retention: getDesiredRetention(),
+    maximum_interval: getMaxIntervalDays(),
+    enable_short_term: true,
+    enable_fuzz: false,
+  })
+}
+
+export function previewFsrsIntervals(
+  existingCard: Record<string, unknown> | null,
+  fallbackBox?: number,
+): Record<FsrsRating, string> {
+  const now = new Date()
+  const card = hydrateFsrsCard(existingCard, fallbackBox)
+  const scheduler = createRevisionFsrs()
+  const preview = scheduler.repeat(card, now)
+
+  return {
+    again: formatBanglaInterval(preview[Rating.Again].card.due, now, 'again'),
+    hard: formatBanglaInterval(preview[Rating.Hard].card.due, now, 'hard'),
+    good: formatBanglaInterval(preview[Rating.Good].card.due, now, 'good'),
+    easy: formatBanglaInterval(preview[Rating.Easy].card.due, now, 'easy'),
+  }
+}
+
+export function computeFsrsGrade(
+  existingCard: Record<string, unknown> | null,
+  rating: FsrsRating,
+  fallbackBox?: number,
+): { fsrsCard: Record<string, unknown>; leitnerBox: number; nextReview: string } {
+  const now = new Date()
+  const card = hydrateFsrsCard(existingCard, fallbackBox)
+  const scheduler = createRevisionFsrs()
+  const result = scheduler.next(card, now, FSRS_RATING_MAP[rating])
+  const nextCard = result.card
+
+  const elapsedMs = Math.max(0, nextCard.due.getTime() - now.getTime())
+  const computedDays = Math.max(
+    nextCard.scheduled_days,
+    Math.round(elapsedMs / 86400000),
+  )
+
+  let leitnerBox = 1
+  if (rating === 'again') {
+    leitnerBox = 1
+  } else if (computedDays < 3) {
+    leitnerBox = 1
+  } else if (computedDays < 7) {
+    leitnerBox = 2
+  } else if (computedDays < 15) {
+    leitnerBox = 3
+  } else if (computedDays < 35) {
+    leitnerBox = 4
+  } else {
+    leitnerBox = 5
+  }
+
+  const todayDhaka = formatDhakaDate(now)
+  let nextReview: string
+  if (rating === 'again') {
+    nextReview = todayDhaka
+  } else {
+    const dueDhaka = formatDhakaDate(nextCard.due)
+    nextReview =
+      dueDhaka > todayDhaka ? dueDhaka : addDhakaDaysISO(todayDhaka, 1)
+  }
+
+  const fsrsCard: Record<string, unknown> = {
+    due: nextCard.due.toISOString(),
+    stability: nextCard.stability,
+    difficulty: nextCard.difficulty,
+    scheduled_days: nextCard.scheduled_days,
+    learning_steps: nextCard.learning_steps,
+    reps: nextCard.reps,
+    lapses: nextCard.lapses,
+    state: nextCard.state,
+    last_review: (nextCard.last_review ?? now).toISOString(),
+  }
+
+  return {
+    fsrsCard,
+    leitnerBox,
+    nextReview,
   }
 }

@@ -731,6 +731,8 @@ function getBlockSampleText(block: DraftContentBlock): string {
       ]
         .join(' ')
         .trim()
+    case 'visual':
+      return block.caption || block.title || ''
     case 'divider':
       return ''
   }
@@ -1149,6 +1151,7 @@ function cleanupTextArtifacts(streams: InternalPageStream[]): void {
           )
           break
         }
+        case 'visual':
         case 'divider':
           break
       }

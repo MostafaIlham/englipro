@@ -3,24 +3,30 @@ import { BookOpen, Bookmark, Trophy, BarChart2, MoreHorizontal } from 'lucide-re
 import { useDailySummary } from '../hooks/useDailySummary'
 
 const tabs = [
-  { to: '/',         icon: BookOpen,       label: 'পড়া'        },
-  { to: '/words',    icon: Bookmark,       label: 'শব্দভাণ্ডার' },
-  { to: '/quiz',     icon: Trophy,         label: 'কুইজ'       },
-  { to: '/progress', icon: BarChart2,      label: 'অগ্রগতি'     },
-  { to: '/more',     icon: MoreHorizontal, label: 'মেনু'       },
+  { to: '/',         icon: BookOpen,       label: 'পড়া'    },
+  { to: '/words',    icon: Bookmark,       label: 'শব্দ'    },
+  { to: '/quiz',     icon: Trophy,         label: 'কুইজ'   },
+  { to: '/progress', icon: BarChart2,      label: 'অগ্রগতি' },
+  { to: '/more',     icon: MoreHorizontal, label: 'মেনু'   },
 ]
 
 const WORDS_TAB_PREFIXES = ['/words', '/daily-words', '/ielts', '/barrons-800']
 
 export default function Navbar() {
   const { pathname } = useLocation()
-  const { dueReviewsCount, loading: summaryLoading } = useDailySummary()
+  const { todaysPlanCount, loading: summaryLoading } = useDailySummary()
 
-  // Hide main bottom nav inside distraction-free Reader (/article/* and /book/*)
-  if (pathname.startsWith('/article/') || pathname.startsWith('/book/')) return null
+  // Hide main bottom nav inside distraction-free Reader & Revision (/article/*, /book/*, /revision)
+  if (
+    pathname.startsWith('/article/') ||
+    pathname.startsWith('/book/') ||
+    pathname.startsWith('/revision')
+  ) {
+    return null
+  }
 
-  const showDueBadge = !summaryLoading && dueReviewsCount > 0
-  const dueBadgeText = dueReviewsCount > 99 ? '99+' : String(dueReviewsCount)
+  const showDueBadge = !summaryLoading && todaysPlanCount > 0
+  const dueBadgeText = String(todaysPlanCount)
 
   return (
     <nav

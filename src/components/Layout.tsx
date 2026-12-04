@@ -21,7 +21,7 @@ const WORDS_TAB_PREFIXES = ['/words', '/daily-words', '/ielts', '/barrons-800']
 export default function Layout() {
   const { pathname, search } = useLocation()
   const { user, profile, isAdmin, isRealAdmin, viewerMode, setViewerMode, signOut } = useAuth()
-  const { dueReviewsCount, loading: summaryLoading } = useDailySummary()
+  const { todaysPlanCount, loading: summaryLoading } = useDailySummary()
 
   useEffect(() => {
     checkAndTriggerIeltsReminder()
@@ -30,11 +30,13 @@ export default function Layout() {
   }, [])
 
   const isDistractionFreeReader =
-    pathname.startsWith('/article/') || pathname.startsWith('/book/')
+    pathname.startsWith('/article/') ||
+    pathname.startsWith('/book/') ||
+    pathname.startsWith('/revision')
 
   const searchCategory = new URLSearchParams(search).get('category')
-  const showDueBadge = !summaryLoading && dueReviewsCount > 0
-  const dueBadgeText = dueReviewsCount > 99 ? '99+' : String(dueReviewsCount)
+  const showDueBadge = !summaryLoading && todaysPlanCount > 0
+  const dueBadgeText = String(todaysPlanCount)
 
   const navItems = [
     {

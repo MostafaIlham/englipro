@@ -21,6 +21,7 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
 import { parseBookCallout } from '../../lib/bookCallouts'
+import type { WordOriginInput, WordOriginType } from '../../lib/wordRevisionRpc'
 import {
   getArticleNotes,
   upsertArticleNote,
@@ -1292,6 +1293,37 @@ export default function NewspaperPage() {
         word={selectedWord}
         contextSentence={selectedSentence}
         matchedPhrase={selectedPhrase}
+        origin={
+          article
+            ? (() => {
+                const sec = (article.section || 'newspaper').toLowerCase()
+                const resolvedType: WordOriginType =
+                  sec === 'story'
+                    ? 'book'
+                    : sec === 'journal'
+                      ? 'journal'
+                      : sec === 'passage'
+                        ? 'passage'
+                        : 'newspaper'
+                return {
+                  originType: resolvedType,
+                  originId:
+                    resolvedType === 'book' && article.source
+                      ? `story:${article.source.trim()}`
+                      : article.id,
+                  originTitle:
+                    resolvedType === 'book'
+                      ? article.source || article.title
+                      : article.title,
+                  publication:
+                    resolvedType === 'book'
+                      ? article.author
+                      : article.source || article.author,
+                  contextSentence: selectedSentence,
+                } satisfies WordOriginInput
+              })()
+            : null
+        }
         sourceTitle={article?.source || article?.title || null}
         sourceType={
           article?.section === 'story'

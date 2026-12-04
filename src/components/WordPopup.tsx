@@ -15,9 +15,15 @@ import {
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
+import { useDailySummary } from '../hooks/useDailySummary'
 import { chunkEnglishSentence, type PhraseEntry } from '../lib/phraseTagger'
 import { getWordStability } from '../lib/fsrsScheduler'
-import { getDhakaTodayISO } from '../lib/dhakaDate'
+import {
+  saveWordFromReading,
+  unsaveWordFromReading,
+  type WordOriginInput,
+  type WordOriginType,
+} from '../lib/wordRevisionRpc'
 import { Skeleton } from './ui/Skeleton'
 import type { DictionaryWord } from '../types'
 
@@ -36,6 +42,7 @@ interface WordPopupProps {
   word: string | null
   contextSentence?: string | null
   matchedPhrase?: PhraseEntry | null
+  origin?: WordOriginInput | null
   sourceTitle?: string | null
   sourceType?: string | null
   isOpen: boolean
@@ -131,10 +138,44 @@ function renderBoldWordInSentence(sentence: string, target: string) {
   )
 }
 
+function resolveWordOrigin(
+  origin: WordOriginInput | null | undefined,
+  sourceType: string | null | undefined,
+  sourceTitle: string | null | undefined,
+  contextSentence: string | null | undefined,
+): WordOriginInput {
+  if (origin) {
+    return {
+      ...origin,
+      contextSentence: origin.contextSentence ?? (contextSentence?.trim() || null),
+    }
+  }
+  const normalizedType: WordOriginType =
+    sourceType === 'book' ||
+    sourceType === 'newspaper' ||
+    sourceType === 'journal' ||
+    sourceType === 'passage' ||
+    sourceType === 'wotd'
+      ? sourceType
+      : 'newspaper'
+  const cleanTitle = sourceTitle?.trim() || 'Reading Practice'
+  return {
+    originType: normalizedType,
+    originId:
+      normalizedType === 'wotd'
+        ? 'wotd'
+        : cleanTitle.toLowerCase().replace(/\s+/g, '-').slice(0, 64) || 'reading',
+    originTitle: cleanTitle,
+    publication: normalizedType === 'newspaper' ? cleanTitle : null,
+    contextSentence: contextSentence?.trim() || null,
+  }
+}
+
 export default function WordPopup({
   word,
   contextSentence,
   matchedPhrase,
+  origin,
   sourceTitle,
   sourceType,
   isOpen,
@@ -142,6 +183,7 @@ export default function WordPopup({
   onWordSaved,
 }: WordPopupProps) {
   const { user } = useAuth()
+  const { refresh: refreshSummary } = useDailySummary()
   const [wordData, setWordData] = useState<DictionaryWord | null>(null)
   const [senses, setSenses] = useState<WordSense[]>([])
   const [activeSenseIdx, setActiveSenseIdx] = useState(0)
@@ -662,41 +704,26 @@ export default function WordPopup({
         setIsFallback(false)
       }
 
-      if (isSaved) {
-        const { error } = await supabase
-          .from('user_words')
-          .update({ is_saved: false })
-          .eq('user_id', user.id)
-          .eq('word_id', targetWordId)
-        if (error) throw error
-        setIsSaved(false)
-      } else {
-        const today = getDhakaTodayISO()
-        const nowIso = new Date().toISOString()
-        const cleanPersonalNote = note.trim() || null
+      const resolvedOrigin = resolveWordOrigin(
+        origin,
+        sourceType,
+        sourceTitle,
+        contextSentence,
+      )
 
-        const { error } = await supabase
-          .from('user_words')
-          .upsert(
-            {
-              user_id: user.id,
-              word_id: targetWordId,
-              source: 'article',
-              source_title: sourceTitle?.trim() || null,
-              source_type: sourceType?.trim() || 'article',
-              context_sentence: contextSentence?.trim() || null,
-              is_saved: true,
-              is_seen: true,
-              seen_at: nowIso,
-              note: cleanPersonalNote,
-              saved_at: nowIso,
-              assigned_date: today,
-              leitner_box: 1,
-              next_review: today,
-            },
-            { onConflict: 'user_id,word_id' }
-          )
-        if (error) throw error
+      if (isSaved) {
+        await unsaveWordFromReading(targetWordId, {
+          originType: resolvedOrigin.originType,
+          originId: resolvedOrigin.originId,
+        })
+        setIsSaved(false)
+        void refreshSummary()
+      } else {
+        await saveWordFromReading(
+          targetWordId,
+          resolvedOrigin,
+          note.trim() || null,
+        )
         setIsSaved(true)
         onWordSaved?.(lemmaWord, {
           tappedForm: tappedForm || undefined,
@@ -704,6 +731,7 @@ export default function WordPopup({
           synonyms: Array.isArray(wordData.synonyms) ? wordData.synonyms : undefined,
           antonyms: Array.isArray(wordData.antonyms) ? wordData.antonyms : undefined,
         })
+        void refreshSummary()
       }
     } catch (err: unknown) {
       console.error('Error saving word:', err)
@@ -729,26 +757,14 @@ export default function WordPopup({
       if (rpcError) return
       const ensured = Array.isArray(ensuredRows) ? ensuredRows[0] : ensuredRows
       if (!ensured?.id) return
-      const today = getDhakaTodayISO()
-      const nowIso = new Date().toISOString()
-      await supabase.from('user_words').upsert(
-        {
-          user_id: user.id,
-          word_id: ensured.id,
-          source: 'article',
-          source_title: sourceTitle?.trim() || null,
-          source_type: sourceType?.trim() || 'article',
-          context_sentence: contextSentence?.trim() || null,
-          is_saved: true,
-          is_seen: true,
-          seen_at: nowIso,
-          saved_at: nowIso,
-          assigned_date: today,
-          leitner_box: 1,
-          next_review: today,
-        },
-        { onConflict: 'user_id,word_id' }
+      const resolvedOrigin = resolveWordOrigin(
+        origin,
+        sourceType,
+        sourceTitle,
+        contextSentence,
       )
+      await saveWordFromReading(ensured.id, resolvedOrigin, null)
+      void refreshSummary()
       setSavedPhraseToast(`"${phrase}" সেভ হয়েছে!`)
       setTimeout(() => setSavedPhraseToast(null), 2200)
     } catch {

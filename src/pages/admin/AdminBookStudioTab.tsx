@@ -30,6 +30,7 @@ import {
   EyeOff,
   FileText,
   SlidersHorizontal,
+  Code2,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
@@ -109,6 +110,8 @@ interface StudioChapterEntry {
   visibleCount: number
   quarantinedCount: number
   figureCount: number
+  visualCount: number
+  visualBytes: number
 }
 
 interface ExistingChapterJoin {
@@ -137,19 +140,27 @@ function summarizeBlocks(blocks: DraftContentBlock[]): {
   visibleCount: number
   quarantinedCount: number
   figureCount: number
+  visualCount: number
+  visualBytes: number
 } {
   let visibleCount = 0
   let quarantinedCount = 0
   let figureCount = 0
+  let visualCount = 0
+  let visualBytes = 0
   for (const b of blocks) {
     if (b.hidden) {
       quarantinedCount += 1
     } else {
       visibleCount += 1
       if (b.type === 'figure') figureCount += 1
+      if (b.type === 'visual') {
+        visualCount += 1
+        visualBytes += new TextEncoder().encode(b.svg || '').length
+      }
     }
   }
-  return { visibleCount, quarantinedCount, figureCount }
+  return { visibleCount, quarantinedCount, figureCount, visualCount, visualBytes }
 }
 
 function quarantineOverlappingDiagramText(
@@ -1509,6 +1520,12 @@ export default function AdminBookStudioTab() {
                           <ImageIcon size={11} />
                           {entry.figureCount} ছবি/ডায়াগ্রাম
                         </span>
+                        {entry.visualCount > 0 && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand tabular-nums">
+                            <Code2 size={12} />
+                            {entry.visualCount} SVG ({(entry.visualBytes / 1024).toFixed(1)} KB)
+                          </span>
+                        )}
                         {entry.quarantinedCount > 0 && (
                           <span className="inline-flex items-center gap-1">
                             <EyeOff size={11} />

@@ -51,6 +51,16 @@ export type ContentBlockBody =
       ref?: string;
     }
   | { type: 'table'; header?: string[]; rows: string[][]; caption?: string }
+  | {
+      type: 'visual';
+      kind: 'svg';
+      svg: string;           // sanitized inline <svg>...</svg> (max 30 KB)
+      title: string;         // accessible aria-label & admin preview label (NOT shown as a top bar in reader)
+      ref?: string;          // optional e.g. "Figure 2.1"
+      caption?: string;      // optional tappable editorial caption below diagram
+      keyTerms?: string[];   // optional tappable English vocabulary chips below caption
+      aspectRatio?: string;  // optional e.g. "600 / 265" extracted from viewBox for zero CLS
+    }
   | { type: 'divider' };
 
 /** Editable Studio block stored in `book_chapter_drafts.blocks`. */
