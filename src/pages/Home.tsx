@@ -342,7 +342,9 @@ export default function Home() {
           cover_url: firstCover,
           chapterCount: group.length,
           readChaptersCount,
-          href: `/article/${resumeChapterId || first.id}`,
+          href: first.source
+            ? `/book/story/${encodeURIComponent(bookTitle)}`
+            : `/article/${resumeChapterId || first.id}`,
         })
       }
 

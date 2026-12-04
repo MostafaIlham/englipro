@@ -307,13 +307,31 @@ export default function NewspaperPage() {
             if (chData && chData.length > 0) {
               setBookChapters(chData)
               const idx = chData.findIndex(c => c.id === art.id)
+              const resumeKey = `englipro_book_resume_${encodeURIComponent(art.source)}`
+              let prevReadIds: string[] = []
+              try {
+                const prevRaw = localStorage.getItem(resumeKey)
+                const prevParsed = prevRaw
+                  ? (JSON.parse(prevRaw) as Partial<{ readChapterIds: unknown }>)
+                  : null
+                if (Array.isArray(prevParsed?.readChapterIds)) {
+                  prevReadIds = prevParsed.readChapterIds.filter(
+                    (rid): rid is string => typeof rid === 'string',
+                  )
+                }
+              } catch {
+                // ignore malformed storage
+              }
+              const nextReadSet = new Set(prevReadIds)
+              nextReadSet.add(art.id)
               localStorage.setItem(
-                `englipro_book_resume_${encodeURIComponent(art.source)}`,
+                resumeKey,
                 JSON.stringify({
                   chapterId: art.id,
                   chapterIndex: idx >= 0 ? idx + 1 : 1,
                   totalChapters: chData.length,
                   chapterTitle: art.subtitle || art.title,
+                  readChapterIds: Array.from(nextReadSet),
                 })
               )
             } else {
@@ -805,13 +823,24 @@ export default function NewspaperPage() {
       {/* ── Minimal Sticky Top Bar + 2px Emerald Scroll Progress Bar ───── */}
       <header className={`sticky top-0 z-30 backdrop-blur-md border-b transition-colors ${stickyHeaderThemeClass}`}>
         <div className="max-w-[65ch] mx-auto px-5 h-14 flex items-center justify-between relative">
-          <Link
-            to={bookChapters.length > 1 || article.section === 'story' ? '/articles?category=story' : '/'}
-            className={`w-10 h-10 rounded-full border flex items-center justify-center press transition-colors ${controlBtnThemeClass}`}
-            aria-label="Back"
-          >
-            <ChevronLeft size={20} />
-          </Link>
+          {article.section === 'story' && article.source ? (
+            <Link
+              to={`/book/story/${encodeURIComponent(article.source)}`}
+              className={`h-10 px-3 rounded-full border inline-flex items-center justify-center gap-1 text-xs font-semibold press transition-colors ${controlBtnThemeClass}`}
+              aria-label="সূচিপত্রে ফিরুন"
+            >
+              <ChevronLeft size={16} />
+              <span>সূচিপত্র</span>
+            </Link>
+          ) : (
+            <Link
+              to={bookChapters.length > 1 ? '/articles?category=story' : '/'}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center press transition-colors ${controlBtnThemeClass}`}
+              aria-label="Back"
+            >
+              <ChevronLeft size={20} />
+            </Link>
+          )}
 
           <div className="flex items-center gap-2">
             <button

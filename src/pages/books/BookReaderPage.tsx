@@ -12,6 +12,10 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { WordOriginInput } from '../../lib/wordRevisionRpc'
+import {
+  recordStudioBookComplete,
+  recordStudioBookOpen,
+} from '../../lib/bookProgressStorage'
 import WordPopup from '../../components/WordPopup'
 import BookBlockRenderer, {
   type ReaderFontSize,
@@ -297,6 +301,18 @@ export default function BookReaderPage() {
       ? loadedChapter.data
       : null
 
+  useEffect(() => {
+    if (!book?.id || !activeChapterMeta?.idx) return
+    recordStudioBookOpen(book.id, activeChapterMeta.idx)
+  }, [book?.id, activeChapterMeta?.idx])
+
+  useEffect(() => {
+    if (!book?.id || !activeChapterMeta?.idx || loadingChapter) return
+    if (scrollProgress >= 75) {
+      recordStudioBookComplete(book.id, activeChapterMeta.idx)
+    }
+  }, [book?.id, activeChapterMeta?.idx, scrollProgress, loadingChapter])
+
   const effectiveSavedWords = useMemo(
     () => (user ? savedWords : new Set<string>()),
     [user, savedWords],
@@ -449,11 +465,12 @@ export default function BookReaderPage() {
       >
         <div className="max-w-[65ch] mx-auto px-5 h-14 flex items-center justify-between gap-2 relative">
           <Link
-            to="/articles?category=story"
-            className={`w-10 h-10 rounded-full border flex items-center justify-center shrink-0 press transition-colors ${controlBtnThemeClass}`}
-            aria-label="পাঠাগারে ফিরুন"
+            to={`/book/${book.id}`}
+            className={`h-10 px-3 rounded-full border inline-flex items-center justify-center gap-1 text-xs font-semibold shrink-0 press transition-colors ${controlBtnThemeClass}`}
+            aria-label="সূচিপত্রে ফিরুন"
           >
-            <ChevronLeft size={20} />
+            <ChevronLeft size={16} />
+            <span>সূচিপত্র</span>
           </Link>
 
           <button
@@ -675,6 +692,7 @@ export default function BookReaderPage() {
             {nextChapter && (
               <Link
                 to={`/book/${book.id}?chapter=${nextChapter.idx}`}
+                onClick={() => recordStudioBookComplete(book.id, activeChapterMeta.idx)}
                 className={`p-4 rounded-card border shadow-e1 press transition-all flex items-center justify-between gap-3 ${
                   readerTheme === 'paper'
                     ? 'bg-brand text-white border-brand hover:bg-brand-600'

@@ -24,6 +24,7 @@ import {
   compressImageToWebP,
   uploadBookCoverToStorage,
 } from '../../lib/bookImageHelper'
+import { readStudioBookProgress } from '../../lib/bookProgressStorage'
 import type { Article } from '../../types'
 import type { BookRecord } from '../../types/bookBlocks'
 import Logo from '../../components/Logo'
@@ -631,6 +632,8 @@ export default function ReadingPortal() {
   const shelfBooks = useMemo<UnifiedShelfBook[]>(() => {
     const studioItems: UnifiedShelfBook[] = filteredBooks.map((book) => {
       const chapCount = bookChapterCounts[book.id] ?? 0
+      const studioProg = readStudioBookProgress(book.id)
+      const readCount = Math.min(chapCount, studioProg.completedIdxs.length)
       return {
         key: `book-${book.id}`,
         kind: 'studio',
@@ -641,20 +644,24 @@ export default function ReadingPortal() {
         coverUrl: book.cover_url,
         badgeText:
           chapCount > 0 ? `${toBnDigits(chapCount)} অধ্যায়` : book.category.toUpperCase(),
-        progressSub: book.author || 'পড়া শুরু করুন',
+        progressSub:
+          readCount > 0 && chapCount > 0
+            ? `${toBnDigits(readCount)}/${toBnDigits(chapCount)} পড়া`
+            : book.author || 'পড়া শুরু করুন',
       }
     })
 
     const storyItems: UnifiedShelfBook[] = displayItems
       .filter(({ article, isBook }) => isBook || (article.section || '').toLowerCase() === 'story')
-      .map(({ article: art, chapterCount, resumeChapterId, resumeIndex }) => {
-        const targetId = resumeChapterId || art.id
+      .map(({ article: art, chapterCount, resumeIndex }) => {
         const bookTitle = art.source || art.title
         return {
           key: `art-${art.id}`,
           kind: 'story',
           id: art.id,
-          href: `/article/${targetId}`,
+          href: art.source
+            ? `/book/story/${encodeURIComponent(bookTitle)}`
+            : `/article/${art.id}`,
           title: bookTitle,
           author: art.author,
           coverUrl: art.cover_image,

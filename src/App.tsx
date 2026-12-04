@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, useSearchParams } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { DailySummaryProvider } from './context/DailySummaryContext'
 import Layout from './components/Layout'
@@ -10,6 +10,7 @@ const Login = lazy(() => import('./pages/auth/Login'))
 const Register = lazy(() => import('./pages/auth/Register'))
 const NewspaperPage = lazy(() => import('./pages/reader/NewspaperPage'))
 const ReadingPortal = lazy(() => import('./pages/reader/ReadingPortal'))
+const BookTocPage = lazy(() => import('./pages/books/BookTocPage'))
 const BookReaderPage = lazy(() => import('./pages/books/BookReaderPage'))
 const MyWords = lazy(() => import('./pages/words/MyWords'))
 const DailyWords = lazy(() => import('./pages/words/DailyWords'))
@@ -28,6 +29,12 @@ function RouteLoader() {
   )
 }
 
+function BookEntryRoute() {
+  const [searchParams] = useSearchParams()
+  const hasChapter = Boolean(searchParams.get('chapter')?.trim())
+  return hasChapter ? <BookReaderPage /> : <BookTocPage mode="studio" />
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -35,9 +42,10 @@ export default function App() {
         <Suspense fallback={<RouteLoader />}>
           <Routes>
             <Route element={<Layout />}>
-              <Route path="/"              element={<Home />} />
-              <Route path="/article/:id"   element={<NewspaperPage />} />
-              <Route path="/book/:bookId"  element={<BookReaderPage />} />
+              <Route path="/"                       element={<Home />} />
+              <Route path="/article/:id"            element={<NewspaperPage />} />
+              <Route path="/book/story/:sourceKey"  element={<BookTocPage mode="story" />} />
+              <Route path="/book/:bookId"           element={<BookEntryRoute />} />
               <Route path="/articles"      element={<ReadingPortal />} />
               <Route path="/portal"        element={<ReadingPortal />} />
               <Route path="/login"         element={<Login />} />
