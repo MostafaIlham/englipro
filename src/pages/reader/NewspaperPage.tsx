@@ -10,7 +10,6 @@ import {
   Check,
   Volume2,
   Square,
-  Sparkles,
   CheckCircle2,
   XCircle,
   List,
@@ -1075,23 +1074,6 @@ export default function NewspaperPage() {
           <p className="text-xs sm:text-sm opacity-70">
             {article.author || article.source || 'EngliPro Editorial'} · {formattedDate}
           </p>
-
-          {/* Word Recycling Banner */}
-          {recycledWords.length > 0 && (
-            <div
-              className={`p-3 rounded-card border flex items-start gap-2.5 ${
-                readerTheme === 'night'
-                  ? 'bg-[#1E2623] border-[#34D399]/30 text-[#E6ECE8]'
-                  : 'bg-brand-50 border-brand/20 text-brand'
-              }`}
-            >
-              <Sparkles size={16} className="shrink-0 mt-0.5" />
-              <div className="text-xs">
-                <span className="font-semibold">এই শব্দগুলো আবার এসেছে:</span>{' '}
-                <span className="font-serif font-semibold">{recycledWords.join(', ')}</span>
-              </div>
-            </div>
-          )}
 
           {/* Cover Image */}
           {article.cover_image && article.section !== 'story' && bookChapters.length <= 1 && (
