@@ -491,7 +491,7 @@ export default function ReadingPortal() {
         }
       }
 
-      if (activeCategory !== 'story' && searchQuery.trim()) {
+      if (activeCategory !== 'story' && activeCategory !== 'newspaper' && searchQuery.trim()) {
         const q = searchQuery.toLowerCase()
         const matchTitle = art.title.toLowerCase().includes(q)
         const matchSub = art.subtitle?.toLowerCase().includes(q)
@@ -503,7 +503,7 @@ export default function ReadingPortal() {
         }
       }
 
-      if (activeCategory !== 'story' && selectedMonth !== 'all') {
+      if (activeCategory !== 'story' && activeCategory !== 'newspaper' && selectedMonth !== 'all') {
         const artMonth = new Date(art.published_at).getMonth()
         const currentMonth = new Date().getMonth()
         if (selectedMonth === 'this_month' && artMonth !== currentMonth) return false
@@ -744,17 +744,21 @@ export default function ReadingPortal() {
           <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-ink tracking-tight">
             {activeCategory === 'story'
               ? 'ইংরেজি বইয়ের লাইব্রেরি'
-              : 'ইংরেজি পাঠাগার ও সংগ্রহশালা'}
+              : activeCategory === 'newspaper'
+                ? 'পত্রিকা ও সম্পাদকীয়'
+                : 'ইংরেজি পাঠাগার ও সংগ্রহশালা'}
           </h1>
           <p className="text-xs sm:text-sm text-ink-2 mt-1.5 max-w-lg mx-auto leading-relaxed">
             {activeCategory === 'story'
               ? 'সাহিত্য ও পাঠ্যবই এবং ভোকাবুলারি বই — ওয়ালনাট কাঠের তাকে সাজানো।'
-              : 'সম্পাদকীয়, গল্পের বই, গবেষণা জার্নাল ও বিসিএস লিখিত প্যাসেজের সমৃদ্ধ সংকলন।'}
+              : activeCategory === 'newspaper'
+                ? 'বিবিসি, গার্ডিয়ান ও সমসাময়িক নির্বাচিত সম্পাদকীয় পাঠ।'
+                : 'সম্পাদকীয়, গল্পের বই, গবেষণা জার্নাল ও বিসিএস লিখিত প্যাসেজের সমৃদ্ধ সংকলন।'}
           </p>
         </div>
 
-        {/* ── Search & Filter Controls (Hidden on Books view per clean 3-section UI) */}
-        {activeCategory !== 'story' && (
+        {/* ── Search & Filter Controls (Hidden on Books and Newspaper views) */}
+        {activeCategory !== 'story' && activeCategory !== 'newspaper' && (
           <div className="space-y-3">
             <div className="relative">
               <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-3" />
@@ -1287,13 +1291,39 @@ export default function ReadingPortal() {
             {editorialDisplayItems.length > 0 && (
               <div className="space-y-3">
                 {(activeCategory === 'newspaper' || activeCategory === 'all') && (
-                  <div className="flex items-center justify-between">
-                    <h2 className="font-serif text-lg font-bold text-ink">
-                      পত্রিকা ও সম্পাদকীয়
-                    </h2>
-                    <span className="text-xs text-ink-3 tabular-nums">
-                      {toBnDigits(editorialDisplayItems.length)}টি পাঠ
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-3">
+                      <h2 className="font-serif text-lg font-bold text-ink">
+                        পত্রিকা ও সম্পাদকীয়
+                      </h2>
+                      <span className="text-xs text-ink-3 tabular-nums">
+                        {toBnDigits(editorialDisplayItems.length)}টি পাঠ
+                      </span>
+                    </div>
+
+                    {isAdmin && activeCategory === 'newspaper' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAdminUploadMode('article')
+                          setShowAdminUploader((v) => !v)
+                        }}
+                        className="px-3.5 py-1.5 rounded-full bg-leaf-soft hover:bg-leaf border border-brand/20 text-brand text-xs font-bold inline-flex items-center gap-1.5 shadow-e1 press transition-colors"
+                      >
+                        {showAdminUploader ? <ChevronUp size={13} /> : <Plus size={13} />}
+                        <span>{showAdminUploader ? 'বন্ধ করুন' : 'নতুন আর্টিকেল'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {isAdmin && activeCategory === 'newspaper' && showAdminUploader && (
+                  <div className="animate-fade-in">
+                    <AdminArticlesTab
+                      compact
+                      defaultSection="newspaper"
+                      onPublished={fetchPortalContent}
+                    />
                   </div>
                 )}
 
