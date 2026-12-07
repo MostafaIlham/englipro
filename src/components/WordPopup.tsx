@@ -623,10 +623,10 @@ export default function WordPopup({
           return
         }
 
-        // 5. External fallback: DictionaryAPI + MyMemory + Datamuse synonyms/antonyms
+        // 5. External fallback: DictionaryAPI + MyMemory (+ Google GTX backup) + Datamuse
         try {
           const lemmaCandidates = getLemmaCandidates(cleanWord)
-          const lookupTarget = ctxLemma || lemmaCandidates[1] || cleanWord
+          const lookupTarget = ctxLemma || cleanWord
           const results = await Promise.allSettled([
             fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lookupTarget)}`, 4000),
             fetchWithTimeout(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lookupTarget)}&langpair=en|bn`, 4000),
@@ -661,6 +661,19 @@ export default function WordPopup({
           if (dictRes.status === 'fulfilled' && dictRes.value.ok) {
             const json = await dictRes.value.json()
             entry = Array.isArray(json) ? json[0] : null
+          } else if (!ctxLemma && lemmaCandidates[1]) {
+            try {
+              const fallbackDictRes = await fetchWithTimeout(
+                `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lemmaCandidates[1])}`,
+                3000,
+              )
+              if (fallbackDictRes.ok) {
+                const json = await fallbackDictRes.json()
+                entry = Array.isArray(json) ? json[0] : null
+              }
+            } catch {
+              // ignore secondary DictionaryAPI error
+            }
           }
 
           // Strict MyMemory guard: reject quota warnings, non-200 status, or non-Bengali output
@@ -671,6 +684,27 @@ export default function WordPopup({
             const quotaOk = tJson?.responseStatus === 200 && !tJson?.quotaFinished
             if (quotaOk && isValidBanglaMeaning(translated, lookupTarget)) {
               banglaText = translated
+            }
+          }
+
+          // Free backup translator if MyMemory failed or hit daily IP quota
+          if (!banglaText && !ctxMeaning) {
+            try {
+              const gtRes = await fetchWithTimeout(
+                `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=bn&dt=t&q=${encodeURIComponent(lookupTarget)}`,
+                3500,
+              )
+              if (gtRes.ok) {
+                const gtJson = await gtRes.json()
+                const gtText = Array.isArray(gtJson?.[0])
+                  ? gtJson[0].map((seg: any) => (Array.isArray(seg) ? seg[0] : '')).join('').trim()
+                  : ''
+                if (isValidBanglaMeaning(gtText, lookupTarget)) {
+                  banglaText = gtText
+                }
+              }
+            } catch {
+              // ignore backup translator failure
             }
           }
 

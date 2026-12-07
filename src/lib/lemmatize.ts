@@ -268,8 +268,8 @@ export function getLemmaCandidates(rawWord: string): string[] {
     ) {
       add(stem.slice(0, -1))
     }
-    add(`${stem}e`)
     add(stem)
+    add(`${stem}e`)
   }
 
   // -ly adverbs (quickly -> quick, happily -> happy)
@@ -284,14 +284,14 @@ export function getLemmaCandidates(rawWord: string): string[] {
   if (w.length > 4 && w.endsWith('er')) {
     if (w.endsWith('ier')) add(`${w.slice(0, -3)}y`)
     const stem = w.slice(0, -2)
-    add(`${stem}e`)
     add(stem)
+    add(`${stem}e`)
   }
   if (w.length > 5 && w.endsWith('est')) {
     if (w.endsWith('iest')) add(`${w.slice(0, -4)}y`)
     const stem = w.slice(0, -3)
-    add(`${stem}e`)
     add(stem)
+    add(`${stem}e`)
   }
 
   return Array.from(seen)

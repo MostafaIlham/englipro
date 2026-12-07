@@ -1,3 +1,5 @@
+import { getLemmaCandidates } from './lemmatize'
+
 export interface PhraseEntry {
   phrase: string
   tag: 'Collocation' | 'Phrasal Verb' | 'Idiom' | 'Preposition'
@@ -29,6 +31,28 @@ export const PHRASE_LEXICON: PhraseEntry[] = [
   { phrase: 'overcome a challenge', tag: 'Collocation', bangla: 'চ্যালেঞ্জ জয় করা' },
 
   // Phrasal Verbs & Appropriate Prepositions
+  { phrase: 'step down', tag: 'Phrasal Verb', bangla: 'পদত্যাগ করা / দায়িত্ব ছেড়ে দেওয়া' },
+  { phrase: 'crack down on', tag: 'Phrasal Verb', bangla: 'কঠোর ব্যবস্থা নেওয়া / দমন করা' },
+  { phrase: 'crack down', tag: 'Phrasal Verb', bangla: 'কঠোর অভিযান বা দমন চালানো' },
+  { phrase: 'scale back', tag: 'Phrasal Verb', bangla: 'কমিয়ে আনা / সীমিত করা' },
+  { phrase: 'roll out', tag: 'Phrasal Verb', bangla: 'চালু করা / আনুষ্ঠানিকভাবে প্রকাশ করা' },
+  { phrase: 'ramp up', tag: 'Phrasal Verb', bangla: 'বাড়ানো / জোরদার করা' },
+  { phrase: 'slow down', tag: 'Phrasal Verb', bangla: 'ধীর হওয়া / গতি কমানো' },
+  { phrase: 'cut back', tag: 'Phrasal Verb', bangla: 'খরচ বা পরিমাণ কমানো' },
+  { phrase: 'point out', tag: 'Phrasal Verb', bangla: 'চিহ্নিত করা / উল্লেখ করা' },
+  { phrase: 'set up', tag: 'Phrasal Verb', bangla: 'প্রতিষ্ঠা করা / গড়ে তোলা' },
+  { phrase: 'look into', tag: 'Phrasal Verb', bangla: 'তদন্ত করা / খতিয়ে দেখা' },
+  { phrase: 'come up with', tag: 'Phrasal Verb', bangla: 'উদ্ভাবন করা / প্রস্তাব আনা' },
+  { phrase: 'end up', tag: 'Phrasal Verb', bangla: 'অবশেষে পৌঁছানো / পরিণতি হওয়া' },
+  { phrase: 'give up', tag: 'Phrasal Verb', bangla: 'ছেড়ে দেওয়া / হাল ছেড়ে দেওয়া' },
+  { phrase: 'break out', tag: 'Phrasal Verb', bangla: 'হঠাৎ ছড়িয়ে পড়া / শুরু হওয়া' },
+  { phrase: 'call for', tag: 'Phrasal Verb', bangla: 'দাবি জানানো / আহ্বান করা' },
+  { phrase: 'focus on', tag: 'Preposition', bangla: 'মনোযোগ দেওয়া / গুরুত্ব আরোপ করা' },
+  { phrase: 'result in', tag: 'Phrasal Verb', bangla: 'পরিণতি ঘটানো / ফলে সৃষ্টি হওয়া' },
+  { phrase: 'lead to', tag: 'Phrasal Verb', bangla: 'দিকে নিয়ে যাওয়া / কারণ হওয়া' },
+  { phrase: 'account for', tag: 'Phrasal Verb', bangla: 'ব্যাখ্যা দেওয়া / অংশ হওয়া' },
+  { phrase: 'rule out', tag: 'Phrasal Verb', bangla: 'নাকচ করা / সম্ভাবনা বাদ দেওয়া' },
+  { phrase: 'put forward', tag: 'Phrasal Verb', bangla: 'প্রস্তাব বা যুক্তি পেশ করা' },
   { phrase: 'in the wake of', tag: 'Idiom', bangla: 'কোনো ঘটনার পরপরই / ফলস্বরূপ' },
   { phrase: 'in defiance of', tag: 'Preposition', bangla: 'অমান্য করে / উপেক্ষা করে' },
   { phrase: 'as a result of', tag: 'Preposition', bangla: 'ফলে / কারণে' },
@@ -61,8 +85,11 @@ export const PHRASE_LEXICON: PhraseEntry[] = [
   { phrase: 'once in a blue moon', tag: 'Idiom', bangla: 'কদাচিৎ / খুব কমই' },
 ]
 
-// Sort longest first so multi-word matches take precedence
-const SORTED_LEXICON = [...PHRASE_LEXICON].sort((a, b) => b.phrase.length - a.phrase.length)
+// Sort longest word-count/char-length first so multi-word matches take precedence
+const SORTED_LEXICON = [...PHRASE_LEXICON].map(entry => ({
+  entry,
+  words: entry.phrase.toLowerCase().split(/\s+/),
+})).sort((a, b) => b.words.length - a.words.length || b.entry.phrase.length - a.entry.phrase.length)
 
 export interface TextPhraseMatch {
   start: number
@@ -70,28 +97,61 @@ export interface TextPhraseMatch {
   entry: PhraseEntry
 }
 
+interface TokenSpan {
+  lower: string
+  lemmas: string[]
+  start: number
+  end: number
+}
+
 export function findPhrasesInText(text: string): TextPhraseMatch[] {
-  const lower = text.toLowerCase()
+  const tokens: TokenSpan[] = []
+  const tokenRe = /[a-zA-Z0-9'-]+/g
+  let m: RegExpExecArray | null
+  while ((m = tokenRe.exec(text)) !== null) {
+    const lower = m[0].toLowerCase()
+    tokens.push({
+      lower,
+      lemmas: getLemmaCandidates(lower),
+      start: m.index,
+      end: m.index + m[0].length,
+    })
+  }
+
   const matches: TextPhraseMatch[] = []
 
-  for (const entry of SORTED_LEXICON) {
-    const target = entry.phrase.toLowerCase()
-    let searchFrom = 0
-    while (searchFrom < lower.length) {
-      const idx = lower.indexOf(target, searchFrom)
-      if (idx === -1) break
+  for (const { entry, words } of SORTED_LEXICON) {
+    const len = words.length
+    if (len === 0 || tokens.length < len) continue
 
-      const beforeOk = idx === 0 || !/[a-zA-Z0-9'-]/.test(lower[idx - 1])
-      const end = idx + target.length
-      const afterOk = end === lower.length || !/[a-zA-Z0-9'-]/.test(lower[end])
-
-      if (beforeOk && afterOk) {
-        const overlaps = matches.some(m => idx < m.end && end > m.start)
-        if (!overlaps) {
-          matches.push({ start: idx, end, entry })
+    for (let i = 0; i <= tokens.length - len; i++) {
+      let matched = true
+      for (let j = 0; j < len; j++) {
+        const tok = tokens[i + j]
+        if (j > 0) {
+          const between = text.slice(tokens[i + j - 1].end, tok.start)
+          if (!/^\s+$/.test(between)) {
+            matched = false
+            break
+          }
+        }
+        const targetWord = words[j]
+        const wordMatches =
+          j === 0 ? tok.lemmas.includes(targetWord) : tok.lower === targetWord
+        if (!wordMatches) {
+          matched = false
+          break
         }
       }
-      searchFrom = idx + target.length
+
+      if (matched) {
+        const start = tokens[i].start
+        const end = tokens[i + len - 1].end
+        const overlaps = matches.some(existing => start < existing.end && end > existing.start)
+        if (!overlaps) {
+          matches.push({ start, end, entry })
+        }
+      }
     }
   }
 
