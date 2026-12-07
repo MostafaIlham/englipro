@@ -31,7 +31,15 @@ export const PHRASE_LEXICON: PhraseEntry[] = [
   { phrase: 'overcome a challenge', tag: 'Collocation', bangla: 'চ্যালেঞ্জ জয় করা' },
 
   // Phrasal Verbs & Appropriate Prepositions
+  { phrase: 'take over', tag: 'Phrasal Verb', bangla: 'দায়িত্ব গ্রহণ করা / দখল করা' },
   { phrase: 'step down', tag: 'Phrasal Verb', bangla: 'পদত্যাগ করা / দায়িত্ব ছেড়ে দেওয়া' },
+  { phrase: 'give in', tag: 'Phrasal Verb', bangla: 'হার মানা / নতি স্বীকার করা' },
+  { phrase: 'hold on', tag: 'Phrasal Verb', bangla: 'অপেক্ষা করা / আঁকড়ে ধরা' },
+  { phrase: 'keep up', tag: 'Phrasal Verb', bangla: 'বজায় রাখা / তাল মিলিয়ে চলা' },
+  { phrase: 'put off', tag: 'Phrasal Verb', bangla: 'স্থগিত করা / পিছিয়ে দেওয়া' },
+  { phrase: 'set off', tag: 'Phrasal Verb', bangla: 'যাত্রা শুরু করা / সূত্রপাত করা' },
+  { phrase: 'turn down', tag: 'Phrasal Verb', bangla: 'প্রত্যাখ্যান করা / কমানো' },
+  { phrase: 'work out', tag: 'Phrasal Verb', bangla: 'সমাধান বের করা / সফল হওয়া' },
   { phrase: 'crack down on', tag: 'Phrasal Verb', bangla: 'কঠোর ব্যবস্থা নেওয়া / দমন করা' },
   { phrase: 'crack down', tag: 'Phrasal Verb', bangla: 'কঠোর অভিযান বা দমন চালানো' },
   { phrase: 'scale back', tag: 'Phrasal Verb', bangla: 'কমিয়ে আনা / সীমিত করা' },
@@ -106,7 +114,7 @@ interface TokenSpan {
 
 export function findPhrasesInText(text: string): TextPhraseMatch[] {
   const tokens: TokenSpan[] = []
-  const tokenRe = /[a-zA-Z0-9'-]+/g
+  const tokenRe = /[a-zA-Z0-9'\u2018\u2019-]+/g
   let m: RegExpExecArray | null
   while ((m = tokenRe.exec(text)) !== null) {
     const lower = m[0].toLowerCase()

@@ -152,12 +152,14 @@ export default function TappableText({
   const selectedLower = selectedWord?.toLowerCase() || ''
 
   const renderTokens = (segText: string) => {
-    const segTokens = segText.match(/([a-zA-Z0-9'-]+|[^a-zA-Z0-9'-]+)/g) || [segText]
+    const segTokens =
+      segText.match(/([a-zA-Z0-9'\u2018\u2019-]+|[^a-zA-Z0-9'\u2018\u2019-]+)/g) || [segText]
     return segTokens.map((token, index) => {
       const tokenOffset = runningOffset
       runningOffset += token.length
 
-      const isWord = /^[a-zA-Z0-9'-]+$/.test(token)
+      // Pure numbers (e.g. "20", "2003") are not dictionary words, so keep them non-tappable
+      const isWord = /^[a-zA-Z0-9'\u2018\u2019-]+$/.test(token) && /[a-zA-Z]/.test(token)
       const phraseIdx = phraseMatches.findIndex(m => tokenOffset >= m.start && tokenOffset < m.end)
       const hasPhrase = phraseIdx !== -1
 
@@ -169,7 +171,10 @@ export default function TappableText({
         )
       }
 
-      const clean = token.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
+      const clean = token
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
+        .toLowerCase()
       const underlineClass =
         selectedLower && clean === selectedLower
           ? 'bg-brand/15 rounded px-0.5'

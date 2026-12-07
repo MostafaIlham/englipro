@@ -18,8 +18,10 @@ import { useAuth } from '../context/AuthContext'
 import { useDailySummary } from '../hooks/useDailySummary'
 import { type PhraseEntry } from '../lib/phraseTagger'
 import {
+  CONTRACTION_ENTRIES,
   getLemmaCandidates,
   isValidBanglaMeaning,
+  normalizeWordToken,
   shouldSkipLookupToken,
 } from '../lib/lemmatize'
 import { getWordStability } from '../lib/fsrsScheduler'
@@ -218,7 +220,7 @@ export default function WordPopup({
   const [note, setNote] = useState('')
   const [showNoteInput, setShowNoteInput] = useState(false)
 
-  const cleanWord = word?.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase() || ''
+  const cleanWord = word ? normalizeWordToken(word) : ''
   const guessFirstEnabled =
     typeof window !== 'undefined' && localStorage.getItem('englipro_guess_first') !== 'false'
 
@@ -323,7 +325,15 @@ export default function WordPopup({
   }
 
   useEffect(() => {
-    if (!isOpen || !cleanWord) return
+    if (!isOpen) return
+    if (!cleanWord || shouldSkipLookupToken(word)) {
+      setWordData(null)
+      setSenses([])
+      setOtherSenses([])
+      setNotFound(true)
+      setLoading(false)
+      return
+    }
 
     let isMounted = true
     const localCacheKey = `englipro_dict_v1_${cleanWord}`
@@ -378,6 +388,31 @@ export default function WordPopup({
         if (isMounted) {
           setWordData(null)
           setNotFound(true)
+          setLoading(false)
+        }
+        return
+      }
+
+      const contraction = CONTRACTION_ENTRIES[cleanWord]
+      if (contraction) {
+        if (isMounted) {
+          setTappedForm(cleanWord)
+          setWordData({
+            id: `fallback-${cleanWord}`,
+            word: contraction.expanded,
+            word_root: contraction.expanded,
+            phonetic: null,
+            part_of_speech: contraction.pos,
+            difficulty: 'bcs',
+            bangla_meaning: contraction.bangla,
+            synonyms: null,
+            antonyms: null,
+            example_en: null,
+            example_bn: `English: Contraction of "${contraction.expanded}"`,
+            topic: 'general',
+            created_at: new Date().toISOString(),
+          })
+          setIsFallback(true)
           setLoading(false)
         }
         return

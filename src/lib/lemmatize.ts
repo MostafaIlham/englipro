@@ -155,6 +155,58 @@ const IRREGULAR_LEMMAS: Record<string, string> = {
   least: 'little',
 }
 
+export interface ContractionEntry {
+  expanded: string
+  bangla: string
+  pos: string
+}
+
+export const CONTRACTION_ENTRIES: Record<string, ContractionEntry> = {
+  "don't": { expanded: 'do not', bangla: 'করে না / করো না / করি না', pos: 'contraction' },
+  "doesn't": { expanded: 'does not', bangla: 'করে না', pos: 'contraction' },
+  "didn't": { expanded: 'did not', bangla: 'করেনি / করেননি', pos: 'contraction' },
+  "isn't": { expanded: 'is not', bangla: 'নয় / নেই', pos: 'contraction' },
+  "aren't": { expanded: 'are not', bangla: 'নয় / নেই', pos: 'contraction' },
+  "wasn't": { expanded: 'was not', bangla: 'ছিল না', pos: 'contraction' },
+  "weren't": { expanded: 'were not', bangla: 'ছিল না', pos: 'contraction' },
+  "won't": { expanded: 'will not', bangla: 'করবে না / হবে না', pos: 'contraction' },
+  "can't": { expanded: 'cannot', bangla: 'পারে না / অসম্ভব', pos: 'contraction' },
+  "couldn't": { expanded: 'could not', bangla: 'পারেনি / পারত না', pos: 'contraction' },
+  "wouldn't": { expanded: 'would not', bangla: 'করত না / চাইত না', pos: 'contraction' },
+  "shouldn't": { expanded: 'should not', bangla: 'উচিত নয়', pos: 'contraction' },
+  "mustn't": { expanded: 'must not', bangla: 'অবশ্যই করা উচিত নয়', pos: 'contraction' },
+  "haven't": { expanded: 'have not', bangla: 'করিনি / নেই', pos: 'contraction' },
+  "hasn't": { expanded: 'has not', bangla: 'করেনি / নেই', pos: 'contraction' },
+  "hadn't": { expanded: 'had not', bangla: 'ছিল না / করেনি', pos: 'contraction' },
+  "it's": { expanded: 'it is / it has', bangla: 'এটি হয় / এটার', pos: 'contraction' },
+  "that's": { expanded: 'that is', bangla: 'সেটা হয় / অর্থাৎ', pos: 'contraction' },
+  "there's": { expanded: 'there is', bangla: 'সেখানে আছে / রয়েছে', pos: 'contraction' },
+  "here's": { expanded: 'here is', bangla: 'এখানে রয়েছে / এই যে', pos: 'contraction' },
+  "what's": { expanded: 'what is', bangla: 'কী / কী হয়েছে', pos: 'contraction' },
+  "who's": { expanded: 'who is', bangla: 'কে / কে আছেন', pos: 'contraction' },
+  "they're": { expanded: 'they are', bangla: 'তারা হয় / তারা আছে', pos: 'contraction' },
+  "we're": { expanded: 'we are', bangla: 'আমরা হই / আমরা আছি', pos: 'contraction' },
+  "you're": { expanded: 'you are', bangla: 'তুমি / আপনারা', pos: 'contraction' },
+  "i'm": { expanded: 'I am', bangla: 'আমি হই / আমি আছি', pos: 'contraction' },
+  "i've": { expanded: 'I have', bangla: 'আমার আছে / আমি করেছি', pos: 'contraction' },
+  "we've": { expanded: 'we have', bangla: 'আমাদের আছে / আমরা করেছি', pos: 'contraction' },
+  "they've": { expanded: 'they have', bangla: 'তাদের আছে / তারা করেছে', pos: 'contraction' },
+  "i'll": { expanded: 'I will', bangla: 'আমি করব', pos: 'contraction' },
+  "we'll": { expanded: 'we will', bangla: 'আমরা করব', pos: 'contraction' },
+  "they'll": { expanded: 'they will', bangla: 'তারা করবে', pos: 'contraction' },
+  "you'll": { expanded: 'you will', bangla: 'তুমি করবে', pos: 'contraction' },
+  "he's": { expanded: 'he is / he has', bangla: 'সে হয় / তার আছে', pos: 'contraction' },
+  "she's": { expanded: 'she is / she has', bangla: 'সে হয় / তার আছে', pos: 'contraction' },
+  "let's": { expanded: 'let us', bangla: 'চলো আমরা / আসুন আমরা', pos: 'contraction' },
+}
+
+export function normalizeWordToken(rawWord: string): string {
+  return rawWord
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
+    .toLowerCase()
+}
+
 const BENGALI_CHAR_RE = /[\u0980-\u09FF]/
 const WARNING_TEXT_RE =
   /MYMEMORY WARNING|YOU USED ALL AVAILABLE|NEXT AVAILABLE IN|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR/i
@@ -193,7 +245,7 @@ export function shouldSkipLookupToken(raw: string | null | undefined): boolean {
   const trimmed = raw.trim()
   if (!trimmed) return true
   if (/^[\d.,:%$-]+$/.test(trimmed)) return true
-  const cleaned = trimmed.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
+  const cleaned = normalizeWordToken(trimmed)
   return cleaned.length < 2
 }
 
@@ -201,7 +253,7 @@ export function shouldSkipLookupToken(raw: string | null | undefined): boolean {
  * Generates ordered, deduplicated lowercase base-form candidates for a word.
  */
 export function getLemmaCandidates(rawWord: string): string[] {
-  const w = rawWord.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
+  const w = normalizeWordToken(rawWord)
   if (!w) return []
 
   const seen = new Set<string>()
