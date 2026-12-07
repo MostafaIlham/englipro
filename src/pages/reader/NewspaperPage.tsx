@@ -15,11 +15,14 @@ import {
   List,
   X,
   BookMarked,
+  Sparkles,
+  Loader2,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
 import { parseBookCallout } from '../../lib/bookCallouts'
+import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
 import type { WordOriginInput, WordOriginType } from '../../lib/wordRevisionRpc'
 import {
   getArticleNotes,
@@ -134,7 +137,7 @@ function buildQuickQuestions(title: string, paragraphs: string[]): QuickQuestion
 
 export default function NewspaperPage() {
   const { id } = useParams<{ id: string }>()
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
 
   const [article, setArticle] = useState<Article | null>(null)
   const [sentences, setSentences] = useState<ArticleSentence[]>([])
@@ -163,6 +166,8 @@ export default function NewspaperPage() {
   const [selectedPhrase, setSelectedPhrase] = useState<PhraseEntry | null>(null)
   const [isPopupOpen, setIsPopupOpen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [prewarmRunning, setPrewarmRunning] = useState(false)
+  const [prewarmStatus, setPrewarmStatus] = useState<string | null>(null)
   const [zoomedImage, setZoomedImage] = useState<{ url: string; caption: string } | null>(null)
   const [isZoomed2x, setIsZoomed2x] = useState(false)
 
@@ -846,6 +851,50 @@ export default function NewspaperPage() {
           )}
 
           <div className="flex items-center gap-2">
+            {isAdmin && article?.body_md && (
+              <button
+                type="button"
+                disabled={prewarmRunning}
+                onClick={async () => {
+                  if (!article?.body_md || prewarmRunning) return
+                  setPrewarmRunning(true)
+                  setPrewarmStatus('শব্দ যাচাই হচ্ছে...')
+                  try {
+                    const res = await prewarmArticleVocabulary(
+                      `${article.title}\n${article.body_md}`,
+                      (done, total, added) => {
+                        if (total > 0) {
+                          setPrewarmStatus(`${done}/${total} (${added} সেভ)`)
+                        }
+                      },
+                    )
+                    if (res.totalMissing === 0) {
+                      setPrewarmStatus('সব শব্দ আগে থেকেই সেভ ✓')
+                    } else {
+                      setPrewarmStatus(`নতুন ${res.addedCount}টি শব্দ সেভ ✓`)
+                    }
+                    setTimeout(() => setPrewarmStatus(null), 4000)
+                  } catch {
+                    setPrewarmStatus('প্রি-সেভ ব্যর্থ')
+                    setTimeout(() => setPrewarmStatus(null), 3000)
+                  } finally {
+                    setPrewarmRunning(false)
+                  }
+                }}
+                className={`px-3 h-10 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 press transition-colors disabled:opacity-70 ${controlBtnThemeClass}`}
+                title="এই লেখার সব অজানা শব্দ ডিকশনারিতে প্রি-সেভ করুন (Admin)"
+              >
+                {prewarmRunning ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Sparkles size={14} className={accentTextClass} />
+                )}
+                <span className="hidden sm:inline">
+                  {prewarmStatus || 'শব্দ প্রি-সেভ'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowNotesModal(true)}

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
 import type { Article } from '../../types'
 
 interface LiveNewsArticle {
@@ -334,6 +335,11 @@ export default function AdminArticlesTab({
           })),
           { onConflict: 'word' }
         )
+      }
+
+      // 4. Auto-prewarm missing vocabulary words in the background when published
+      if (isPublished && bodyMd.trim()) {
+        void prewarmArticleVocabulary(`${title.trim()}\n${bodyMd.trim()}`)
       }
 
       setSaveMsg({
