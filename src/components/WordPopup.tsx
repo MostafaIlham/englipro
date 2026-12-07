@@ -488,6 +488,47 @@ export default function WordPopup({
               }
             }
           }
+          // Enrich missing synonyms/antonyms from free Datamuse API without using AI quota
+          if (!baseRow.synonyms?.length || !baseRow.antonyms?.length) {
+            const target = baseRow.word_root || baseRow.word
+            void Promise.allSettled([
+              !baseRow.synonyms?.length
+                ? fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(target)}&max=4`, 2500)
+                : Promise.resolve(null),
+              !baseRow.antonyms?.length
+                ? fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(target)}&max=4`, 2500)
+                : Promise.resolve(null),
+            ]).then(async ([synRes, antRes]) => {
+              if (!isMounted) return
+              let fetchedSyns: string[] | null = null
+              let fetchedAnts: string[] | null = null
+              if (synRes.status === 'fulfilled' && synRes.value && synRes.value.ok) {
+                const arr = await synRes.value.json()
+                if (Array.isArray(arr)) {
+                  const list = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 4)
+                  if (list.length > 0) fetchedSyns = list
+                }
+              }
+              if (antRes.status === 'fulfilled' && antRes.value && antRes.value.ok) {
+                const arr = await antRes.value.json()
+                if (Array.isArray(arr)) {
+                  const list = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 4)
+                  if (list.length > 0) fetchedAnts = list
+                }
+              }
+              if (fetchedSyns || fetchedAnts) {
+                setWordData(prev =>
+                  prev
+                    ? {
+                        ...prev,
+                        synonyms: prev.synonyms?.length ? prev.synonyms : fetchedSyns,
+                        antonyms: prev.antonyms?.length ? prev.antonyms : fetchedAnts,
+                      }
+                    : prev,
+                )
+              }
+            })
+          }
           // Skip automatic Gemini call on DB hit to preserve free-tier quota at scale;
           // user can tap "এই বাক্যে অর্থ (AI)" on demand if needed.
           return
@@ -950,11 +991,13 @@ export default function WordPopup({
     guessFirstEnabled && !guessRevealed && !isSaved && hasValidBangla
 
   const englishDefText = wordData?.example_bn?.replace(/^English:\s*/i, '').trim() || ''
-  const relevantExample =
-    wordData?.example_en &&
-    wordData.example_en.trim() !== (contextSentence?.trim() || '')
-      ? wordData.example_en.trim()
-      : ''
+  const rawExample = wordData?.example_en?.trim() || ''
+  const trimmedCtx = contextSentence?.trim() || ''
+  const isSameAsArticleSentence =
+    Boolean(trimmedCtx) &&
+    (rawExample === trimmedCtx ||
+      (trimmedCtx.length >= 30 && rawExample.startsWith(trimmedCtx.slice(0, 30))))
+  const relevantExample = rawExample && !isSameAsArticleSentence ? rawExample : ''
 
   return (
     <>
@@ -1180,12 +1223,6 @@ export default function WordPopup({
                   </button>
                 </div>
 
-                {contextSentence && (
-                  <p className="font-serif text-xs text-ink-2 leading-relaxed bg-surface p-3 rounded-xl border border-ink/10">
-                    {renderBoldWordInSentence(contextSentence, tappedForm || wordData.word)}
-                  </p>
-                )}
-
                 <div className="space-y-2">
                   {guessOptions.map(opt => {
                     const isPicked = pickedGuess === opt
@@ -1262,27 +1299,10 @@ export default function WordPopup({
                   </div>
                 )}
 
-                {/* 3. English Definition (if available) */}
-                {!shouldBlurBangla && englishDefText && (
-                  <p className="text-sm text-ink-2 leading-relaxed mt-1.5">
-                    {englishDefText}
-                  </p>
-                )}
-
-                {/* 4. Relevant Dictionary Example (never repeats the article sentence) */}
-                {relevantExample && (
-                  <div className="mt-4 space-y-1">
-                    <span className="text-xs font-medium text-ink-3 block">উদাহরণ</span>
-                    <p className="border-l-[3px] border-brand pl-3 py-0.5 font-serif text-[15px] leading-relaxed text-ink-2">
-                      {renderBoldWordInSentence(relevantExample, wordData.word)}
-                    </p>
-                  </div>
-                )}
-
-                {/* 5. Synonyms & Antonyms (labeled chips in main view) */}
+                {/* 3. Synonyms & Antonyms (1st in card right after Bangla meaning) */}
                 {((wordData.synonyms && wordData.synonyms.length > 0) ||
                   (wordData.antonyms && wordData.antonyms.length > 0)) && (
-                  <div className="mt-3.5 space-y-2">
+                  <div className="mt-3 space-y-2">
                     {wordData.synonyms && wordData.synonyms.length > 0 && (
                       <div className="flex items-center flex-wrap gap-1.5">
                         <span className="text-xs font-semibold text-ink-3 mr-0.5">
@@ -1313,6 +1333,23 @@ export default function WordPopup({
                         ))}
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* 4. English Definition (if available) */}
+                {!shouldBlurBangla && englishDefText && (
+                  <p className="text-sm text-ink-2 leading-relaxed mt-2.5">
+                    {englishDefText}
+                  </p>
+                )}
+
+                {/* 5. Relevant Dictionary Example (never repeats the article sentence) */}
+                {relevantExample && (
+                  <div className="mt-3.5 space-y-1">
+                    <span className="text-xs font-medium text-ink-3 block">উদাহরণ</span>
+                    <p className="border-l-[3px] border-brand pl-3 py-0.5 font-serif text-[15px] leading-relaxed text-ink-2">
+                      {renderBoldWordInSentence(relevantExample, wordData.word)}
+                    </p>
                   </div>
                 )}
 
