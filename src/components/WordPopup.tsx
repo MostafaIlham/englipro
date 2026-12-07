@@ -1196,17 +1196,23 @@ export default function WordPopup({
                   )}
                 </div>
 
-                {(wordData.phonetic || (tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase())) && (
-                  <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-ink-3">
-                    {wordData.phonetic && <span>{wordData.phonetic}</span>}
-                    {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase() && (
-                      <span>
-                        {wordData.phonetic ? '· ' : ''}মূল শব্দ:{' '}
-                        <strong className="font-semibold text-ink">{wordData.word}</strong>
-                      </span>
-                    )}
-                  </div>
-                )}
+                {(() => {
+                  const isInflectedForm =
+                    Boolean(tappedForm) && tappedForm.toLowerCase() !== wordData.word.toLowerCase()
+                  const showPhonetic = Boolean(wordData.phonetic) && !isInflectedForm
+                  if (!showPhonetic && !isInflectedForm) return null
+                  return (
+                    <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-ink-3">
+                      {showPhonetic && <span>{wordData.phonetic}</span>}
+                      {isInflectedForm && (
+                        <span>
+                          মূল শব্দ:{' '}
+                          <strong className="font-semibold text-ink">{wordData.word}</strong>
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">

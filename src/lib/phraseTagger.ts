@@ -40,6 +40,8 @@ export const PHRASE_LEXICON: PhraseEntry[] = [
   { phrase: 'set off', tag: 'Phrasal Verb', bangla: 'যাত্রা শুরু করা / সূত্রপাত করা' },
   { phrase: 'turn down', tag: 'Phrasal Verb', bangla: 'প্রত্যাখ্যান করা / কমানো' },
   { phrase: 'work out', tag: 'Phrasal Verb', bangla: 'সমাধান বের করা / সফল হওয়া' },
+  { phrase: 'stick around', tag: 'Phrasal Verb', bangla: 'আশেপাশে থাকা / থেকে যাওয়া' },
+  { phrase: 'pore over', tag: 'Phrasal Verb', bangla: 'মনোযোগ দিয়ে পড়া / খতিয়ে দেখা' },
   { phrase: 'crack down on', tag: 'Phrasal Verb', bangla: 'কঠোর ব্যবস্থা নেওয়া / দমন করা' },
   { phrase: 'crack down', tag: 'Phrasal Verb', bangla: 'কঠোর অভিযান বা দমন চালানো' },
   { phrase: 'scale back', tag: 'Phrasal Verb', bangla: 'কমিয়ে আনা / সীমিত করা' },

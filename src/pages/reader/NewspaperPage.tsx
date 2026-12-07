@@ -1103,9 +1103,16 @@ export default function NewspaperPage() {
 
           {/* Headline */}
           <h1 className="font-serif font-bold text-[28px] sm:text-[38px] leading-[1.2] tracking-[-0.015em]">
-            {bookChapters.length > 1 || article.section === 'story'
-              ? article.subtitle || article.title
-              : article.title}
+            <TappableText
+              text={
+                bookChapters.length > 1 || article.section === 'story'
+                  ? article.subtitle || article.title
+                  : article.title
+              }
+              onWordTap={handleWordTap}
+              selectedWord={selectedWord}
+              savedWords={savedWords}
+            />
           </h1>
 
           {/* Subtitle (never italic on Bangla) */}

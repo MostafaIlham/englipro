@@ -201,10 +201,14 @@ export const CONTRACTION_ENTRIES: Record<string, ContractionEntry> = {
 }
 
 export function normalizeWordToken(rawWord: string): string {
-  return rawWord
+  const cleaned = rawWord
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
     .toLowerCase()
+  if (cleaned.endsWith("'s") && !CONTRACTION_ENTRIES[cleaned]) {
+    return cleaned.slice(0, -2)
+  }
+  return cleaned
 }
 
 const BENGALI_CHAR_RE = /[\u0980-\u09FF]/
