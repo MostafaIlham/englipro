@@ -1,0 +1,298 @@
+/**
+ * Lightweight client-side English lemmatizer and Bangla validation helpers.
+ * Used before external APIs so inflected forms match curated dictionary rows
+ * at zero API cost for both guests and logged-in learners.
+ */
+
+const IRREGULAR_LEMMAS: Record<string, string> = {
+  // Irregular verbs
+  am: 'be',
+  is: 'be',
+  are: 'be',
+  was: 'be',
+  were: 'be',
+  been: 'be',
+  being: 'be',
+  has: 'have',
+  had: 'have',
+  having: 'have',
+  does: 'do',
+  did: 'do',
+  done: 'do',
+  doing: 'do',
+  went: 'go',
+  gone: 'go',
+  goes: 'go',
+  came: 'come',
+  saw: 'see',
+  seen: 'see',
+  took: 'take',
+  taken: 'take',
+  made: 'make',
+  got: 'get',
+  gotten: 'get',
+  gave: 'give',
+  given: 'give',
+  found: 'find',
+  thought: 'think',
+  told: 'tell',
+  became: 'become',
+  left: 'leave',
+  felt: 'feel',
+  brought: 'bring',
+  began: 'begin',
+  begun: 'begin',
+  kept: 'keep',
+  held: 'hold',
+  wrote: 'write',
+  written: 'write',
+  stood: 'stand',
+  heard: 'hear',
+  meant: 'mean',
+  met: 'meet',
+  ran: 'run',
+  paid: 'pay',
+  sat: 'sit',
+  spoke: 'speak',
+  spoken: 'speak',
+  led: 'lead',
+  grew: 'grow',
+  grown: 'grow',
+  lost: 'lose',
+  fell: 'fall',
+  fallen: 'fall',
+  sent: 'send',
+  built: 'build',
+  understood: 'understand',
+  drew: 'draw',
+  drawn: 'draw',
+  broke: 'break',
+  broken: 'break',
+  spent: 'spend',
+  rose: 'rise',
+  risen: 'rise',
+  drove: 'drive',
+  driven: 'drive',
+  wore: 'wear',
+  worn: 'wear',
+  chose: 'choose',
+  chosen: 'choose',
+  knew: 'know',
+  known: 'know',
+  flew: 'fly',
+  flown: 'fly',
+  threw: 'throw',
+  thrown: 'throw',
+  caught: 'catch',
+  taught: 'teach',
+  bought: 'buy',
+  fought: 'fight',
+  sought: 'seek',
+  sold: 'sell',
+  won: 'win',
+  hung: 'hang',
+  struck: 'strike',
+  held_back: 'hold',
+  forgot: 'forget',
+  forgotten: 'forget',
+  forgave: 'forgive',
+  forgiven: 'forgive',
+  hid: 'hide',
+  hidden: 'hide',
+  bit: 'bite',
+  bitten: 'bite',
+  ate: 'eat',
+  eaten: 'eat',
+  drank: 'drink',
+  drunk: 'drink',
+  sang: 'sing',
+  sung: 'sing',
+  swam: 'swim',
+  swum: 'swim',
+  shook: 'shake',
+  shaken: 'shake',
+  stole: 'steal',
+  stolen: 'steal',
+  tore: 'tear',
+  torn: 'tear',
+  woke: 'wake',
+  woken: 'wake',
+  bore: 'bear',
+  borne: 'bear',
+  proved: 'prove',
+  proven: 'prove',
+  shown: 'show',
+  sown: 'sow',
+  // Irregular nouns & comparatives
+  children: 'child',
+  men: 'man',
+  women: 'woman',
+  people: 'person',
+  mice: 'mouse',
+  geese: 'goose',
+  teeth: 'tooth',
+  feet: 'foot',
+  oxen: 'ox',
+  criteria: 'criterion',
+  phenomena: 'phenomenon',
+  analyses: 'analysis',
+  crises: 'crisis',
+  theses: 'thesis',
+  hypotheses: 'hypothesis',
+  data: 'datum',
+  media: 'medium',
+  indices: 'index',
+  appendices: 'appendix',
+  better: 'good',
+  best: 'good',
+  worse: 'bad',
+  worst: 'bad',
+  further: 'far',
+  furthest: 'far',
+  more: 'much',
+  most: 'much',
+  less: 'little',
+  least: 'little',
+}
+
+const BENGALI_CHAR_RE = /[\u0980-\u09FF]/
+const WARNING_TEXT_RE =
+  /MYMEMORY WARNING|YOU USED ALL AVAILABLE|NEXT AVAILABLE IN|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR/i
+
+/**
+ * Returns true if the text contains at least one Bengali Unicode character.
+ */
+export function hasBengaliScript(text: string | null | undefined): boolean {
+  if (!text) return false
+  return BENGALI_CHAR_RE.test(text)
+}
+
+/**
+ * Validates that a translation/meaning string is genuine Bengali text and not
+ * an API quota warning, English definition, or echo of the source word.
+ */
+export function isValidBanglaMeaning(
+  text: string | null | undefined,
+  sourceWord?: string,
+): boolean {
+  if (!text) return false
+  const trimmed = text.trim()
+  if (!trimmed) return false
+  if (WARNING_TEXT_RE.test(trimmed)) return false
+  if (sourceWord && trimmed.toLowerCase() === sourceWord.trim().toLowerCase()) {
+    return false
+  }
+  return hasBengaliScript(trimmed)
+}
+
+/**
+ * Returns true when a raw token is purely numeric or too short/noisy to look up.
+ */
+export function shouldSkipLookupToken(raw: string | null | undefined): boolean {
+  if (!raw) return true
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  if (/^[\d.,:%$-]+$/.test(trimmed)) return true
+  const cleaned = trimmed.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '')
+  return cleaned.length < 2
+}
+
+/**
+ * Generates ordered, deduplicated lowercase base-form candidates for a word.
+ */
+export function getLemmaCandidates(rawWord: string): string[] {
+  const w = rawWord.replace(/^[^a-zA-Z]+|[^a-zA-Z]+$/g, '').toLowerCase()
+  if (!w) return []
+
+  const seen = new Set<string>()
+  const add = (candidate: string) => {
+    const c = candidate.trim().toLowerCase()
+    if (c.length >= 2 && !seen.has(c)) {
+      seen.add(c)
+    }
+  }
+
+  add(w)
+
+  if (IRREGULAR_LEMMAS[w]) {
+    add(IRREGULAR_LEMMAS[w])
+  }
+
+  // Plural / 3rd-person singular (-ies, -ves, -es, -s)
+  if (w.length > 4 && w.endsWith('ies')) {
+    add(`${w.slice(0, -3)}y`)
+  }
+  if (w.length > 4 && w.endsWith('ves')) {
+    add(`${w.slice(0, -3)}f`)
+    add(`${w.slice(0, -3)}fe`)
+  }
+  if (w.length > 4 && /(ches|shes|sses|xes|zes)$/.test(w)) {
+    add(w.slice(0, -2))
+  }
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is')) {
+    add(w.slice(0, -1))
+  }
+
+  // -ing forms (running -> run, making -> make, studying -> study)
+  if (w.length > 5 && w.endsWith('ing')) {
+    const stem = w.slice(0, -3)
+    if (stem.endsWith('y')) {
+      add(stem)
+    }
+    // dying -> die, lying -> lie
+    if (stem.endsWith('y') && stem.length >= 2) {
+      add(`${stem.slice(0, -1)}ie`)
+    }
+    // Doubled final consonant: running -> run, stopping -> stop
+    if (
+      stem.length >= 3 &&
+      stem[stem.length - 1] === stem[stem.length - 2] &&
+      !/[lsfz]$/.test(stem)
+    ) {
+      add(stem.slice(0, -1))
+    }
+    add(stem)
+    add(`${stem}e`)
+  }
+
+  // -ed forms (mitigated -> mitigate, studied -> study, stopped -> stop)
+  if (w.length > 4 && w.endsWith('ed')) {
+    if (w.endsWith('ied') && w.length > 4) {
+      add(`${w.slice(0, -3)}y`)
+    }
+    const stem = w.slice(0, -2)
+    if (
+      stem.length >= 3 &&
+      stem[stem.length - 1] === stem[stem.length - 2] &&
+      !/[lsfz]$/.test(stem)
+    ) {
+      add(stem.slice(0, -1))
+    }
+    add(`${stem}e`)
+    add(stem)
+  }
+
+  // -ly adverbs (quickly -> quick, happily -> happy)
+  if (w.length > 4 && w.endsWith('ly')) {
+    if (w.endsWith('ily')) {
+      add(`${w.slice(0, -3)}y`)
+    }
+    add(w.slice(0, -2))
+  }
+
+  // Comparatives / superlatives (-er, -est)
+  if (w.length > 4 && w.endsWith('er')) {
+    if (w.endsWith('ier')) add(`${w.slice(0, -3)}y`)
+    const stem = w.slice(0, -2)
+    add(`${stem}e`)
+    add(stem)
+  }
+  if (w.length > 5 && w.endsWith('est')) {
+    if (w.endsWith('iest')) add(`${w.slice(0, -4)}y`)
+    const stem = w.slice(0, -3)
+    add(`${stem}e`)
+    add(stem)
+  }
+
+  return Array.from(seen)
+}

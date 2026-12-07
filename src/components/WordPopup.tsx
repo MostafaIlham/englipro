@@ -16,7 +16,12 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useDailySummary } from '../hooks/useDailySummary'
-import { chunkEnglishSentence, type PhraseEntry } from '../lib/phraseTagger'
+import { type PhraseEntry } from '../lib/phraseTagger'
+import {
+  getLemmaCandidates,
+  isValidBanglaMeaning,
+  shouldSkipLookupToken,
+} from '../lib/lemmatize'
 import { getWordStability } from '../lib/fsrsScheduler'
 import {
   saveWordFromReading,
@@ -196,12 +201,13 @@ export default function WordPopup({
   const [guessRevealed, setGuessRevealed] = useState(false)
   const [pickedGuess, setPickedGuess] = useState<string | null>(null)
   const [savedPhraseToast, setSavedPhraseToast] = useState<string | null>(null)
-  const [showSentenceChunks, setShowSentenceChunks] = useState(false)
   const [revealBlurredBangla, setRevealBlurredBangla] = useState(false)
   const [captureMode, setCaptureMode] = useState<'word' | 'phrase'>('phrase')
   const [tappedForm, setTappedForm] = useState<string>('')
   const [otherSenses, setOtherSenses] = useState<string[]>([])
   const [contextCollocations, setContextCollocations] = useState<string[] | null>(null)
+  const [contextUpgraded, setContextUpgraded] = useState(false)
+  const [contextLoading, setContextLoading] = useState(false)
   const [dragY, setDragY] = useState(0)
   const [dragStartY, setDragStartY] = useState<number | null>(null)
 
@@ -216,41 +222,111 @@ export default function WordPopup({
   const guessFirstEnabled =
     typeof window !== 'undefined' && localStorage.getItem('englipro_guess_first') !== 'false'
 
+  const fetchContextAnalysis = async (): Promise<any | null> => {
+    if (!user || !contextSentence || !cleanWord) return null
+    const cacheKey = `ctx:${cleanWord}:${contextSentence.slice(0, 180)}`
+    try {
+      const cached = sessionStorage.getItem(cacheKey)
+      if (cached) return JSON.parse(cached)
+    } catch {
+      // ignore storage errors
+    }
+    try {
+      const invokePromise = supabase.functions.invoke('ai-import-article', {
+        body: { mode: 'context_word', word: cleanWord, sentence: contextSentence },
+      })
+      const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), 5500))
+      const res = await Promise.race([invokePromise, timeoutPromise])
+      if (!res) return null
+      const { data: ctxData, error: ctxErr } = res as any
+      const candidateBangla = ctxData?.bangla_meaning_for_this_sentence || ctxData?.bangla_meaning
+      if (!ctxErr && ctxData && isValidBanglaMeaning(candidateBangla, cleanWord)) {
+        try {
+          sessionStorage.setItem(cacheKey, JSON.stringify(ctxData))
+        } catch {
+          // ignore storage errors
+        }
+        return ctxData
+      }
+    } catch {
+      // non-blocking
+    }
+    return null
+  }
+
+  const applyContextDataToWord = (ctxData: any, baseRow?: DictionaryWord | null) => {
+    if (!ctxData) return
+    const ctxMeaning = ctxData.bangla_meaning_for_this_sentence || ctxData.bangla_meaning || null
+    if (!isValidBanglaMeaning(ctxMeaning, cleanWord)) return
+    const ctxLemma = ctxData.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
+    const ctxPos = ctxData.pos || ctxData.part_of_speech || null
+    const ctxOtherSenses: string[] = Array.isArray(ctxData.bangla_other_senses)
+      ? ctxData.bangla_other_senses.filter(
+          (s: any) => typeof s === 'string' && isValidBanglaMeaning(s, cleanWord) && s !== ctxMeaning,
+        )
+      : []
+    const existingMeaning = baseRow?.bangla_meaning || wordData?.bangla_meaning
+    if (
+      existingMeaning &&
+      isValidBanglaMeaning(existingMeaning, cleanWord) &&
+      existingMeaning !== ctxMeaning &&
+      !ctxOtherSenses.includes(existingMeaning)
+    ) {
+      ctxOtherSenses.unshift(existingMeaning)
+    }
+    const ctxSyns =
+      Array.isArray(ctxData.synonyms) && ctxData.synonyms.length > 0
+        ? ctxData.synonyms.slice(0, 4)
+        : null
+    const ctxAnts =
+      Array.isArray(ctxData.antonyms) && ctxData.antonyms.length > 0
+        ? ctxData.antonyms.slice(0, 4)
+        : null
+    const ctxCols =
+      Array.isArray(ctxData.collocations) && ctxData.collocations.length > 0
+        ? ctxData.collocations.slice(0, 3)
+        : null
+
+    setTappedForm(ctxData.form || cleanWord)
+    setOtherSenses(ctxOtherSenses)
+    setContextCollocations(ctxCols)
+    setContextUpgraded(true)
+    setWordData(prev =>
+      prev
+        ? {
+            ...prev,
+            word: ctxLemma || prev.word,
+            word_root: ctxLemma || prev.word_root || prev.word,
+            part_of_speech: ctxPos || prev.part_of_speech,
+            bangla_meaning: ctxMeaning,
+            synonyms: ctxSyns || prev.synonyms,
+            antonyms: ctxAnts || prev.antonyms,
+            example_bn: ctxData.english_definition
+              ? `English: ${ctxData.english_definition}`
+              : prev.example_bn,
+          }
+        : prev,
+    )
+  }
+
+  const handleAnalyzeContext = async () => {
+    if (!user || !contextSentence || !wordData || contextLoading) return
+    setContextLoading(true)
+    try {
+      const ctxData = await fetchContextAnalysis()
+      if (ctxData) {
+        applyContextDataToWord(ctxData, wordData)
+      }
+    } finally {
+      setContextLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (!isOpen || !cleanWord) return
 
     let isMounted = true
-
-    async function fetchContextAnalysis(): Promise<any | null> {
-      if (!user || !contextSentence) return null
-      const cacheKey = `ctx:${cleanWord}:${contextSentence.slice(0, 80)}`
-      try {
-        const cached = sessionStorage.getItem(cacheKey)
-        if (cached) return JSON.parse(cached)
-      } catch {
-        // ignore storage errors
-      }
-      try {
-        const invokePromise = supabase.functions.invoke('ai-import-article', {
-          body: { mode: 'context_word', word: cleanWord, sentence: contextSentence },
-        })
-        const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), 4000))
-        const res = await Promise.race([invokePromise, timeoutPromise])
-        if (!res) return null
-        const { data: ctxData, error: ctxErr } = res as any
-        if (!ctxErr && ctxData && (ctxData.bangla_meaning_for_this_sentence || ctxData.bangla_meaning)) {
-          try {
-            sessionStorage.setItem(cacheKey, JSON.stringify(ctxData))
-          } catch {
-            // ignore storage errors
-          }
-          return ctxData
-        }
-      } catch {
-        // non-blocking
-      }
-      return null
-    }
+    const localCacheKey = `englipro_dict_v1_${cleanWord}`
 
     async function fetchWithTimeout(url: string, ms = 4000): Promise<Response> {
       const controller = new AbortController()
@@ -259,6 +335,18 @@ export default function WordPopup({
         return await fetch(url, { signal: controller.signal })
       } finally {
         clearTimeout(timer)
+      }
+    }
+
+    const writeLocalCache = (row: DictionaryWord) => {
+      if (!isValidBanglaMeaning(row.bangla_meaning, row.word)) return
+      try {
+        localStorage.setItem(
+          localCacheKey,
+          JSON.stringify({ row, cachedAt: Date.now() }),
+        )
+      } catch {
+        // ignore quota errors
       }
     }
 
@@ -276,52 +364,122 @@ export default function WordPopup({
       setGuessRevealed(false)
       setPickedGuess(null)
       setSavedPhraseToast(null)
-      setShowSentenceChunks(false)
       setRevealBlurredBangla(false)
       setCaptureMode(matchedPhrase ? 'phrase' : 'word')
       setTappedForm(cleanWord)
       setOtherSenses([])
       setContextCollocations(null)
+      setContextUpgraded(false)
+      setContextLoading(false)
       setDragY(0)
       setDragStartY(null)
 
-      try {
-        // Start contextual analysis in the background without blocking fast DB hits
-        const ctxPromise = fetchContextAnalysis()
+      if (shouldSkipLookupToken(word)) {
+        if (isMounted) {
+          setWordData(null)
+          setNotFound(true)
+          setLoading(false)
+        }
+        return
+      }
 
-        let { data } = await supabase
+      try {
+        // 0. Check browser localStorage cache first (0 network calls on repeat taps)
+        try {
+          const rawCached = localStorage.getItem(localCacheKey)
+          if (rawCached) {
+            const parsed = JSON.parse(rawCached) as { row?: DictionaryWord; cachedAt?: number }
+            const isFresh = parsed?.cachedAt && Date.now() - parsed.cachedAt < 7 * 24 * 60 * 60 * 1000
+            if (
+              isFresh &&
+              parsed.row?.id &&
+              !parsed.row.id.startsWith('fallback-') &&
+              isValidBanglaMeaning(parsed.row.bangla_meaning, parsed.row.word)
+            ) {
+              const cachedRow = parsed.row
+              if (isMounted) {
+                setTappedForm(cleanWord)
+                setWordData({
+                  ...cachedRow,
+                  synonyms: cachedRow.synonyms ? cachedRow.synonyms.slice(0, 4) : null,
+                  antonyms: cachedRow.antonyms ? cachedRow.antonyms.slice(0, 4) : null,
+                })
+                setIsFallback(false)
+                setLoading(false)
+                if (user) {
+                  const { data: savedRow } = await supabase
+                    .from('user_words')
+                    .select('is_saved, note')
+                    .eq('user_id', user.id)
+                    .eq('word_id', cachedRow.id)
+                    .limit(1)
+                  const savedItem = Array.isArray(savedRow) ? savedRow[0] : savedRow
+                  if (savedItem?.is_saved) {
+                    setIsSaved(true)
+                    setGuessRevealed(true)
+                    if (savedItem.note) setNote(savedItem.note)
+                  }
+                }
+              }
+              return
+            }
+          }
+        } catch {
+          // ignore corrupted local cache
+        }
+
+        // 1. Exact word lookup in Supabase dictionary
+        let data: DictionaryWord | null = null
+        const { data: exactRows } = await supabase
           .from('dictionary')
           .select('*')
           .ilike('word', cleanWord)
-          .maybeSingle()
+          .limit(1)
+        data = (exactRows?.[0] as DictionaryWord | undefined) ?? null
 
+        // 2. word_root lookup using .limit(1) so multi-POS roots don't fail
         if (!data) {
-          const { data: rootData } = await supabase
+          const { data: rootRows } = await supabase
             .from('dictionary')
             .select('*')
             .ilike('word_root', cleanWord)
-            .maybeSingle()
-          data = rootData
+            .limit(1)
+          data = (rootRows?.[0] as DictionaryWord | undefined) ?? null
+        }
+
+        // 3. Client-side lemma candidates before hitting any external API (free & instant for guests too)
+        if (!data) {
+          const lemmaCandidates = getLemmaCandidates(cleanWord).filter(c => c !== cleanWord)
+          if (lemmaCandidates.length > 0) {
+            const { data: lemmaRows } = await supabase
+              .from('dictionary')
+              .select('*')
+              .in('word', lemmaCandidates)
+              .limit(1)
+            data = (lemmaRows?.[0] as DictionaryWord | undefined) ?? null
+          }
         }
 
         if (data) {
-          const baseRow = data as DictionaryWord
+          const baseRow = data
+          writeLocalCache(baseRow)
           if (isMounted) {
             setTappedForm(cleanWord)
             setWordData({
               ...baseRow,
-              synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 3) : null,
-              antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 2) : null,
+              synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 4) : null,
+              antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 4) : null,
             })
             setIsFallback(false)
 
             if (user) {
-              const { data: savedRow } = await supabase
+              const { data: savedRows } = await supabase
                 .from('user_words')
                 .select('is_saved, note')
                 .eq('user_id', user.id)
                 .eq('word_id', baseRow.id)
-                .maybeSingle()
+                .limit(1)
+              const savedRow = savedRows?.[0]
 
               if (savedRow && savedRow.is_saved) {
                 setIsSaved(true)
@@ -330,76 +488,47 @@ export default function WordPopup({
               }
             }
           }
-
-          // Smoothly upgrade meaning/synonyms/collocations if contextual AI returns
-          void ctxPromise.then(ctxData => {
-            if (!isMounted || !ctxData) return
-            const ctxMeaning = ctxData.bangla_meaning_for_this_sentence || ctxData.bangla_meaning || null
-            if (!ctxMeaning) return
-            const ctxLemma = ctxData.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
-            const ctxPos = ctxData.pos || ctxData.part_of_speech || null
-            const ctxOtherSenses: string[] = Array.isArray(ctxData.bangla_other_senses)
-              ? ctxData.bangla_other_senses.filter((s: any) => typeof s === 'string' && s.trim() && s !== ctxMeaning)
-              : []
-            if (baseRow.bangla_meaning && baseRow.bangla_meaning !== ctxMeaning && !ctxOtherSenses.includes(baseRow.bangla_meaning)) {
-              ctxOtherSenses.unshift(baseRow.bangla_meaning)
-            }
-            const ctxSyns = Array.isArray(ctxData.synonyms) && ctxData.synonyms.length > 0 ? ctxData.synonyms.slice(0, 3) : null
-            const ctxAnts = Array.isArray(ctxData.antonyms) && ctxData.antonyms.length > 0 ? ctxData.antonyms.slice(0, 2) : null
-            const ctxCols = Array.isArray(ctxData.collocations) && ctxData.collocations.length > 0 ? ctxData.collocations.slice(0, 3) : null
-
-            setTappedForm(ctxData.form || cleanWord)
-            setOtherSenses(ctxOtherSenses)
-            setContextCollocations(ctxCols)
-            setWordData(prev =>
-              prev
-                ? {
-                    ...prev,
-                    word: ctxLemma || prev.word,
-                    word_root: ctxLemma || prev.word_root || prev.word,
-                    part_of_speech: ctxPos || prev.part_of_speech,
-                    bangla_meaning: ctxMeaning,
-                    synonyms: ctxSyns || prev.synonyms,
-                    antonyms: ctxAnts || prev.antonyms,
-                    example_en: contextSentence || prev.example_en,
-                    example_bn: ctxData.english_definition ? `English: ${ctxData.english_definition}` : prev.example_bn,
-                  }
-                : prev
-            )
-          })
+          // Skip automatic Gemini call on DB hit to preserve free-tier quota at scale;
+          // user can tap "এই বাক্যে অর্থ (AI)" on demand if needed.
           return
         }
 
-        // Not in Supabase dictionary yet -> run contextual AI + external dictionary + translation + Datamuse synonyms in parallel
-        const ctxData = await ctxPromise
+        // 4. Not in Supabase dictionary yet -> run contextual AI (if logged in) + external APIs in parallel
+        const ctxData = await fetchContextAnalysis()
         const ctxLemma = ctxData?.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
 
         if (ctxLemma && ctxLemma !== cleanWord) {
-          const { data: lemmaData } = await supabase
+          const { data: lemmaRows } = await supabase
             .from('dictionary')
             .select('*')
             .ilike('word', ctxLemma)
-            .maybeSingle()
-          data = lemmaData
+            .limit(1)
+          data = (lemmaRows?.[0] as DictionaryWord | undefined) ?? null
         }
 
-        const ctxMeaning = ctxData?.bangla_meaning_for_this_sentence || ctxData?.bangla_meaning || null
+        const rawCtxMeaning = ctxData?.bangla_meaning_for_this_sentence || ctxData?.bangla_meaning || null
+        const ctxMeaning = isValidBanglaMeaning(rawCtxMeaning, cleanWord) ? rawCtxMeaning : null
         const ctxPos = ctxData?.pos || ctxData?.part_of_speech || null
         const ctxOtherSenses: string[] = Array.isArray(ctxData?.bangla_other_senses)
-          ? ctxData.bangla_other_senses.filter((s: any) => typeof s === 'string' && s.trim() && s !== ctxMeaning)
+          ? ctxData.bangla_other_senses.filter(
+              (s: any) => typeof s === 'string' && isValidBanglaMeaning(s, cleanWord) && s !== ctxMeaning,
+            )
           : []
-        const ctxSyns: string[] | null = Array.isArray(ctxData?.synonyms) && ctxData.synonyms.length > 0
-          ? ctxData.synonyms.slice(0, 3)
-          : null
-        const ctxAnts: string[] | null = Array.isArray(ctxData?.antonyms) && ctxData.antonyms.length > 0
-          ? ctxData.antonyms.slice(0, 2)
-          : null
-        const ctxCols: string[] | null = Array.isArray(ctxData?.collocations) && ctxData.collocations.length > 0
-          ? ctxData.collocations.slice(0, 3)
-          : null
+        const ctxSyns: string[] | null =
+          Array.isArray(ctxData?.synonyms) && ctxData.synonyms.length > 0
+            ? ctxData.synonyms.slice(0, 4)
+            : null
+        const ctxAnts: string[] | null =
+          Array.isArray(ctxData?.antonyms) && ctxData.antonyms.length > 0
+            ? ctxData.antonyms.slice(0, 4)
+            : null
+        const ctxCols: string[] | null =
+          Array.isArray(ctxData?.collocations) && ctxData.collocations.length > 0
+            ? ctxData.collocations.slice(0, 3)
+            : null
 
         if (data) {
-          const baseRow = data as DictionaryWord
+          const baseRow = data
           const mergedOtherSenses = [...ctxOtherSenses]
           if (ctxMeaning && baseRow.bangla_meaning && baseRow.bangla_meaning !== ctxMeaning) {
             if (!mergedOtherSenses.includes(baseRow.bangla_meaning)) {
@@ -414,33 +543,34 @@ export default function WordPopup({
                 word_root: ctxLemma || baseRow.word_root || baseRow.word,
                 part_of_speech: ctxPos || baseRow.part_of_speech,
                 bangla_meaning: ctxMeaning,
-                synonyms: ctxSyns || (baseRow.synonyms ? baseRow.synonyms.slice(0, 3) : null),
-                antonyms: ctxAnts || null,
-                example_en: contextSentence || baseRow.example_en,
+                synonyms: ctxSyns || (baseRow.synonyms ? baseRow.synonyms.slice(0, 4) : null),
+                antonyms: ctxAnts || (baseRow.antonyms ? baseRow.antonyms.slice(0, 4) : null),
                 example_bn: ctxData?.english_definition
                   ? `English: ${ctxData.english_definition}`
                   : baseRow.example_bn,
               }
             : {
                 ...baseRow,
-                synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 3) : null,
-                antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 2) : null,
+                synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 4) : null,
+                antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 4) : null,
               }
 
           if (isMounted) {
             setTappedForm(ctxData?.form || cleanWord)
             setOtherSenses(mergedOtherSenses)
             setContextCollocations(ctxCols)
+            if (ctxMeaning) setContextUpgraded(true)
             setWordData(effectiveWord)
             setIsFallback(false)
 
             if (user) {
-              const { data: savedRow } = await supabase
+              const { data: savedRows } = await supabase
                 .from('user_words')
                 .select('is_saved, note')
                 .eq('user_id', user.id)
                 .eq('word_id', baseRow.id)
-                .maybeSingle()
+                .limit(1)
+              const savedRow = savedRows?.[0]
 
               if (savedRow && savedRow.is_saved) {
                 setIsSaved(true)
@@ -452,17 +582,18 @@ export default function WordPopup({
           return
         }
 
-        // Not in Supabase dictionary yet -> fetch external dictionary + translation + Datamuse synonyms/antonyms
+        // 5. External fallback: DictionaryAPI + MyMemory + Datamuse synonyms/antonyms
         try {
-          const lookupTarget = ctxLemma || cleanWord
+          const lemmaCandidates = getLemmaCandidates(cleanWord)
+          const lookupTarget = ctxLemma || lemmaCandidates[1] || cleanWord
           const results = await Promise.allSettled([
             fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lookupTarget)}`, 4000),
             fetchWithTimeout(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lookupTarget)}&langpair=en|bn`, 4000),
             !ctxSyns
-              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(lookupTarget)}&max=3`, 2500)
+              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(lookupTarget)}&max=4`, 2500)
               : Promise.resolve(null),
             !ctxAnts
-              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(lookupTarget)}&max=2`, 2500)
+              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(lookupTarget)}&max=4`, 2500)
               : Promise.resolve(null),
           ])
           const dictRes = results[0]
@@ -474,14 +605,14 @@ export default function WordPopup({
           if (dmSynRes.status === 'fulfilled' && dmSynRes.value && dmSynRes.value.ok) {
             const arr = await dmSynRes.value.json()
             if (Array.isArray(arr)) {
-              dmSyns = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 3)
+              dmSyns = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 4)
             }
           }
           let dmAnts: string[] = []
           if (dmAntRes.status === 'fulfilled' && dmAntRes.value && dmAntRes.value.ok) {
             const arr = await dmAntRes.value.json()
             if (Array.isArray(arr)) {
-              dmAnts = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 2)
+              dmAnts = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 4)
             }
           }
 
@@ -491,11 +622,13 @@ export default function WordPopup({
             entry = Array.isArray(json) ? json[0] : null
           }
 
+          // Strict MyMemory guard: reject quota warnings, non-200 status, or non-Bengali output
           let banglaText: string | null = null
           if (transRes.status === 'fulfilled' && transRes.value.ok) {
             const tJson = await transRes.value.json()
             const translated = tJson?.responseData?.translatedText?.trim()
-            if (translated && translated.toLowerCase() !== lookupTarget) {
+            const quotaOk = tJson?.responseStatus === 200 && !tJson?.quotaFinished
+            if (quotaOk && isValidBanglaMeaning(translated, lookupTarget)) {
               banglaText = translated
             }
           }
@@ -508,7 +641,7 @@ export default function WordPopup({
               partOfSpeech: ctxPos || 'word',
               banglaMeaning: ctxMeaning,
               englishDef: ctxData?.english_definition || '',
-              example: contextSentence || null,
+              example: null,
               synonyms: ctxSyns,
               antonyms: ctxAnts,
               isContext: true,
@@ -520,17 +653,17 @@ export default function WordPopup({
             if (!def?.definition) return
             const syns = Array.from(
               new Set([...(m.synonyms || []), ...(def.synonyms || [])])
-            ).slice(0, 3) as string[]
+            ).slice(0, 4) as string[]
             const ants = Array.from(
               new Set([...(m.antonyms || []), ...(def.antonyms || [])])
-            ).slice(0, 2) as string[]
+            ).slice(0, 4) as string[]
 
             collectedSenses.push({
               label: m.partOfSpeech || 'meaning',
               partOfSpeech: m.partOfSpeech || 'word',
-              banglaMeaning: banglaText || def.definition,
+              banglaMeaning: banglaText || '',
               englishDef: def.definition,
-              example: def.example || def.definition,
+              example: def.example || null,
               synonyms: syns.length > 0 ? syns : null,
               antonyms: ants.length > 0 ? ants : null,
             })
@@ -542,13 +675,13 @@ export default function WordPopup({
               partOfSpeech: 'word',
               banglaMeaning: banglaText,
               englishDef: '',
-              example: contextSentence || null,
+              example: null,
             })
           }
 
           if (collectedSenses.length > 0) {
             const primary = collectedSenses[0]
-            const lemmaWord = ctxLemma || entry?.word || cleanWord
+            const lemmaWord = ctxLemma || entry?.word || lookupTarget
             const mergedSynonyms =
               (primary.isContext
                 ? primary.synonyms
@@ -563,6 +696,10 @@ export default function WordPopup({
                   ? primary.antonyms
                   : collectedSenses.find(s => s.antonyms && s.antonyms.length > 0)?.antonyms) ||
               (dmAnts.length > 0 ? dmAnts : null)
+            const realDictionaryExample =
+              primary.example ||
+              collectedSenses.find(s => Boolean(s.example))?.example ||
+              null
 
             const fallbackWord: DictionaryWord = {
               id: `fallback-${lemmaWord}`,
@@ -572,9 +709,9 @@ export default function WordPopup({
               part_of_speech: primary.partOfSpeech,
               difficulty: 'bcs',
               bangla_meaning: primary.banglaMeaning,
-              synonyms: mergedSynonyms ? mergedSynonyms.slice(0, 3) : null,
-              antonyms: mergedAntonyms ? mergedAntonyms.slice(0, 2) : null,
-              example_en: primary.example || null,
+              synonyms: mergedSynonyms ? mergedSynonyms.slice(0, 4) : null,
+              antonyms: mergedAntonyms ? mergedAntonyms.slice(0, 4) : null,
+              example_en: realDictionaryExample,
               example_bn: primary.englishDef ? `English: ${primary.englishDef}` : null,
               topic: 'general',
               created_at: new Date().toISOString(),
@@ -583,14 +720,15 @@ export default function WordPopup({
               setTappedForm(ctxData?.form || cleanWord)
               setOtherSenses(ctxOtherSenses)
               setContextCollocations(ctxCols)
+              if (ctxMeaning) setContextUpgraded(true)
               setSenses(collectedSenses)
               setActiveSenseIdx(0)
               setWordData(fallbackWord)
               setIsFallback(true)
             }
 
-            // Auto-cache lemma into Supabase dictionary so future lookups are instant
-            if (user) {
+            // Only cache into shared dictionary if bangla_meaning is verified Bengali text
+            if (user && isValidBanglaMeaning(fallbackWord.bangla_meaning, fallbackWord.word)) {
               void (async () => {
                 try {
                   const { data: ensuredRows, error: rpcErr } = await supabase.rpc('ensure_dictionary_word', {
@@ -604,8 +742,10 @@ export default function WordPopup({
                   })
                   const ensured = Array.isArray(ensuredRows) ? ensuredRows[0] : ensuredRows
                   if (!rpcErr && ensured?.id && isMounted) {
+                    const ensuredWord = ensured as DictionaryWord
+                    writeLocalCache(ensuredWord)
                     setWordData(prev =>
-                      prev && prev.id === fallbackWord.id ? { ...prev, id: ensured.id } : prev
+                      prev && prev.id === fallbackWord.id ? { ...prev, id: ensuredWord.id } : prev
                     )
                     setIsFallback(false)
                   }
@@ -684,6 +824,9 @@ export default function WordPopup({
       const lemmaWord = wordData.word_root || wordData.word
 
       if (isFallback || targetWordId.startsWith('fallback-')) {
+        if (!isValidBanglaMeaning(wordData.bangla_meaning, lemmaWord)) {
+          throw new Error('Missing valid Bangla meaning')
+        }
         const { data: ensuredRows, error: rpcError } = await supabase.rpc('ensure_dictionary_word', {
           p_word: lemmaWord,
           p_phonetic: wordData.phonetic,
@@ -786,11 +929,6 @@ export default function WordPopup({
     }
   }
 
-  const sentenceChunks = useMemo(
-    () => (contextSentence ? chunkEnglishSentence(contextSentence) : []),
-    [contextSentence]
-  )
-
   const wordStability = useMemo(
     () => (wordData?.id ? getWordStability(wordData.id) : 0),
     [wordData?.id]
@@ -798,15 +936,25 @@ export default function WordPopup({
 
   if (!isOpen) return null
 
+  const hasValidBangla = Boolean(
+    wordData && isValidBanglaMeaning(wordData.bangla_meaning, wordData.word),
+  )
+
   const shouldBlurBangla =
+    hasValidBangla &&
     wordStability >= 14 &&
     !revealBlurredBangla &&
     Boolean(wordData?.example_bn || (wordData?.synonyms && wordData.synonyms.length > 0))
 
   const showGuessGate =
-    guessFirstEnabled && !guessRevealed && !isSaved && wordData && /[\u0980-\u09FF]/.test(wordData.bangla_meaning)
+    guessFirstEnabled && !guessRevealed && !isSaved && hasValidBangla
 
   const englishDefText = wordData?.example_bn?.replace(/^English:\s*/i, '').trim() || ''
+  const relevantExample =
+    wordData?.example_en &&
+    wordData.example_en.trim() !== (contextSentence?.trim() || '')
+      ? wordData.example_en.trim()
+      : ''
 
   return (
     <>
@@ -936,14 +1084,17 @@ export default function WordPopup({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-ink-3">
-                  <span>{wordData.phonetic || `/${wordData.word}/`}</span>
-                  {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase() && (
-                    <span>
-                      · মূল শব্দ: <strong className="font-semibold text-ink">{wordData.word}</strong>
-                    </span>
-                  )}
-                </div>
+                {(wordData.phonetic || (tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase())) && (
+                  <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-ink-3">
+                    {wordData.phonetic && <span>{wordData.phonetic}</span>}
+                    {tappedForm && tappedForm.toLowerCase() !== wordData.word.toLowerCase() && (
+                      <span>
+                        {wordData.phonetic ? '· ' : ''}মূল শব্দ:{' '}
+                        <strong className="font-semibold text-ink">{wordData.word}</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
@@ -1067,7 +1218,7 @@ export default function WordPopup({
               </div>
             ) : (
               <>
-                {/* 2. Bangla Meaning (Visual Hero) */}
+                {/* 2. Bangla Meaning (Visual Hero) + On-demand Context AI */}
                 {shouldBlurBangla ? (
                   <div className="mt-3 p-3.5 rounded-card bg-paper border border-ink/10 space-y-2.5">
                     <p className="text-sm font-medium text-ink-2">
@@ -1082,9 +1233,33 @@ export default function WordPopup({
                     </button>
                   </div>
                 ) : (
-                  <p className="font-sans font-semibold text-xl sm:text-[22px] leading-[1.6] text-brand-900 mt-3">
-                    {wordData.bangla_meaning}
-                  </p>
+                  <div className="mt-3 flex items-start justify-between gap-2 flex-wrap">
+                    {hasValidBangla ? (
+                      <p className="font-sans font-semibold text-xl sm:text-[22px] leading-[1.6] text-brand-900">
+                        {wordData.bangla_meaning}
+                      </p>
+                    ) : (
+                      <p className="text-sm font-medium text-ink-3">
+                        বাংলা অর্থ পাওয়া যায়নি (নিচে ইংরেজি সংজ্ঞা দেখুন)
+                      </p>
+                    )}
+
+                    {user && contextSentence && !contextUpgraded && (
+                      <button
+                        type="button"
+                        onClick={() => void handleAnalyzeContext()}
+                        disabled={contextLoading}
+                        className="px-3 py-1 rounded-full bg-brand-50 hover:bg-brand/10 border border-brand/20 text-brand text-xs font-semibold inline-flex items-center gap-1.5 press disabled:opacity-60 shrink-0"
+                      >
+                        {contextLoading ? (
+                          <Loader2 size={12} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}
+                        <span>এই বাক্যে অর্থ (AI)</span>
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 {/* 3. English Definition (if available) */}
@@ -1094,58 +1269,50 @@ export default function WordPopup({
                   </p>
                 )}
 
-                {/* 4. Context Sentence (if available) */}
-                {(contextSentence || wordData.example_en) && (
-                  <div className="mt-4">
-                    {sentenceChunks.length > 1 && (
-                      <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[11px] font-medium text-ink-3">এই বাক্যে</span>
-                        <button
-                          type="button"
-                          onClick={() => setShowSentenceChunks(v => !v)}
-                          className="text-[11px] font-semibold text-brand hover:underline"
-                        >
-                          {showSentenceChunks ? 'সাধারণ বাক্য' : 'বাক্য ভেঙে দেখুন'}
-                        </button>
-                      </div>
-                    )}
-                    {showSentenceChunks && sentenceChunks.length > 1 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {sentenceChunks.map((chunk, idx) => (
-                          <span
-                            key={idx}
-                            className={`px-2.5 py-1 rounded-xl text-xs font-medium text-ink border ${
-                              idx % 2 === 0
-                                ? 'bg-paper border-ink/10'
-                                : 'bg-brand-50 border-brand/20'
-                            }`}
-                          >
-                            {chunk}
-                          </span>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="border-l-[3px] border-brand pl-3 py-0.5 font-serif text-[15px] leading-relaxed text-ink-2">
-                        {renderBoldWordInSentence(
-                          contextSentence || wordData.example_en || '',
-                          tappedForm || wordData.word
-                        )}
-                      </p>
-                    )}
+                {/* 4. Relevant Dictionary Example (never repeats the article sentence) */}
+                {relevantExample && (
+                  <div className="mt-4 space-y-1">
+                    <span className="text-xs font-medium text-ink-3 block">উদাহরণ</span>
+                    <p className="border-l-[3px] border-brand pl-3 py-0.5 font-serif text-[15px] leading-relaxed text-ink-2">
+                      {renderBoldWordInSentence(relevantExample, wordData.word)}
+                    </p>
                   </div>
                 )}
 
-                {/* 5. Synonyms (up to 4 chips) */}
-                {wordData.synonyms && wordData.synonyms.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-3">
-                    {wordData.synonyms.slice(0, 4).map(s => (
-                      <span
-                        key={s}
-                        className="bg-surface-2 text-ink-2 text-xs font-medium px-2.5 py-1 rounded-full"
-                      >
-                        {s}
-                      </span>
-                    ))}
+                {/* 5. Synonyms & Antonyms (labeled chips in main view) */}
+                {((wordData.synonyms && wordData.synonyms.length > 0) ||
+                  (wordData.antonyms && wordData.antonyms.length > 0)) && (
+                  <div className="mt-3.5 space-y-2">
+                    {wordData.synonyms && wordData.synonyms.length > 0 && (
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="text-xs font-semibold text-ink-3 mr-0.5">
+                          সমার্থক:
+                        </span>
+                        {wordData.synonyms.slice(0, 4).map(s => (
+                          <span
+                            key={s}
+                            className="bg-brand-50 text-brand-900 border border-brand/15 text-xs font-medium px-2.5 py-0.5 rounded-full"
+                          >
+                            {s}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {wordData.antonyms && wordData.antonyms.length > 0 && (
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <span className="text-xs font-semibold text-ink-3 mr-0.5">
+                          বিপরীত:
+                        </span>
+                        {wordData.antonyms.slice(0, 4).map(a => (
+                          <span
+                            key={a}
+                            className="bg-terra-soft text-terra border border-terra/20 text-xs font-medium px-2.5 py-0.5 rounded-full"
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1206,7 +1373,6 @@ export default function WordPopup({
                 {/* Collapsible "আরও অর্থ" / Collocations / Word Family / Personal Note */}
                 {(otherSenses.length > 0 ||
                   collocations.length > 0 ||
-                  (wordData.antonyms && wordData.antonyms.length > 0) ||
                   wordFamily.length > 0 ||
                   Boolean(user && isSaved)) && (
                   <div className="mt-3">
@@ -1221,21 +1387,6 @@ export default function WordPopup({
 
                     {showMoreMeanings && (
                       <div className="pt-3 border-t border-ink/10 space-y-3">
-                        {wordData.antonyms && wordData.antonyms.length > 0 && (
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-[11px] font-medium text-ink-3 mr-0.5">
-                              বিপরীত (Antonyms):
-                            </span>
-                            {wordData.antonyms.slice(0, 2).map(a => (
-                              <span
-                                key={a}
-                                className="bg-surface-2 text-ink-2 text-xs font-medium px-2.5 py-1 rounded-full"
-                              >
-                                {a}
-                              </span>
-                            ))}
-                          </div>
-                        )}
 
                         {otherSenses.length > 0 && (
                           <div className="space-y-1.5">
