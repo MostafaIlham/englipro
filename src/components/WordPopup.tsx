@@ -21,6 +21,7 @@ import {
   CONTRACTION_ENTRIES,
   getLemmaCandidates,
   isValidBanglaMeaning,
+  isValidMachineBanglaMeaning,
   normalizeWordToken,
   shouldSkipLookupToken,
 } from '../lib/lemmatize'
@@ -711,13 +712,13 @@ export default function WordPopup({
             }
           }
 
-          // Strict MyMemory guard: reject quota warnings, non-200 status, or non-Bengali output
+          // Strict MyMemory guard: reject quota warnings, non-200 status, non-Bengali, or sentence fragments
           let banglaText: string | null = null
           if (transRes.status === 'fulfilled' && transRes.value.ok) {
             const tJson = await transRes.value.json()
             const translated = tJson?.responseData?.translatedText?.trim()
             const quotaOk = tJson?.responseStatus === 200 && !tJson?.quotaFinished
-            if (quotaOk && isValidBanglaMeaning(translated, lookupTarget)) {
+            if (quotaOk && isValidMachineBanglaMeaning(translated, lookupTarget)) {
               banglaText = translated
             }
           }
@@ -734,7 +735,7 @@ export default function WordPopup({
                 const gtText = Array.isArray(gtJson?.[0])
                   ? gtJson[0].map((seg: any) => (Array.isArray(seg) ? seg[0] : '')).join('').trim()
                   : ''
-                if (isValidBanglaMeaning(gtText, lookupTarget)) {
+                if (isValidMachineBanglaMeaning(gtText, lookupTarget)) {
                   banglaText = gtText
                 }
               }

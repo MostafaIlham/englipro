@@ -242,6 +242,22 @@ export function isValidBanglaMeaning(
 }
 
 /**
+ * Stricter validation for machine-translated single-word glosses (MyMemory / GTX).
+ * Rejects garbled sentence fragments (e.g. ending with Bengali dari "।" or > 5 words).
+ */
+export function isValidMachineBanglaMeaning(
+  text: string | null | undefined,
+  sourceWord?: string,
+): boolean {
+  if (!isValidBanglaMeaning(text, sourceWord)) return false
+  const trimmed = text!.trim()
+  if (/[।.!?]$/.test(trimmed)) return false
+  const wordCount = trimmed.split(/\s+/).length
+  if (wordCount > 5 && !/[/,]/.test(trimmed)) return false
+  return true
+}
+
+/**
  * Returns true when a raw token is purely numeric or too short/noisy to look up.
  */
 export function shouldSkipLookupToken(raw: string | null | undefined): boolean {

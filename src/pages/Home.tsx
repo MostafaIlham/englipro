@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ChevronRight,
@@ -43,8 +43,8 @@ import HomeSmartCabinet, {
 import WordPopup from '../components/WordPopup'
 import { ProgressRing } from '../components/ui/ProgressRing'
 import { Skeleton } from '../components/ui/Skeleton'
-import AdminArticlesTab from './admin/AdminArticlesTab'
-import AdminBookTab from './admin/AdminBookTab'
+const AdminArticlesTab = lazy(() => import('./admin/AdminArticlesTab'))
+const AdminBookTab = lazy(() => import('./admin/AdminBookTab'))
 
 const TODAY = new Date().toLocaleDateString('en-GB', {
   day: 'numeric',
@@ -632,11 +632,13 @@ export default function Home() {
                 </button>
               </div>
 
-              {adminUploadMode === 'article' ? (
-                <AdminArticlesTab compact onPublished={loadHomeData} />
-              ) : (
-                <AdminBookTab onPublished={loadHomeData} />
-              )}
+              <Suspense fallback={<Skeleton className="h-40 w-full rounded-card" />}>
+                {adminUploadMode === 'article' ? (
+                  <AdminArticlesTab compact onPublished={loadHomeData} />
+                ) : (
+                  <AdminBookTab onPublished={loadHomeData} />
+                )}
+              </Suspense>
             </div>
           )}
         </div>
