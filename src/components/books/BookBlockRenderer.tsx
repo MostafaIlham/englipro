@@ -9,7 +9,7 @@ import type {
 } from '../../types/bookBlocks'
 
 export type ReaderFontSize = 'sm' | 'md' | 'lg'
-export type ReaderThemeMode = 'paper' | 'sepia' | 'night'
+export type ReaderThemeMode = 'paper' | 'white' | 'sepia' | 'night'
 
 export interface FigureZoomPayload {
   imageUrl: string
@@ -30,6 +30,8 @@ export interface BookBlockRendererProps {
   fontSize?: ReaderFontSize
   theme?: ReaderThemeMode
   showHidden?: boolean
+  showInsightBoxes?: boolean
+  enableDropCap?: boolean
   onFigureClick?: (figure: FigureZoomPayload) => void
 }
 
@@ -43,74 +45,102 @@ const VISUAL_THEME_VARS: Record<ReaderThemeMode, CSSProperties> = {
   paper: {
     '--ep-v-bg': '#F6F2E9',
     '--ep-v-surface': '#FFFDF8',
-    '--ep-v-soft': '#EEF7F2',
-    '--ep-v-ink': '#1B1F1C',
+    '--ep-v-soft': '#EEF8D3',
+    '--ep-v-ink': '#1F2421',
     '--ep-v-muted': '#5F695F',
     '--ep-v-brand': '#0A5C46',
     '--ep-v-accent': '#C99A2E',
     '--ep-v-danger': '#B4452F',
-    '--ep-v-border': 'rgba(27, 31, 28, 0.14)',
+    '--ep-v-border': 'rgba(31, 36, 33, 0.14)',
+  } as CSSProperties,
+  white: {
+    '--ep-v-bg': '#FFFFFF',
+    '--ep-v-surface': '#F9FAFB',
+    '--ep-v-soft': '#EEF8D3',
+    '--ep-v-ink': '#111827',
+    '--ep-v-muted': '#4B5563',
+    '--ep-v-brand': '#0A5C46',
+    '--ep-v-accent': '#B45309',
+    '--ep-v-danger': '#B91C1C',
+    '--ep-v-border': 'rgba(17, 24, 39, 0.12)',
   } as CSSProperties,
   sepia: {
-    '--ep-v-bg': '#F3E9D2',
-    '--ep-v-surface': '#FAF2E0',
-    '--ep-v-soft': '#E9DEC2',
-    '--ep-v-ink': '#2B2118',
+    '--ep-v-bg': '#EFE5D1',
+    '--ep-v-surface': '#F7EFE0',
+    '--ep-v-soft': '#EEF8D3',
+    '--ep-v-ink': '#2B241D',
     '--ep-v-muted': '#6B5742',
     '--ep-v-brand': '#0A5C46',
     '--ep-v-accent': '#9A6B16',
     '--ep-v-danger': '#A63B26',
-    '--ep-v-border': 'rgba(59, 47, 34, 0.18)',
+    '--ep-v-border': 'rgba(43, 36, 29, 0.16)',
   } as CSSProperties,
   night: {
-    '--ep-v-bg': '#141917',
+    '--ep-v-bg': '#141A17',
     '--ep-v-surface': '#1D2522',
-    '--ep-v-soft': '#1B332A',
-    '--ep-v-ink': '#E6ECE8',
-    '--ep-v-muted': '#9BA9A2',
+    '--ep-v-soft': '#162C23',
+    '--ep-v-ink': '#E5E7EB',
+    '--ep-v-muted': '#9CA3AF',
     '--ep-v-brand': '#34D399',
     '--ep-v-accent': '#FBBF24',
     '--ep-v-danger': '#F87171',
-    '--ep-v-border': 'rgba(230, 236, 232, 0.16)',
+    '--ep-v-border': 'rgba(229, 231, 235, 0.16)',
   } as CSSProperties,
 }
 
 function getThemeTokens(theme: ReaderThemeMode) {
   if (theme === 'night') {
     return {
-      body: 'text-[#E6ECE8]',
-      headingAccent: 'text-[#E6ECE8]',
+      body: 'text-[#E5E7EB]',
+      headingAccent: 'text-[#E5E7EB]',
       quoteBorder: 'border-[#34D399]',
-      boxCard: 'border-[#C6F36B]/50 bg-[#1B2A23] text-[#E6ECE8]',
+      boxCard: 'border-y border-r border-white/10 border-l-4 border-l-[#0A5C46] bg-[#132920] text-[#E5E7EB]',
+      boxBadge: 'bg-[#0A5C46]/40 text-[#C6F36B] border border-[#34D399]/30',
       boxTitle: 'text-[#C6F36B]',
       figureWrap: 'bg-[#1E2623]/60',
       refBadge: 'bg-[#C6F36B]/15 text-[#C6F36B] border border-[#C6F36B]/30',
-      tableHead: 'bg-[#1E2623] text-[#E6ECE8]',
+      tableHead: 'bg-[#1E2623] text-[#E5E7EB]',
       hiddenBadge: 'bg-terra-soft text-terra border-terra/30',
     }
   }
   if (theme === 'sepia') {
     return {
-      body: 'text-[#3B2F22]',
-      headingAccent: 'text-[#2B2118]',
-      quoteBorder: 'border-brand',
-      boxCard: 'border-[#8C6D46] bg-[#EFE4C8] text-[#2B2118]',
-      boxTitle: 'text-[#5C4324]',
+      body: 'text-[#2B241D]',
+      headingAccent: 'text-[#2B241D]',
+      quoteBorder: 'border-[#0A5C46]',
+      boxCard: 'border-y border-r border-[#2B241D]/10 border-l-4 border-l-[#0A5C46] bg-[#EEF8D3] text-[#1F2421]',
+      boxBadge: 'bg-[#0A5C46]/12 text-[#0A5C46] border border-[#0A5C46]/25',
+      boxTitle: 'text-[#0A5C46]',
       figureWrap: 'bg-[#E6D7B4]/45',
       refBadge: 'bg-[#8C6D46]/15 text-[#5C4324] border border-[#8C6D46]/25',
-      tableHead: 'bg-[#E6D7B4]/65 text-[#2B2118]',
+      tableHead: 'bg-[#E6D7B4]/65 text-[#2B241D]',
+      hiddenBadge: 'bg-terra-soft text-terra border-terra/30',
+    }
+  }
+  if (theme === 'white') {
+    return {
+      body: 'text-[#111827]',
+      headingAccent: 'text-[#111827]',
+      quoteBorder: 'border-[#0A5C46]',
+      boxCard: 'border-y border-r border-black/10 border-l-4 border-l-[#0A5C46] bg-[#EEF8D3] text-[#111827]',
+      boxBadge: 'bg-[#0A5C46]/10 text-[#0A5C46] border border-[#0A5C46]/25',
+      boxTitle: 'text-[#0A5C46]',
+      figureWrap: 'bg-gray-100',
+      refBadge: 'bg-brand-50 text-brand border border-brand/20',
+      tableHead: 'bg-gray-100 text-[#111827]',
       hiddenBadge: 'bg-terra-soft text-terra border-terra/30',
     }
   }
   return {
-    body: 'text-ink',
-    headingAccent: 'text-ink',
-    quoteBorder: 'border-brand',
-    boxCard: 'border-[#0A5C46] bg-[#EEF8D3] text-[#1A2B24]',
+    body: 'text-[#1F2421]',
+    headingAccent: 'text-[#1F2421]',
+    quoteBorder: 'border-[#0A5C46]',
+    boxCard: 'border-y border-r border-[#1F2421]/10 border-l-4 border-l-[#0A5C46] bg-[#EEF8D3] text-[#1F2421]',
+    boxBadge: 'bg-[#0A5C46]/10 text-[#0A5C46] border border-[#0A5C46]/25',
     boxTitle: 'text-[#0A5C46]',
     figureWrap: 'bg-surface-2/40',
     refBadge: 'bg-brand-50 text-brand border border-brand/20',
-    tableHead: 'bg-surface-2/70 text-ink',
+    tableHead: 'bg-surface-2/70 text-[#1F2421]',
     hiddenBadge: 'bg-terra-soft text-terra border-terra/30',
   }
 }
@@ -204,17 +234,25 @@ export default function BookBlockRenderer({
   fontSize = 'md',
   theme = 'paper',
   showHidden = false,
+  showInsightBoxes = true,
+  enableDropCap = true,
   onFigureClick,
 }: BookBlockRendererProps) {
   const highlightedWord = activeWord ?? selectedWord ?? null
   const bodySizeClass = FONT_SIZE_CLASS[fontSize]
   const t = getThemeTokens(theme)
+  const firstParagraphId = blocks.find(
+    (b) => b.type === 'paragraph' && (showHidden || !('hidden' in b && b.hidden === true)),
+  )?.id
 
   return (
     <div className="space-y-1">
       {blocks.map((block) => {
         const isHidden = 'hidden' in block && block.hidden === true
         if (!showHidden && isHidden) {
+          return null
+        }
+        if (!showInsightBoxes && block.type === 'box') {
           return null
         }
 
@@ -246,6 +284,7 @@ export default function BookBlockRenderer({
 
             case 'paragraph': {
               const formatted = applyMarksToInlineSyntax(block.text, block.marks)
+              const isFirstParagraph = enableDropCap && block.id === firstParagraphId
               return (
                 <p
                   className={`font-serif ${bodySizeClass} ${t.body} my-4 [content-visibility:auto]`}
@@ -253,6 +292,8 @@ export default function BookBlockRenderer({
                   <TappableText
                     text={formatted}
                     onWordTap={onWordTap}
+                    isFirstParagraph={isFirstParagraph}
+                    enableDropCap={isFirstParagraph}
                     selectedWord={highlightedWord}
                     savedWords={savedWords}
                   />
@@ -307,12 +348,19 @@ export default function BookBlockRenderer({
             case 'box': {
               return (
                 <aside
-                  aria-label={block.title || 'Highlighted box'}
-                  className={`my-5 rounded-[20px] border-2 px-[18px] py-4 [content-visibility:auto] ${t.boxCard}`}
+                  aria-label={block.title || 'Phrase Insight'}
+                  className={`my-6 rounded-r-[18px] rounded-l-sm px-5 py-4 [content-visibility:auto] shadow-e1 ${t.boxCard}`}
                 >
+                  <div className="mb-2 flex items-center justify-between gap-2 flex-wrap">
+                    <span
+                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold font-sans tracking-wide ${t.boxBadge}`}
+                    >
+                      সাহিত্যিক নোট · PHRASE INSIGHT
+                    </span>
+                  </div>
                   {block.title && (
                     <p
-                      className={`text-xs font-extrabold mb-1.5 font-sans tracking-tight ${t.boxTitle}`}
+                      className={`text-sm font-bold mb-1.5 font-sans tracking-tight ${t.boxTitle}`}
                     >
                       <TappableText
                         text={block.title}

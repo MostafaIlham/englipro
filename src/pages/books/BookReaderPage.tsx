@@ -7,11 +7,19 @@ import {
   List,
   X,
   Clock,
+  StickyNote,
+  Volume2,
+  LocateFixed,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { WordOriginInput } from '../../lib/wordRevisionRpc'
+import {
+  getArticleNotes,
+  upsertArticleNote,
+  type ArticleNoteItem,
+} from '../../lib/articleNotebook'
 import {
   recordStudioBookComplete,
   recordStudioBookOpen,
@@ -47,7 +55,10 @@ function loadReaderPrefs(): ReaderPrefs {
           ? parsed.fontSize
           : 'md'
       const theme: ReaderThemeMode =
-        parsed.theme === 'paper' || parsed.theme === 'sepia' || parsed.theme === 'night'
+        parsed.theme === 'paper' ||
+        parsed.theme === 'white' ||
+        parsed.theme === 'sepia' ||
+        parsed.theme === 'night'
           ? parsed.theme
           : 'paper'
       return { fontSize, theme }
@@ -56,12 +67,58 @@ function loadReaderPrefs(): ReaderPrefs {
     const legacyTheme = localStorage.getItem('englipro_reader_theme')
     return {
       fontSize: legacySize === 'sm' ? 'sm' : legacySize === 'lg' ? 'lg' : 'md',
-      theme: legacyTheme === 'sepia' ? 'sepia' : legacyTheme === 'dark' ? 'night' : 'paper',
+      theme:
+        legacyTheme === 'white'
+          ? 'white'
+          : legacyTheme === 'sepia'
+            ? 'sepia'
+            : legacyTheme === 'dark'
+              ? 'night'
+              : 'paper',
     }
   } catch {
     return { fontSize: 'md', theme: 'paper' }
   }
 }
+
+function toRomanNumeral(num: number): string {
+  const safe = Math.max(1, Math.min(3999, Math.trunc(num) || 1))
+  const table: Array<[number, string]> = [
+    [1000, 'M'],
+    [900, 'CM'],
+    [500, 'D'],
+    [400, 'CD'],
+    [100, 'C'],
+    [90, 'XC'],
+    [50, 'L'],
+    [40, 'XL'],
+    [10, 'X'],
+    [9, 'IX'],
+    [5, 'V'],
+    [4, 'IV'],
+    [1, 'I'],
+  ]
+  let rem = safe
+  let out = ''
+  for (const [val, sym] of table) {
+    while (rem >= val) {
+      out += sym
+      rem -= val
+    }
+  }
+  return out
+}
+
+const THEME_OPTIONS: Array<{
+  id: ReaderThemeMode
+  label: string
+  swatchClass: string
+}> = [
+  { id: 'paper', label: 'Classic', swatchClass: 'bg-[#F6F2E9] border-[#1F2421]/30' },
+  { id: 'white', label: 'White', swatchClass: 'bg-[#FFFFFF] border-[#111827]/30' },
+  { id: 'sepia', label: 'Warm Sand', swatchClass: 'bg-[#EFE5D1] border-[#2B241D]/30' },
+  { id: 'night', label: 'Dark', swatchClass: 'bg-[#141A17] border-white/40' },
+]
 
 type BookMetadata = Pick<
   BookRecord,
@@ -123,6 +180,17 @@ export default function BookReaderPage() {
   const [readerTheme, setReaderTheme] = useState<ReaderThemeMode>(initialPrefs.theme)
   const [showAaMenu, setShowAaMenu] = useState(false)
   const [showChapterDrawer, setShowChapterDrawer] = useState(false)
+  const [showInsightBoxes, setShowInsightBoxes] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('englipro_show_insight_boxes') !== 'false'
+    } catch {
+      return true
+    }
+  })
+  const [showMarginaliaDrawer, setShowMarginaliaDrawer] = useState(false)
+  const [marginaliaItems, setMarginaliaItems] = useState<ArticleNoteItem[]>([])
+  const [badgePulse, setBadgePulse] = useState(false)
+  const [highlightedMarginaliaWord, setHighlightedMarginaliaWord] = useState<string | null>(null)
   const [scrollProgress, setScrollProgress] = useState(0)
 
   // WordPopup + saved words state
@@ -146,6 +214,26 @@ export default function BookReaderPage() {
       // Ignore storage errors
     }
   }, [fontSize, readerTheme])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('englipro_show_insight_boxes', String(showInsightBoxes))
+    } catch {
+      // Ignore storage errors
+    }
+  }, [showInsightBoxes])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowMarginaliaDrawer(false)
+        setShowChapterDrawer(false)
+        setShowAaMenu(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Track vertical scroll progress
   useEffect(() => {
@@ -338,6 +426,53 @@ export default function BookReaderPage() {
     return activeChapter.published_blocks
   }, [activeChapter])
 
+  const marginaliaStorageKey = useMemo(
+    () =>
+      bookId && activeChapterMeta?.id
+        ? `book_${bookId}_ch_${activeChapterMeta.id}`
+        : null,
+    [bookId, activeChapterMeta?.id],
+  )
+
+  useEffect(() => {
+    if (!marginaliaStorageKey) {
+      setMarginaliaItems([])
+      return
+    }
+    setMarginaliaItems(getArticleNotes(marginaliaStorageKey))
+  }, [marginaliaStorageKey])
+
+  const triggerBadgePulse = () => {
+    setBadgePulse(true)
+    setTimeout(() => setBadgePulse(false), 700)
+  }
+
+  const playWordAudio = (wordText: string) => {
+    if ('speechSynthesis' in window && wordText) {
+      window.speechSynthesis.cancel()
+      const utterance = new SpeechSynthesisUtterance(wordText)
+      utterance.lang = 'en-US'
+      utterance.rate = 0.9
+      window.speechSynthesis.speak(utterance)
+    }
+  }
+
+  const handleScrollToMarginaliaWord = (wordText: string) => {
+    const targetLower = wordText.trim().toLowerCase()
+    setShowMarginaliaDrawer(false)
+    setHighlightedMarginaliaWord(targetLower)
+    setTimeout(() => {
+      const spans = document.querySelectorAll<HTMLElement>('[data-word]')
+      for (const el of spans) {
+        const w = el.dataset.word?.replace(/[\u2018\u2019]/g, "'").toLowerCase() || ''
+        if (w === targetLower || w.includes(targetLower)) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        }
+      }
+    }, 150)
+  }
+
   const handleWordTap = (
     word: string,
     contextSentence?: string,
@@ -346,11 +481,28 @@ export default function BookReaderPage() {
     setSelectedWord(word)
     setSelectedSentence(contextSentence || null)
     setSelectedPhrase(matchedPhrase || null)
+    setHighlightedMarginaliaWord(null)
     setIsPopupOpen(true)
+
+    if (marginaliaStorageKey) {
+      const entryText = (matchedPhrase?.phrase || word).trim()
+      const normKey = entryText.toLowerCase()
+      const updated = upsertArticleNote(marginaliaStorageKey, {
+        key: normKey,
+        text: entryText,
+        kind: matchedPhrase ? 'phrase' : 'word',
+        banglaMeaning: matchedPhrase?.bangla || undefined,
+        sentence: contextSentence || undefined,
+        isSaved: savedWords.has(normKey),
+      })
+      setMarginaliaItems(updated)
+      triggerBadgePulse()
+    }
   }
 
   const handleSelectChapter = (idx: number) => {
     setShowChapterDrawer(false)
+    setShowMarginaliaDrawer(false)
     setShowAaMenu(false)
     setScrollProgress(0)
     setSearchParams({ chapter: String(idx) })
@@ -358,31 +510,39 @@ export default function BookReaderPage() {
 
   const outerBgClass =
     readerTheme === 'night'
-      ? 'bg-[#141917] text-[#E6ECE8] [&_.bg-brand\\/15]:!bg-[#34D399]/25 [&_.bg-brand\\/15]:text-white [&_.underline]:decoration-leaf [&_.phrase-tagged]:[text-decoration-color:rgba(198,243,107,0.55)]'
+      ? 'bg-[#141A17] text-[#E5E7EB] [&_.bg-brand\\/15]:!bg-[#34D399]/25 [&_.bg-brand\\/15]:text-white [&_.underline]:decoration-leaf [&_.phrase-tagged]:[text-decoration-color:rgba(198,243,107,0.55)]'
       : readerTheme === 'sepia'
-        ? 'bg-[#F3E9D2] text-[#3B2F22]'
-        : 'bg-paper text-ink'
+        ? 'bg-[#EFE5D1] text-[#2B241D]'
+        : readerTheme === 'white'
+          ? 'bg-[#FFFFFF] text-[#111827]'
+          : 'bg-[#F6F2E9] text-[#1F2421]'
 
   const stickyHeaderThemeClass =
     readerTheme === 'night'
-      ? 'bg-[#1E2623]/90 border-[#E6ECE8]/10 text-[#E6ECE8]'
+      ? 'bg-[#141A17]/92 border-[#E5E7EB]/10 text-[#E5E7EB]'
       : readerTheme === 'sepia'
-        ? 'bg-[#F3E9D2]/90 border-[#3B2F22]/10 text-[#3B2F22]'
-        : 'bg-paper/85 border-ink/10 text-ink'
+        ? 'bg-[#EFE5D1]/92 border-[#2B241D]/12 text-[#2B241D]'
+        : readerTheme === 'white'
+          ? 'bg-[#FFFFFF]/92 border-[#111827]/10 text-[#111827]'
+          : 'bg-[#F6F2E9]/92 border-[#1F2421]/10 text-[#1F2421]'
 
   const controlBtnThemeClass =
     readerTheme === 'night'
-      ? 'bg-[#1E2623] border-[#E6ECE8]/15 text-[#E6ECE8] hover:border-[#34D399]'
+      ? 'bg-[#1E2623] border-[#E5E7EB]/15 text-[#E5E7EB] hover:border-[#34D399]'
       : readerTheme === 'sepia'
-        ? 'bg-[#EDE0C4] border-[#3B2F22]/15 text-[#3B2F22] hover:border-brand'
-        : 'bg-surface border-ink/10 text-ink hover:border-brand/40'
+        ? 'bg-[#E5D7BC] border-[#2B241D]/15 text-[#2B241D] hover:border-brand'
+        : readerTheme === 'white'
+          ? 'bg-[#F9FAFB] border-[#111827]/12 text-[#111827] hover:border-brand/40'
+          : 'bg-surface border-ink/10 text-[#1F2421] hover:border-brand/40'
 
   const subCardThemeClass =
     readerTheme === 'night'
-      ? 'bg-[#1E2623] border-[#E6ECE8]/10 text-[#E6ECE8] hover:border-[#34D399]/50'
+      ? 'bg-[#1E2623] border-[#E5E7EB]/10 text-[#E5E7EB] hover:border-[#34D399]/50'
       : readerTheme === 'sepia'
-        ? 'bg-[#EDE0C4] border-[#3B2F22]/10 text-[#3B2F22] hover:border-brand/40'
-        : 'bg-surface border-ink/10 text-ink hover:border-brand/35'
+        ? 'bg-[#E5D7BC] border-[#2B241D]/10 text-[#2B241D] hover:border-brand/40'
+        : readerTheme === 'white'
+          ? 'bg-[#F9FAFB] border-[#111827]/10 text-[#111827] hover:border-brand/35'
+          : 'bg-surface border-ink/10 text-[#1F2421] hover:border-brand/35'
 
   const accentTextClass =
     readerTheme === 'night' ? 'text-[#34D399]' : 'text-brand'
@@ -497,14 +657,54 @@ export default function BookReaderPage() {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowAaMenu((v) => !v)}
-            className={`px-3.5 h-10 rounded-full border text-xs font-semibold shrink-0 press transition-colors ${controlBtnThemeClass}`}
-            aria-label="Reading preferences"
-          >
-            Aa
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Insight Box Toggle */}
+            <button
+              type="button"
+              onClick={() => setShowInsightBoxes((v) => !v)}
+              className={`h-9 px-2.5 sm:px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-1 press transition-colors ${
+                showInsightBoxes
+                  ? readerTheme === 'night'
+                    ? 'bg-[#0A5C46]/35 border-[#34D399]/40 text-[#C6F36B]'
+                    : 'bg-[#EEF8D3] border-[#0A5C46]/30 text-[#0A5C46]'
+                  : controlBtnThemeClass
+              }`}
+              title="সাহিত্যিক নোট ও Phrase Insight বক্স চালু/বন্ধ করুন"
+            >
+              <span>{showInsightBoxes ? 'নোট: চালু' : 'নোট: বন্ধ'}</span>
+            </button>
+
+            {/* 4 Quick Theme Swatches */}
+            <div
+              className="hidden sm:inline-flex items-center gap-1 px-1.5 h-9 rounded-full border border-current/15"
+              role="group"
+              aria-label="থিম নির্বাচন"
+            >
+              {THEME_OPTIONS.map((th) => (
+                <button
+                  key={th.id}
+                  type="button"
+                  onClick={() => setReaderTheme(th.id)}
+                  title={th.label}
+                  aria-label={`${th.label} থিম`}
+                  className={`w-5 h-5 rounded-full border transition-transform press ${th.swatchClass} ${
+                    readerTheme === th.id
+                      ? 'ring-2 ring-[#0A5C46] ring-offset-1 scale-110'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                />
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAaMenu((v) => !v)}
+              className={`px-3 h-9 rounded-full border text-xs font-semibold shrink-0 press transition-colors ${controlBtnThemeClass}`}
+              aria-label="Reading preferences"
+            >
+              Aa
+            </button>
+          </div>
 
           {/* Aa Popover Menu */}
           {showAaMenu && (
@@ -549,17 +749,13 @@ export default function BookReaderPage() {
                   <p className="text-[11px] font-semibold opacity-65 uppercase tracking-wider mb-1.5">
                     থিম (Theme)
                   </p>
-                  <div className="grid grid-cols-3 gap-1.5 bg-surface-2/60 p-1 rounded-xl">
-                    {[
-                      { id: 'paper' as ReaderThemeMode, label: 'Paper' },
-                      { id: 'sepia' as ReaderThemeMode, label: 'Sepia' },
-                      { id: 'night' as ReaderThemeMode, label: 'Night' },
-                    ].map((th) => (
+                  <div className="grid grid-cols-2 gap-1.5 bg-surface-2/60 p-1 rounded-xl">
+                    {THEME_OPTIONS.map((th) => (
                       <button
                         type="button"
                         key={th.id}
                         onClick={() => setReaderTheme(th.id)}
-                        className={`py-1.5 rounded-lg text-xs font-semibold transition-all press ${
+                        className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-all press inline-flex items-center justify-center gap-1.5 ${
                           readerTheme === th.id
                             ? 'bg-brand text-white shadow-e1'
                             : readerTheme === 'night'
@@ -567,7 +763,8 @@ export default function BookReaderPage() {
                               : 'text-ink-2 hover:bg-surface'
                         }`}
                       >
-                        {th.label}
+                        <span className={`w-3 h-3 rounded-full border ${th.swatchClass}`} />
+                        <span>{th.label}</span>
                       </button>
                     ))}
                   </div>
@@ -591,8 +788,8 @@ export default function BookReaderPage() {
       {/* ── Editorial Reading Column (65ch) ──────────────────────────────── */}
       <main className="max-w-[65ch] mx-auto px-5 pt-6 pb-24 animate-fade-in">
         {/* Book & Chapter Header */}
-        <header className="space-y-2.5 pb-6 mb-6 border-b border-current/10">
-          <p className={`text-[11px] font-semibold uppercase tracking-[0.08em] ${accentTextClass}`}>
+        <header className="space-y-2.5 pb-4 mb-4">
+          <p className={`text-xs font-semibold uppercase tracking-[0.08em] ${accentTextClass}`}>
             {formatCategoryLabel(book.category)} · {book.title}
           </p>
 
@@ -613,6 +810,13 @@ export default function BookReaderPage() {
                 <span className="tabular-nums">{activeChapterMeta.word_count} শব্দ</span>
               </>
             )}
+          </div>
+
+          {/* Minimal Editorial Ornament Divider */}
+          <div className="pt-4 flex items-center justify-center gap-3 opacity-45" aria-hidden="true">
+            <span className="h-px w-16 bg-current" />
+            <span className="w-1.5 h-1.5 rotate-45 bg-current" />
+            <span className="h-px w-16 bg-current" />
           </div>
         </header>
 
@@ -651,14 +855,23 @@ export default function BookReaderPage() {
               blocks={activeBlocks}
               onWordTap={handleWordTap}
               savedWords={effectiveSavedWords}
-              activeWord={selectedWord}
+              activeWord={highlightedMarginaliaWord ?? selectedWord}
               fontSize={fontSize}
               theme={readerTheme}
+              showInsightBoxes={showInsightBoxes}
+              enableDropCap
               onFigureClick={(fig) => {
                 setZoomedFigure(fig)
                 setIsZoomed2x(false)
               }}
             />
+
+            {/* Subtle Roman Numeral Page Footer */}
+            <div className="mt-10 pt-4 flex items-center justify-center">
+              <span className="text-xs font-serif tracking-[0.22em] uppercase opacity-50">
+                PAGE {toRomanNumeral(activeChapter?.start_page || activeChapterMeta.idx)}
+              </span>
+            </div>
           </article>
         )}
 
@@ -741,10 +954,133 @@ export default function BookReaderPage() {
           setSelectedSentence(null)
           setSelectedPhrase(null)
         }}
-        onWordSaved={(w) => {
-          setSavedWords((prev) => new Set([...prev, w.toLowerCase()]))
+        onWordSaved={(w, meta) => {
+          const norm = w.toLowerCase()
+          setSavedWords((prev) => new Set([...prev, norm]))
+          if (marginaliaStorageKey) {
+            const updated = upsertArticleNote(marginaliaStorageKey, {
+              key: norm,
+              text: w,
+              kind: 'word',
+              banglaMeaning: meta?.banglaMeaning,
+              isSaved: true,
+            })
+            setMarginaliaItems(updated)
+            triggerBadgePulse()
+          }
         }}
       />
+
+      {/* ── Floating Right-Edge Bookmark Tab ────────────────────────────── */}
+      <button
+        type="button"
+        onClick={() => setShowMarginaliaDrawer(true)}
+        aria-label="শব্দ-নোট (Marginalia) খুলুন"
+        title="এই অধ্যায়ের শব্দ ও নোট"
+        className={`fixed right-0 top-1/2 -translate-y-1/2 z-30 rounded-l-2xl border border-r-0 px-2.5 py-3 shadow-e2 flex flex-col items-center gap-1.5 press transition-all ${
+          badgePulse ? 'scale-110 ring-2 ring-[#0A5C46]' : ''
+        } ${controlBtnThemeClass}`}
+      >
+        <StickyNote size={16} className={accentTextClass} />
+        <span className="text-xs font-bold tabular-nums leading-none">
+          {marginaliaItems.length}
+        </span>
+      </button>
+
+      {/* ── Slide-Over Marginalia Drawer ────────────────────────────────── */}
+      {showMarginaliaDrawer && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[2px] animate-fade-in"
+          onClick={() => setShowMarginaliaDrawer(false)}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Marginalia শব্দ তালিকা"
+            onClick={(e) => e.stopPropagation()}
+            className={`w-[78vw] sm:w-[360px] max-w-[360px] h-full shadow-e3 border-l flex flex-col ${
+              readerTheme === 'night'
+                ? 'bg-[#141A17] border-white/10 text-[#E5E7EB]'
+                : readerTheme === 'sepia'
+                  ? 'bg-[#EFE5D1] border-[#2B241D]/15 text-[#2B241D]'
+                  : readerTheme === 'white'
+                    ? 'bg-[#FFFFFF] border-[#111827]/12 text-[#111827]'
+                    : 'bg-[#F6F2E9] border-[#1F2421]/12 text-[#1F2421]'
+            }`}
+          >
+            <div className="px-4 py-3.5 border-b border-current/10 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wider opacity-65">
+                  Marginalia
+                </p>
+                <h3 className="font-serif text-base font-bold truncate">
+                  এই অধ্যায়ের শব্দ ({marginaliaItems.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMarginaliaDrawer(false)}
+                className="w-9 h-9 rounded-full hover:bg-current/10 flex items-center justify-center shrink-0 press"
+                aria-label="বন্ধ করুন"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+              {marginaliaItems.length === 0 ? (
+                <div className="py-12 text-center space-y-2 opacity-70">
+                  <StickyNote size={22} className="mx-auto" />
+                  <p className="text-xs">
+                    বইয়ের যেকোনো শব্দে ট্যাপ বা সেভ করলে এখানে তালিকা তৈরি হবে।
+                  </p>
+                </div>
+              ) : (
+                marginaliaItems.map((item) => (
+                  <div
+                    key={item.key}
+                    className={`p-3 rounded-xl border space-y-1.5 ${subCardThemeClass}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-serif font-bold text-base block truncate">
+                          {item.text}
+                        </span>
+                        {item.banglaMeaning && (
+                          <span className="text-xs font-medium opacity-85 block mt-0.5">
+                            {item.banglaMeaning}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => playWordAudio(item.text)}
+                          title="উচ্চারণ শুনুন"
+                          aria-label={`${item.text} উচ্চারণ`}
+                          className="w-8 h-8 rounded-full hover:bg-current/10 flex items-center justify-center press"
+                        >
+                          <Volume2 size={14} className={accentTextClass} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleScrollToMarginaliaWord(item.text)}
+                          title="পাঠে শব্দটি দেখুন"
+                          aria-label={`${item.text} পাঠে দেখুন`}
+                          className="px-2.5 h-8 rounded-full bg-[#0A5C46]/10 hover:bg-[#0A5C46]/20 text-[#0A5C46] dark:text-[#34D399] text-xs font-semibold inline-flex items-center gap-1 press"
+                        >
+                          <LocateFixed size={12} />
+                          <span>দেখুন</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* ── Full-screen Zoomable Figure Lightbox ────────────────────────── */}
       {zoomedFigure && (

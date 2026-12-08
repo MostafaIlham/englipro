@@ -1468,7 +1468,7 @@ export default function WordPopup({
                       ) : (
                         <>
                           <Bookmark size={17} />
-                          <span>সেভ করুন</span>
+                          <span>+ ভল্টে সেভ করুন</span>
                         </>
                       )}
                     </button>
