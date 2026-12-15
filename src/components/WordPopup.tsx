@@ -464,36 +464,37 @@ export default function WordPopup({
           // ignore corrupted local cache
         }
 
-        // 1. Exact word lookup in Supabase dictionary
+        // 1. Single-roundtrip Supabase dictionary lookup (exact word, word_root, and local lemma candidates)
+        const lemmaCandidates = getLemmaCandidates(cleanWord)
+        const safeCandidates = lemmaCandidates
+          .filter(c => /^[a-z][a-z'-]*$/.test(c))
+          .slice(0, 8)
         let data: DictionaryWord | null = null
-        const { data: exactRows } = await supabase
-          .from('dictionary')
-          .select('*')
-          .ilike('word', cleanWord)
-          .limit(1)
-        data = (exactRows?.[0] as DictionaryWord | undefined) ?? null
-
-        // 2. word_root lookup using .limit(1) so multi-POS roots don't fail
-        if (!data) {
-          const { data: rootRows } = await supabase
+        if (safeCandidates.length > 0) {
+          const { data: dictRows } = await supabase
             .from('dictionary')
             .select('*')
-            .ilike('word_root', cleanWord)
-            .limit(1)
-          data = (rootRows?.[0] as DictionaryWord | undefined) ?? null
-        }
-
-        // 3. Client-side lemma candidates before hitting any external API (free & instant for guests too)
-        if (!data) {
-          const lemmaCandidates = getLemmaCandidates(cleanWord).filter(c => c !== cleanWord)
-          if (lemmaCandidates.length > 0) {
-            const { data: lemmaRows } = await supabase
-              .from('dictionary')
-              .select('*')
-              .in('word', lemmaCandidates)
-              .limit(1)
-            data = (lemmaRows?.[0] as DictionaryWord | undefined) ?? null
+            .or(
+              `word.in.(${safeCandidates.join(',')}),word_root.in.(${safeCandidates.join(',')})`,
+            )
+            .limit(12)
+          const rows = (dictRows ?? []) as DictionaryWord[]
+          if (rows.length > 0) {
+            data =
+              rows.find(r => r.word.toLowerCase() === cleanWord) ??
+              rows.find(r => r.word_root?.toLowerCase() === cleanWord) ??
+              lemmaCandidates
+                .map(cand => rows.find(r => r.word.toLowerCase() === cand))
+                .find((r): r is DictionaryWord => Boolean(r)) ??
+              rows[0]
           }
+        } else {
+          const { data: exactRows } = await supabase
+            .from('dictionary')
+            .select('*')
+            .ilike('word', cleanWord)
+            .limit(1)
+          data = (exactRows?.[0] as DictionaryWord | undefined) ?? null
         }
 
         if (data) {
@@ -570,11 +571,34 @@ export default function WordPopup({
           return
         }
 
-        // 4. Not in Supabase dictionary yet -> run contextual AI (if logged in) + external APIs in parallel
-        const ctxData = await fetchContextAnalysis()
+        // 2. Not in Supabase dictionary yet -> run contextual AI + external APIs truly in parallel
+        let myMemoryExhausted = false
+        try {
+          myMemoryExhausted = sessionStorage.getItem('englipro_mymemory_exhausted') === '1'
+        } catch {
+          // ignore storage errors
+        }
+
+        const [ctxSettled, dictRes, transRes, dmSynRes, dmAntRes] = await Promise.allSettled([
+          fetchContextAnalysis(),
+          fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`, 4000),
+          myMemoryExhausted
+            ? fetchWithTimeout(
+                `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=bn&dt=t&q=${encodeURIComponent(cleanWord)}`,
+                3500,
+              )
+            : fetchWithTimeout(
+                `https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanWord)}&langpair=en|bn`,
+                3500,
+              ),
+          fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(cleanWord)}&max=4`, 2500),
+          fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(cleanWord)}&max=4`, 2500),
+        ])
+
+        const ctxData = ctxSettled.status === 'fulfilled' ? ctxSettled.value : null
         const ctxLemma = ctxData?.lemma ? String(ctxData.lemma).trim().toLowerCase() : ''
 
-        if (ctxLemma && ctxLemma !== cleanWord) {
+        if (ctxLemma && !safeCandidates.includes(ctxLemma)) {
           const { data: lemmaRows } = await supabase
             .from('dictionary')
             .select('*')
@@ -659,34 +683,19 @@ export default function WordPopup({
           return
         }
 
-        // 5. External fallback: DictionaryAPI + MyMemory (+ Google GTX backup) + Datamuse
+        // 3. Process external fallback results (already fetched in parallel above)
         try {
-          const lemmaCandidates = getLemmaCandidates(cleanWord)
           const lookupTarget = ctxLemma || cleanWord
-          const results = await Promise.allSettled([
-            fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lookupTarget)}`, 4000),
-            fetchWithTimeout(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(lookupTarget)}&langpair=en|bn`, 4000),
-            !ctxSyns
-              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(lookupTarget)}&max=4`, 2500)
-              : Promise.resolve(null),
-            !ctxAnts
-              ? fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(lookupTarget)}&max=4`, 2500)
-              : Promise.resolve(null),
-          ])
-          const dictRes = results[0]
-          const transRes = results[1]
-          const dmSynRes = results[2]
-          const dmAntRes = results[3]
 
           let dmSyns: string[] = []
-          if (dmSynRes.status === 'fulfilled' && dmSynRes.value && dmSynRes.value.ok) {
+          if (!ctxSyns && dmSynRes.status === 'fulfilled' && dmSynRes.value && dmSynRes.value.ok) {
             const arr = await dmSynRes.value.json()
             if (Array.isArray(arr)) {
               dmSyns = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 4)
             }
           }
           let dmAnts: string[] = []
-          if (dmAntRes.status === 'fulfilled' && dmAntRes.value && dmAntRes.value.ok) {
+          if (!ctxAnts && dmAntRes.status === 'fulfilled' && dmAntRes.value && dmAntRes.value.ok) {
             const arr = await dmAntRes.value.json()
             if (Array.isArray(arr)) {
               dmAnts = arr.map((x: any) => x?.word).filter((w: any) => typeof w === 'string').slice(0, 4)
@@ -697,7 +706,7 @@ export default function WordPopup({
           if (dictRes.status === 'fulfilled' && dictRes.value.ok) {
             const json = await dictRes.value.json()
             entry = Array.isArray(json) ? json[0] : null
-          } else if (!ctxLemma && lemmaCandidates[1]) {
+          } else if (lemmaCandidates[1]) {
             try {
               const fallbackDictRes = await fetchWithTimeout(
                 `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(lemmaCandidates[1])}`,
@@ -712,19 +721,34 @@ export default function WordPopup({
             }
           }
 
-          // Strict MyMemory guard: reject quota warnings, non-200 status, non-Bengali, or sentence fragments
+          // Strict translation parsing + MyMemory quota circuit-breaker
           let banglaText: string | null = null
           if (transRes.status === 'fulfilled' && transRes.value.ok) {
             const tJson = await transRes.value.json()
-            const translated = tJson?.responseData?.translatedText?.trim()
-            const quotaOk = tJson?.responseStatus === 200 && !tJson?.quotaFinished
-            if (quotaOk && isValidMachineBanglaMeaning(translated, lookupTarget)) {
-              banglaText = translated
+            if (myMemoryExhausted) {
+              const gtText = Array.isArray(tJson?.[0])
+                ? tJson[0].map((seg: any) => (Array.isArray(seg) ? seg[0] : '')).join('').trim()
+                : ''
+              if (isValidMachineBanglaMeaning(gtText, lookupTarget)) {
+                banglaText = gtText
+              }
+            } else {
+              const translated = tJson?.responseData?.translatedText?.trim()
+              const quotaOk = tJson?.responseStatus === 200 && !tJson?.quotaFinished
+              if (!quotaOk || /MYMEMORY WARNING/i.test(translated || '')) {
+                try {
+                  sessionStorage.setItem('englipro_mymemory_exhausted', '1')
+                } catch {
+                  // ignore storage errors
+                }
+              } else if (isValidMachineBanglaMeaning(translated, lookupTarget)) {
+                banglaText = translated
+              }
             }
           }
 
           // Free backup translator if MyMemory failed or hit daily IP quota
-          if (!banglaText && !ctxMeaning) {
+          if (!banglaText && !ctxMeaning && !myMemoryExhausted) {
             try {
               const gtRes = await fetchWithTimeout(
                 `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=bn&dt=t&q=${encodeURIComponent(lookupTarget)}`,
