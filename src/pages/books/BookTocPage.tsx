@@ -287,7 +287,12 @@ export default function BookTocPage({ mode }: BookTocPageProps) {
               to={bookData.resumeChapterHref}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-leaf text-brand-900 text-xs font-bold shadow-e1 hover:brightness-95 press transition-all"
             >
-              <span>সর্বশেষ পড়া চালিয়ে যান</span>
+              <span>
+                {bookData.chapters.length > 0 &&
+                bookData.readCount >= bookData.chapters.length
+                  ? 'পুনরায় পড়ুন'
+                  : 'সর্বশেষ পড়া চালিয়ে যান'}
+              </span>
               <ArrowRight size={14} />
             </Link>
           )}
@@ -334,7 +339,7 @@ export default function BookTocPage({ mode }: BookTocPageProps) {
             {/* ── LEFT PAGE: Cover, Title, Author & Emerald Progress ─── */}
             <section
               aria-label="বইয়ের পরিচিতি"
-              className="lg:col-span-5 p-6 sm:p-10 flex flex-col items-center justify-center text-center border-b border-[#1B1F1C]/10 lg:border-b-0 bg-[#FAF6EC] lg:[background:linear-gradient(90deg,#FAF6EC_0%,#FBF7EF_86%,#EFE6D5_96%,#DFD3BC_100%)]"
+              className="lg:col-span-5 p-6 sm:p-10 flex flex-col items-center justify-start lg:sticky lg:top-6 lg:self-start text-center border-b border-[#1B1F1C]/10 lg:border-b-0 bg-[#FAF6EC] lg:[background:linear-gradient(90deg,#FAF6EC_0%,#FBF7EF_86%,#EFE6D5_96%,#DFD3BC_100%)]"
             >
               {/* Book Cover with Left Spine Crease Highlight */}
               <div className="relative w-40 sm:w-44 aspect-[2/3] rounded-xl overflow-hidden shadow-[0_14px_30px_-8px_rgba(20,12,4,0.35)] border border-[#1B1F1C]/10 bg-[#F2E9D6]">
@@ -459,7 +464,8 @@ export default function BookTocPage({ mode }: BookTocPageProps) {
                         </div>
 
                         <p className="text-xs sm:text-[13px] text-[#5F695F] mt-1 line-clamp-2 flex items-center gap-1.5 flex-wrap">
-                          {ch.subtitle ? (
+                          {ch.subtitle &&
+                          ch.subtitle.trim().toLowerCase() !== ch.title.trim().toLowerCase() ? (
                             <span>{ch.subtitle}</span>
                           ) : (
                             <span className="inline-flex items-center gap-1 tabular-nums">

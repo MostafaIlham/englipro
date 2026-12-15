@@ -24,7 +24,10 @@ import {
   compressImageToWebP,
   uploadBookCoverToStorage,
 } from '../../lib/bookImageHelper'
-import { readStudioBookProgress } from '../../lib/bookProgressStorage'
+import {
+  readStoryBookProgress,
+  readStudioBookProgress,
+} from '../../lib/bookProgressStorage'
 import type { Article } from '../../types'
 import type { BookRecord } from '../../types/bookBlocks'
 import Logo from '../../components/Logo'
@@ -653,8 +656,10 @@ export default function ReadingPortal() {
 
     const storyItems: UnifiedShelfBook[] = displayItems
       .filter(({ article, isBook }) => isBook || (article.section || '').toLowerCase() === 'story')
-      .map(({ article: art, chapterCount, resumeIndex }) => {
+      .map(({ article: art, chapterCount }) => {
         const bookTitle = art.source || art.title
+        const storyProg = readStoryBookProgress(bookTitle)
+        const readCount = Math.min(chapterCount, storyProg.readChapterIds.length)
         return {
           key: `art-${art.id}`,
           kind: 'story',
@@ -666,9 +671,10 @@ export default function ReadingPortal() {
           author: art.author,
           coverUrl: art.cover_image,
           badgeText: `${toBnDigits(chapterCount)} অধ্যায়`,
-          progressSub: resumeIndex
-            ? `${toBnDigits(resumeIndex)}/${toBnDigits(chapterCount)} পড়া`
-            : 'পড়া শুরু করুন',
+          progressSub:
+            readCount > 0 && chapterCount > 0
+              ? `${toBnDigits(readCount)}/${toBnDigits(chapterCount)} পড়া`
+              : 'পড়া শুরু করুন',
           sourceKey: art.source || undefined,
           section: art.section || 'story',
         }
@@ -1065,10 +1071,10 @@ export default function ReadingPortal() {
                   </div>
 
                   <div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-end px-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-start px-1">
                       {visibleVocabBooks.map((vBook) => (
                         <div key={vBook.id} className="group flex flex-col items-center">
-                          <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1">
+                          <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1 whitespace-nowrap">
                             {vBook.badgeText}
                           </span>
 
@@ -1106,7 +1112,7 @@ export default function ReadingPortal() {
 
                             <Link
                               to={vBook.href}
-                              className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-brand-50 text-brand text-xs font-bold hover:bg-brand-100 transition-colors"
+                              className="inline-flex items-center justify-center px-3 py-1 rounded-full bg-brand-50 text-brand text-xs font-bold hover:bg-brand-100 transition-colors whitespace-nowrap"
                             >
                               {vBook.ctaLabel}
                             </Link>
@@ -1142,7 +1148,7 @@ export default function ReadingPortal() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-semibold text-amber-200/90 block">
-                      আসল PDF কভার লাইব্রেরি
+                      সাহিত্য ও পাঠ্যবই লাইব্রেরি
                     </span>
                     <h2 className="font-bold text-xl text-paper">আমার বইয়ের তাক</h2>
                   </div>
@@ -1160,12 +1166,12 @@ export default function ReadingPortal() {
                 <div className="space-y-8">
                   {shelfRows.map((row, rowIdx) => (
                     <div key={`shelf-row-${rowIdx}`}>
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-end px-1">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-5 sm:gap-6 items-start px-1">
                         {row.map((book) => {
                           const isUploading = updatingCoverKey === book.key
                           return (
                             <div key={book.key} className="group flex flex-col items-center">
-                              <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1">
+                              <span className="mb-2 px-2.5 py-0.5 rounded-full bg-gold text-ink text-xs font-bold shadow-e1 whitespace-nowrap">
                                 {book.badgeText}
                               </span>
 

@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react'
-import { Routes, Route, useSearchParams } from 'react-router-dom'
+import { lazy, Suspense, useEffect } from 'react'
+import { Routes, Route, useLocation, useSearchParams } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { DailySummaryProvider } from './context/DailySummaryContext'
 import Layout from './components/Layout'
@@ -29,6 +29,14 @@ function RouteLoader() {
   )
 }
 
+function ScrollToTop() {
+  const { pathname, search } = useLocation()
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+  }, [pathname, search])
+  return null
+}
+
 function BookEntryRoute() {
   const [searchParams] = useSearchParams()
   const hasChapter = Boolean(searchParams.get('chapter')?.trim())
@@ -39,6 +47,7 @@ export default function App() {
   return (
     <AuthProvider>
       <DailySummaryProvider>
+        <ScrollToTop />
         <Suspense fallback={<RouteLoader />}>
           <Routes>
             <Route element={<Layout />}>

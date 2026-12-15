@@ -27,6 +27,10 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
+import {
+  readStoryBookProgress,
+  readStudioBookProgress,
+} from '../lib/bookProgressStorage'
 import type { Article, DictionaryWord } from '../types'
 import { useDailySummary } from '../hooks/useDailySummary'
 import { recordStreakIfEligible } from '../lib/streak'
@@ -278,15 +282,19 @@ export default function Home() {
 
       const studioBooks: CabinetBookItem[] = (
         (booksRes.data ?? []) as PublishedBookRow[]
-      ).map((b) => ({
-        id: b.id,
-        title: b.title,
-        author: b.author,
-        cover_url: b.cover_url,
-        chapterCount: chapterCounts[b.id] ?? 0,
-        readChaptersCount: 0,
-        href: `/book/${b.id}`,
-      }))
+      ).map((b) => {
+        const chapCount = chapterCounts[b.id] ?? 0
+        const prog = readStudioBookProgress(b.id)
+        return {
+          id: b.id,
+          title: b.title,
+          author: b.author,
+          cover_url: b.cover_url,
+          chapterCount: chapCount,
+          readChaptersCount: Math.min(chapCount, prog.completedIdxs.length),
+          href: `/book/${b.id}`,
+        }
+      })
 
       const storyGroups = new Map<string, StoryArticleBookRow[]>()
       for (const art of (storyArtsRes.data ?? []) as StoryArticleBookRow[]) {
@@ -306,34 +314,12 @@ export default function Home() {
         const firstCover =
           group.find((item) => Boolean(item.cover_image))?.cover_image ?? null
 
-        let resumeChapterId: string | null = null
-        let readChaptersCount = 0
-        try {
-          const rawResume = localStorage.getItem(
-            `englipro_book_resume_${encodeURIComponent(bookTitle)}`,
-          )
-          if (rawResume) {
-            const parsed = JSON.parse(rawResume) as Partial<{
-              chapterId: string
-              chapterIndex: number
-            }>
-            if (typeof parsed.chapterId === 'string' && parsed.chapterId.trim()) {
-              resumeChapterId = parsed.chapterId
-            }
-            if (
-              typeof parsed.chapterIndex === 'number' &&
-              Number.isFinite(parsed.chapterIndex) &&
-              parsed.chapterIndex > 0
-            ) {
-              readChaptersCount = Math.min(
-                group.length,
-                Math.trunc(parsed.chapterIndex),
-              )
-            }
-          }
-        } catch {
-          // Ignore malformed or restricted storage
-        }
+        const storyProg = readStoryBookProgress(bookTitle)
+        const resumeChapterId = storyProg.chapterId
+        const readChaptersCount = Math.min(
+          group.length,
+          storyProg.readChapterIds.length,
+        )
 
         storyBooks.push({
           id: first.id,

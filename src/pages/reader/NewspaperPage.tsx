@@ -456,7 +456,8 @@ export default function NewspaperPage() {
       .split(/\n\s*\n/)
       .filter(p => p.trim().length > 0)
 
-    // Strip redundant leading chapter number or duplicate title/subtitle heading
+    // Strip redundant leading chapter number (Arabic or Roman) or duplicate title/subtitle heading
+    const chSubtitleNorm = (article.subtitle || '').trim().toLowerCase()
     const chTitleNorm = (article.subtitle || article.title || '')
       .replace(/^\d+[:.\s-]*/, '')
       .trim()
@@ -465,8 +466,9 @@ export default function NewspaperPage() {
     while (list.length > 1) {
       const firstClean = list[0].replace(/^##\s+/, '').trim()
       const firstLower = firstClean.toLowerCase()
-      const isOnlyNum = /^(?:chapter\s+)?\d{1,3}$/i.test(firstClean)
+      const isOnlyNum = /^(?:chapter\s+)?(?:\d{1,3}|[ivxlcdm]+)\.?$/i.test(firstClean)
       const isDupTitle =
+        (chSubtitleNorm.length > 0 && firstLower === chSubtitleNorm) ||
         (chTitleNorm.length > 3 &&
           (firstLower === chTitleNorm ||
             Boolean(article.subtitle && article.subtitle.toLowerCase().includes(firstLower)))) ||
@@ -479,6 +481,11 @@ export default function NewspaperPage() {
     }
     return list
   }, [article?.body_md, article?.subtitle, article?.title])
+
+  const hasInsightBoxes = useMemo(
+    () => paragraphs.some((p) => Boolean(parseBookCallout(p))),
+    [paragraphs],
+  )
 
   const banglaParagraphs = useMemo(
     () =>
@@ -946,7 +953,7 @@ export default function NewspaperPage() {
   }
 
   const savedInArticleCount = Math.max(recycledWords.length, sessionSavedCount)
-  const enableDropCap = bookChapters.length <= 1 || currentChapterIdx === 0
+  const enableDropCap = isBookStory || bookChapters.length <= 1 || currentChapterIdx === 0
   const formattedDate = new Date(article.published_at).toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'short',
@@ -1024,20 +1031,22 @@ export default function NewspaperPage() {
 
             {isBookStory && (
               <>
-                <button
-                  type="button"
-                  onClick={() => setShowInsightBoxes((v) => !v)}
-                  className={`px-2.5 sm:px-3 h-10 rounded-full border text-xs font-semibold inline-flex items-center gap-1 press transition-colors ${
-                    showInsightBoxes
-                      ? readerTheme === 'night'
-                        ? 'bg-[#0A5C46]/35 border-[#34D399]/40 text-[#C6F36B]'
-                        : 'bg-[#EEF8D3] border-[#0A5C46]/30 text-[#0A5C46]'
-                      : controlBtnThemeClass
-                  }`}
-                  title="সাহিত্যিক নোট ও Phrase Insight বক্স চালু/বন্ধ করুন"
-                >
-                  <span>{showInsightBoxes ? 'নোট: চালু' : 'নোট: বন্ধ'}</span>
-                </button>
+                {hasInsightBoxes && (
+                  <button
+                    type="button"
+                    onClick={() => setShowInsightBoxes((v) => !v)}
+                    className={`px-2.5 sm:px-3 h-10 rounded-full border text-xs font-semibold inline-flex items-center gap-1 press transition-colors ${
+                      showInsightBoxes
+                        ? readerTheme === 'night'
+                          ? 'bg-[#0A5C46]/35 border-[#34D399]/40 text-[#C6F36B]'
+                          : 'bg-[#EEF8D3] border-[#0A5C46]/30 text-[#0A5C46]'
+                        : controlBtnThemeClass
+                    }`}
+                    title="সাহিত্যিক নোট ও Phrase Insight বক্স চালু/বন্ধ করুন"
+                  >
+                    <span>{showInsightBoxes ? 'নোট: চালু' : 'নোট: বন্ধ'}</span>
+                  </button>
+                )}
 
                 <div
                   className="hidden sm:inline-flex items-center gap-1 px-1.5 h-10 rounded-full border border-current/15"
@@ -1241,18 +1250,53 @@ export default function NewspaperPage() {
         </div>
       </header>
 
-      {/* ── Editorial Reading Column (65ch) ──────────────────────────────── */}
-      <main className="max-w-[65ch] mx-auto px-5 pt-6 pb-24 animate-fade-in">
+      {/* ── Editorial Reading Column / Book Leaf Page ────────────────────── */}
+      <div
+        className={
+          isBookStory
+            ? 'max-w-[780px] mx-auto px-0 sm:px-6 pt-2 sm:pt-7 pb-24 animate-fade-in'
+            : 'max-w-[65ch] mx-auto px-5 pt-6 pb-24 animate-fade-in'
+        }
+      >
+        <main
+          className={
+            isBookStory
+              ? `relative px-5 sm:px-14 py-6 sm:py-11 sm:rounded-[22px] sm:border sm:shadow-[0_18px_48px_-18px_rgba(27,31,28,0.16)] ${
+                  readerTheme === 'night'
+                    ? 'sm:bg-[#19201D] sm:border-[#E5E7EB]/10'
+                    : readerTheme === 'sepia'
+                      ? 'sm:bg-[#F5ECD9] sm:border-[#2B241D]/12'
+                      : readerTheme === 'white'
+                        ? 'sm:bg-[#FFFFFF] sm:border-[#111827]/10'
+                        : 'sm:bg-[#FBF8F1] sm:border-[#1F2421]/10'
+                }`
+              : ''
+          }
+        >
+          {isBookStory && (
+            <div
+              aria-hidden="true"
+              className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-4 bg-gradient-to-r from-black/[0.04] via-black/[0.015] to-transparent rounded-l-[22px]"
+            />
+          )}
         {/* Editorial Article Header */}
-        <header className="space-y-3 mb-7">
-          {bookChapters.length > 1 && (
-            <div>
+        <header className={`space-y-3 mb-7 ${isBookStory ? 'text-center' : ''}`}>
+          <div
+            className={`flex flex-wrap items-center gap-2 ${
+              isBookStory ? 'justify-between' : 'justify-start'
+            }`}
+          >
+            <p className={`text-[11px] font-semibold uppercase tracking-[0.08em] ${accentTextClass}`}>
+              {article.source || article.section || 'EDITORIAL'}
+            </p>
+
+            {bookChapters.length > 1 && (
               <button
                 type="button"
                 onClick={() => setShowChapterSheet(true)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold shadow-e1 press transition-colors ${controlBtnThemeClass}`}
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-semibold shadow-e1 press transition-colors ${controlBtnThemeClass}`}
               >
-                <List size={14} className={accentTextClass} />
+                <List size={13} className={accentTextClass} />
                 <span>অধ্যায় তালিকা</span>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[11px] tabular-nums ${
@@ -1264,13 +1308,8 @@ export default function NewspaperPage() {
                   {currentChapterIdx >= 0 ? `${currentChapterIdx + 1}/${bookChapters.length}` : bookChapters.length}
                 </span>
               </button>
-            </div>
-          )}
-
-          {/* Eyebrow */}
-          <p className={`text-[11px] font-semibold uppercase tracking-[0.08em] ${accentTextClass}`}>
-            {article.source || article.section || 'EDITORIAL'}
-          </p>
+            )}
+          </div>
 
           {/* Headline */}
           <h1 className="font-serif font-bold text-[28px] sm:text-[38px] leading-[1.2] tracking-[-0.015em]">
@@ -1297,10 +1336,16 @@ export default function NewspaperPage() {
             </p>
           )}
 
-          {/* Byline & Date */}
-          <p className="text-xs sm:text-sm opacity-70">
-            {article.author || article.source || 'EngliPro Editorial'} · {formattedDate}
-          </p>
+          {/* Byline & Date (Newspaper mode, or real author only in Book mode) */}
+          {isBookStory ? (
+            article.author && !/englipro/i.test(article.author) ? (
+              <p className="text-xs sm:text-sm opacity-70">{article.author}</p>
+            ) : null
+          ) : (
+            <p className="text-xs sm:text-sm opacity-70">
+              {article.author || article.source || 'EngliPro Editorial'} · {formattedDate}
+            </p>
+          )}
 
           {/* Minimal Editorial Ornament Divider (Book mode only) */}
           {isBookStory && (
@@ -1515,7 +1560,8 @@ export default function NewspaperPage() {
             </Link>
           </div>
         </div>
-      </main>
+        </main>
+      </div>
 
       {/* ── Small Bottom-Right Speaker FAB (auto-hides on scroll down) ──── */}
       <div

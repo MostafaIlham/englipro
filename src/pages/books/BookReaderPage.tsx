@@ -793,7 +793,7 @@ export default function BookReaderPage() {
             {formatCategoryLabel(book.category)} · {book.title}
           </p>
 
-          <h1 className="font-serif font-bold text-[28px] sm:text-[36px] leading-[1.2] tracking-[-0.015em]">
+          <h1 className="font-serif font-bold text-[30px] sm:text-[40px] leading-[1.18] tracking-[-0.015em]">
             {activeChapterMeta.title}
           </h1>
 
