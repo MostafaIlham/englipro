@@ -79,7 +79,7 @@ Return strictly valid JSON matching this schema:
   "collocations": ["..."]
 }`
       const controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 7000)
+      const timeout = setTimeout(() => controller.abort(), 5000)
       let gRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${geminiKey}`,
         {

@@ -211,6 +211,7 @@ export default function WordPopup({
   const [contextCollocations, setContextCollocations] = useState<string[] | null>(null)
   const [contextUpgraded, setContextUpgraded] = useState(false)
   const [contextLoading, setContextLoading] = useState(false)
+  const [contextError, setContextError] = useState<string | null>(null)
   const [dragY, setDragY] = useState(0)
   const [dragStartY, setDragStartY] = useState<number | null>(null)
 
@@ -225,7 +226,7 @@ export default function WordPopup({
   const guessFirstEnabled =
     typeof window !== 'undefined' && localStorage.getItem('englipro_guess_first') !== 'false'
 
-  const fetchContextAnalysis = async (): Promise<any | null> => {
+  const fetchContextAnalysis = async (timeoutMs = 5500): Promise<any | null> => {
     if (!user || !contextSentence || !cleanWord) return null
     const cacheKey = `ctx:${cleanWord}:${contextSentence.slice(0, 180)}`
     try {
@@ -238,7 +239,7 @@ export default function WordPopup({
       const invokePromise = supabase.functions.invoke('ai-import-article', {
         body: { mode: 'context_word', word: cleanWord, sentence: contextSentence },
       })
-      const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), 5500))
+      const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), timeoutMs))
       const res = await Promise.race([invokePromise, timeoutPromise])
       if (!res) return null
       const { data: ctxData, error: ctxErr } = res as any
@@ -314,11 +315,14 @@ export default function WordPopup({
 
   const handleAnalyzeContext = async () => {
     if (!user || !contextSentence || !wordData || contextLoading) return
+    setContextError(null)
     setContextLoading(true)
     try {
-      const ctxData = await fetchContextAnalysis()
+      const ctxData = await fetchContextAnalysis(10000)
       if (ctxData) {
         applyContextDataToWord(ctxData, wordData)
+      } else {
+        setContextError('AI এই মুহূর্তে সাড়া দেয়নি—আবার চেষ্টা করুন।')
       }
     } finally {
       setContextLoading(false)
@@ -337,6 +341,7 @@ export default function WordPopup({
     }
 
     let isMounted = true
+    setContextError(null)
     const localCacheKey = `englipro_dict_v1_${cleanWord}`
 
     async function fetchWithTimeout(url: string, ms = 4000): Promise<Response> {
@@ -783,9 +788,13 @@ export default function WordPopup({
             })
           }
 
+          const seenPos = new Set<string>()
           ;(entry?.meanings || []).forEach((m: any) => {
             const def = m?.definitions?.[0]
             if (!def?.definition) return
+            const posKey = String(m.partOfSpeech || 'word').trim().toLowerCase()
+            if (seenPos.has(posKey)) return
+            seenPos.add(posKey)
             const syns = Array.from(
               new Set([...(m.synonyms || []), ...(def.synonyms || [])])
             ).slice(0, 4) as string[]
@@ -1397,6 +1406,12 @@ export default function WordPopup({
                       </button>
                     )}
                   </div>
+                )}
+
+                {contextError && (
+                  <p className="mt-1.5 text-xs font-medium text-amber-700">
+                    {contextError}
+                  </p>
                 )}
 
                 {/* 3. Synonyms & Antonyms (1st in card right after Bangla meaning) */}
