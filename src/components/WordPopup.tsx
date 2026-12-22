@@ -16,10 +16,11 @@ import {
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { useDailySummary } from '../hooks/useDailySummary'
-import { type PhraseEntry } from '../lib/phraseTagger'
+import { type PhraseEntry, detectDynamicPhrasalVerb } from '../lib/phraseTagger'
 import {
   CONTRACTION_ENTRIES,
   getLemmaCandidates,
+  isLikelyEnglishTransliteration,
   isValidBanglaMeaning,
   isValidMachineBanglaMeaning,
   normalizeWordToken,
@@ -103,11 +104,13 @@ function extractMyMemoryBangla(
     typeof payload.responseData?.translatedText === 'string'
       ? payload.responseData.translatedText.trim()
       : ''
-  if (
+  const topValid =
     payload.responseStatus === 200 &&
     !/MYMEMORY WARNING/i.test(translated) &&
     isValidMachineBanglaMeaning(translated, lookupTarget)
-  ) {
+  const topTranslit = topValid && isLikelyEnglishTransliteration(translated, lookupTarget)
+
+  if (topValid && !topTranslit) {
     return translated
   }
   if (Array.isArray(payload.matches)) {
@@ -120,13 +123,14 @@ function extractMyMemoryBangla(
         seg === normalizedQuery &&
         score >= 0.75 &&
         !/MYMEMORY WARNING/i.test(trans) &&
-        isValidMachineBanglaMeaning(trans, lookupTarget)
+        isValidMachineBanglaMeaning(trans, lookupTarget) &&
+        !isLikelyEnglishTransliteration(trans, lookupTarget)
       ) {
         return trans
       }
     }
   }
-  return null
+  return topValid ? translated : null
 }
 
 const DISTRACTOR_MEANINGS = [
@@ -275,8 +279,11 @@ export default function WordPopup({
   const [contextUpgraded, setContextUpgraded] = useState(false)
   const [contextLoading, setContextLoading] = useState(false)
   const [contextError, setContextError] = useState<string | null>(null)
+  const [dynamicPhrase, setDynamicPhrase] = useState<PhraseEntry | null>(null)
   const [dragY, setDragY] = useState(0)
   const [dragStartY, setDragStartY] = useState<number | null>(null)
+
+  const effectivePhrase = matchedPhrase || dynamicPhrase
 
   // Save state
   const [isSaved, setIsSaved] = useState(false)
@@ -444,6 +451,7 @@ export default function WordPopup({
       setPickedGuess(null)
       setSavedPhraseToast(null)
       setRevealBlurredBangla(false)
+      setDynamicPhrase(null)
       setCaptureMode(matchedPhrase ? 'phrase' : 'word')
       setTappedForm(cleanWord)
       setOtherSenses([])
@@ -460,6 +468,37 @@ export default function WordPopup({
           setLoading(false)
         }
         return
+      }
+
+      // Non-blocking dynamic phrasal verb lookup if PHRASE_LEXICON did not tag it
+      const dynPhraseText = !matchedPhrase
+        ? detectDynamicPhrasalVerb(cleanWord, contextSentence)
+        : null
+      if (dynPhraseText) {
+        void (async () => {
+          try {
+            const phraseRes = await fetchWithTimeout(
+              `https://api.mymemory.translated.net/get?q=${encodeURIComponent(dynPhraseText)}&langpair=en|bn&de=${encodeURIComponent(MYMEMORY_CONTACT_EMAIL)}`,
+              3500,
+            )
+            if (!phraseRes.ok || !isMounted) return
+            const phraseJson = (await phraseRes.json()) as MyMemoryResponsePayload
+            const phraseBangla = extractMyMemoryBangla(phraseJson, dynPhraseText, dynPhraseText)
+            if (
+              phraseBangla &&
+              !isLikelyEnglishTransliteration(phraseBangla, dynPhraseText) &&
+              isMounted
+            ) {
+              setDynamicPhrase({
+                phrase: dynPhraseText,
+                tag: 'Phrasal Verb',
+                bangla: phraseBangla,
+              })
+            }
+          } catch {
+            // Non-blocking phrasal enrichment
+          }
+        })()
       }
 
       const contraction = CONTRACTION_ENTRIES[cleanWord]
@@ -778,17 +817,25 @@ export default function WordPopup({
           }
 
           // Strict translation parsing across MyMemory top result, exact-segment matches,
-          // serverless /api/translate fallback, and lemma candidates
+          // transliteration upgrade, serverless /api/translate fallback, and lemma candidates
           let banglaText: string | null = null
+          let translitFallback: string | null = null
           let serverPayload: ServerlessTranslatePayload | null = null
 
           if (transRes.status === 'fulfilled' && transRes.value.ok) {
             const tJson = (await transRes.value.json()) as MyMemoryResponsePayload
-            banglaText = extractMyMemoryBangla(tJson, cleanWord, lookupTarget)
+            const extracted = extractMyMemoryBangla(tJson, cleanWord, lookupTarget)
+            if (extracted) {
+              if (isLikelyEnglishTransliteration(extracted, lookupTarget)) {
+                translitFallback = extracted
+              } else {
+                banglaText = extracted
+              }
+            }
           }
 
           if (!banglaText && !ctxMeaning) {
-            // Secondary 1: Serverless fallback (uses server IP, MyMemory + optional Gemini Flash Lite + CDN cache)
+            // Secondary 1: Serverless fallback (uses server IP, MyMemory + optional Gemini Flash + CDN cache)
             try {
               const apiParams = new URLSearchParams({
                 word: lookupTarget,
@@ -802,13 +849,18 @@ export default function WordPopup({
                   typeof payload?.bangla_meaning === 'string' &&
                   isValidMachineBanglaMeaning(payload.bangla_meaning, lookupTarget)
                 ) {
-                  banglaText = payload.bangla_meaning.trim()
-                  serverPayload = payload
-                  if (dmSyns.length === 0 && Array.isArray(payload.synonyms)) {
-                    dmSyns = payload.synonyms.filter(s => typeof s === 'string').slice(0, 4)
-                  }
-                  if (dmAnts.length === 0 && Array.isArray(payload.antonyms)) {
-                    dmAnts = payload.antonyms.filter(s => typeof s === 'string').slice(0, 4)
+                  const candidateText = payload.bangla_meaning.trim()
+                  if (isLikelyEnglishTransliteration(candidateText, lookupTarget)) {
+                    if (!translitFallback) translitFallback = candidateText
+                  } else {
+                    banglaText = candidateText
+                    serverPayload = payload
+                    if (dmSyns.length === 0 && Array.isArray(payload.synonyms)) {
+                      dmSyns = payload.synonyms.filter(s => typeof s === 'string').slice(0, 4)
+                    }
+                    if (dmAnts.length === 0 && Array.isArray(payload.antonyms)) {
+                      dmAnts = payload.antonyms.filter(s => typeof s === 'string').slice(0, 4)
+                    }
                   }
                 }
               }
@@ -836,14 +888,21 @@ export default function WordPopup({
                   const altJson = (await altRes.json()) as MyMemoryResponsePayload
                   const altBangla = extractMyMemoryBangla(altJson, altWord, lookupTarget)
                   if (altBangla) {
-                    banglaText = altBangla
-                    break
+                    if (!isLikelyEnglishTransliteration(altBangla, lookupTarget)) {
+                      banglaText = altBangla
+                      break
+                    }
+                    if (!translitFallback) translitFallback = altBangla
                   }
                 }
               } catch {
                 // ignore secondary lemma fetch error
               }
             }
+          }
+
+          if (!banglaText && translitFallback) {
+            banglaText = translitFallback
           }
 
           const collectedSenses: WordSense[] = []
@@ -1110,8 +1169,10 @@ export default function WordPopup({
       const { data: ensuredRows, error: rpcError } = await supabase.rpc('ensure_dictionary_word', {
         p_word: phrase,
         p_phonetic: null,
-        p_part_of_speech: 'phrase',
-        p_bangla_meaning: `${wordData?.bangla_meaning || ''} (Collocation)`.trim(),
+        p_part_of_speech: effectivePhrase?.tag === 'Phrasal Verb' ? 'phrasal verb' : 'phrase',
+        p_bangla_meaning:
+          effectivePhrase?.bangla ||
+          `${wordData?.bangla_meaning || ''} (Collocation)`.trim(),
         p_synonyms: null,
         p_antonyms: null,
         p_example_en: contextSentence || null,
@@ -1346,23 +1407,23 @@ export default function WordPopup({
             </div>
 
             {/* Tagged Phrase Banner ("Word Only" vs "Save Phrase") */}
-            {matchedPhrase && (
+            {effectivePhrase && (
               <div className="mt-3 p-3.5 rounded-card bg-brand-50 border border-brand/20 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-brand">
-                      {matchedPhrase.tag}
+                      {effectivePhrase.tag}
                     </span>
                     <p className="font-serif text-base font-semibold text-ink">
-                      {matchedPhrase.phrase}
+                      {effectivePhrase.phrase}
                     </p>
                     <p className="text-xs font-semibold text-brand mt-0.5">
-                      {matchedPhrase.bangla}
+                      {effectivePhrase.bangla}
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => handleSavePhrase(matchedPhrase.phrase)}
+                    onClick={() => handleSavePhrase(effectivePhrase.phrase)}
                     className="px-3.5 py-2 rounded-full bg-brand text-white text-xs font-semibold shrink-0 press"
                   >
                     Save Phrase

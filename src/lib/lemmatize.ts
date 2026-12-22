@@ -257,6 +257,83 @@ export function isValidMachineBanglaMeaning(
   return true
 }
 
+const BN_CONSONANT_MAP: Record<string, string> = {
+  'ক': 'k', 'খ': 'k',
+  'গ': 'g', 'ঘ': 'g',
+  'ঙ': 'n', 'ং': 'n',
+  'চ': 'c', 'ছ': 'c',
+  'জ': 'j', 'ঝ': 'j', 'য': 'j', 'য়': 'y', '\u09DF': 'y',
+  'ট': 't', 'ঠ': 't', 'ত': 't', 'থ': 't', 'ৎ': 't',
+  'ড': 'd', 'ঢ': 'd', 'দ': 'd', 'ধ': 'd', 'ড়': 'r', '\u09DC': 'r', 'ঢ়': 'r', '\u09DD': 'r',
+  'ণ': 'n', 'ন': 'n',
+  'প': 'p', 'ফ': 'p',
+  'ব': 'b', 'ভ': 'b',
+  'ম': 'm',
+  'র': 'r',
+  'ল': 'l',
+  'শ': 's', 'ষ': 's', 'স': 's',
+  'হ': 'h',
+}
+
+function normalizeBanglaSkeleton(text: string): string {
+  let out = ''
+  for (const ch of text.normalize('NFC')) {
+    const mapped = BN_CONSONANT_MAP[ch]
+    if (mapped && out[out.length - 1] !== mapped) {
+      out += mapped
+    }
+  }
+  return out
+}
+
+function normalizeEnglishSkeleton(word: string): string {
+  const cleaned = word
+    .trim()
+    .toLowerCase()
+    .replace(/ph/g, 'p')
+    .replace(/ch/g, 'c')
+    .replace(/sh/g, 's')
+    .replace(/th/g, 't')
+    .replace(/qu/g, 'k')
+    .replace(/ck/g, 'k')
+    .replace(/x/g, 'ks')
+    .replace(/c(?=[eiy])/g, 's')
+    .replace(/[cq]/g, 'k')
+    .replace(/[fv]/g, m => (m === 'f' ? 'p' : 'b'))
+    .replace(/w/g, 'b')
+    .replace(/z/g, 's')
+    .replace(/[aeiouy'-]/g, '')
+
+  let out = ''
+  for (const ch of cleaned) {
+    if (/[a-z]/.test(ch) && out[out.length - 1] !== ch) {
+      out += ch
+    }
+  }
+  return out
+}
+
+/**
+ * Detects when a machine Bangla translation is likely just a phonetic
+ * transliteration of the English word (e.g. "clamps" -> "ক্ল্যাম্প").
+ */
+export function isLikelyEnglishTransliteration(
+  banglaText: string | null | undefined,
+  englishWord: string | null | undefined,
+): boolean {
+  if (!banglaText || !englishWord) return false
+  const firstSegment = banglaText.split(/[,;/()]/)[0]?.trim() || ''
+  if (!firstSegment || /\s/.test(firstSegment)) return false
+
+  const bnSkel = normalizeBanglaSkeleton(firstSegment)
+  const enBase = englishWord.trim().toLowerCase().replace(/s$/, '')
+  const enSkel = normalizeEnglishSkeleton(enBase)
+  const enFullSkel = normalizeEnglishSkeleton(englishWord)
+
+  if (bnSkel.length < 3 || enSkel.length < 3) return false
+  return bnSkel === enSkel || bnSkel === enFullSkel
+}
+
 /**
  * Returns true when a raw token is purely numeric or too short/noisy to look up.
  */

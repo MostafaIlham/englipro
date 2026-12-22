@@ -56,12 +56,78 @@ function isValidBanglaOutput(meaning: unknown, sourceWord: string): meaning is s
   return true
 }
 
+const BN_CONSONANT_MAP: Record<string, string> = {
+  'ক': 'k', 'খ': 'k',
+  'গ': 'g', 'ঘ': 'g',
+  'ঙ': 'n', 'ং': 'n',
+  'চ': 'c', 'ছ': 'c',
+  'জ': 'j', 'ঝ': 'j', 'য': 'j', 'য়': 'y', '\u09DF': 'y',
+  'ট': 't', 'ঠ': 't', 'ত': 't', 'থ': 't', 'ৎ': 't',
+  'ড': 'd', 'ঢ': 'd', 'দ': 'd', 'ধ': 'd', 'ড়': 'r', '\u09DC': 'r', 'ঢ়': 'r', '\u09DD': 'r',
+  'ণ': 'n', 'ন': 'n',
+  'প': 'p', 'ফ': 'p',
+  'ব': 'b', 'ভ': 'b',
+  'ম': 'm',
+  'র': 'r',
+  'ল': 'l',
+  'শ': 's', 'ষ': 's', 'স': 's',
+  'হ': 'h',
+}
+
+function normalizeBanglaSkeleton(text: string): string {
+  let out = ''
+  for (const ch of text.normalize('NFC')) {
+    const mapped = BN_CONSONANT_MAP[ch]
+    if (mapped && out[out.length - 1] !== mapped) out += mapped
+  }
+  return out
+}
+
+function normalizeEnglishSkeleton(word: string): string {
+  const cleaned = word
+    .trim()
+    .toLowerCase()
+    .replace(/ph/g, 'p')
+    .replace(/ch/g, 'c')
+    .replace(/sh/g, 's')
+    .replace(/th/g, 't')
+    .replace(/qu/g, 'k')
+    .replace(/ck/g, 'k')
+    .replace(/x/g, 'ks')
+    .replace(/c(?=[eiy])/g, 's')
+    .replace(/[cq]/g, 'k')
+    .replace(/[fv]/g, m => (m === 'f' ? 'p' : 'b'))
+    .replace(/w/g, 'b')
+    .replace(/z/g, 's')
+    .replace(/[aeiouy'-]/g, '')
+
+  let out = ''
+  for (const ch of cleaned) {
+    if (/[a-z]/.test(ch) && out[out.length - 1] !== ch) out += ch
+  }
+  return out
+}
+
+function isLikelyEnglishTransliteration(banglaText: string, englishWord: string): boolean {
+  const firstSegment = banglaText.split(/[,;/()]/)[0]?.trim() || ''
+  if (!firstSegment || /\s/.test(firstSegment)) return false
+  const bnSkel = normalizeBanglaSkeleton(firstSegment)
+  const enBase = englishWord.trim().toLowerCase().replace(/s$/, '')
+  const enSkel = normalizeEnglishSkeleton(enBase)
+  const enFullSkel = normalizeEnglishSkeleton(englishWord)
+  if (bnSkel.length < 3 || enSkel.length < 3) return false
+  return bnSkel === enSkel || bnSkel === enFullSkel
+}
+
 function extractMyMemoryBangla(payload: MyMemoryPayload | null, queryWord: string, targetWord: string): string | null {
   if (!payload || payload.quotaFinished === true) return null
   const topText = typeof payload.responseData?.translatedText === 'string'
     ? payload.responseData.translatedText.trim()
     : ''
-  if (payload.responseStatus === 200 && isValidBanglaOutput(topText, targetWord)) {
+  const topValid = payload.responseStatus === 200 && isValidBanglaOutput(topText, targetWord)
+  const topTranslit = topValid && isLikelyEnglishTransliteration(topText, targetWord)
+
+  if (topValid && !topTranslit) {
     return topText
   }
 
@@ -71,12 +137,17 @@ function extractMyMemoryBangla(payload: MyMemoryPayload | null, queryWord: strin
       const seg = typeof raw?.segment === 'string' ? raw.segment.trim().toLowerCase() : ''
       const trans = typeof raw?.translation === 'string' ? raw.translation.trim() : ''
       const score = Number(raw?.match ?? 0)
-      if (seg === normalizedQuery && score >= 0.75 && isValidBanglaOutput(trans, targetWord)) {
+      if (
+        seg === normalizedQuery &&
+        score >= 0.75 &&
+        isValidBanglaOutput(trans, targetWord) &&
+        !isLikelyEnglishTransliteration(trans, targetWord)
+      ) {
         return trans
       }
     }
   }
-  return null
+  return topValid ? topText : null
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -173,6 +244,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   // 2. Try MyMemory from Vercel server IP across candidate lemmas
   let resolvedWord = rawWord
   let banglaMeaning: string | null = null
+  let translitFallback: string | null = null
   let partOfSpeech: string | null = null
   let synonyms: string[] | null = null
   let antonyms: string[] | null = null
@@ -190,9 +262,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         const mmJson = (await mmRes.json()) as MyMemoryPayload
         const extracted = extractMyMemoryBangla(mmJson, cand, rawWord)
         if (extracted) {
-          resolvedWord = cand
-          banglaMeaning = extracted
-          break
+          if (!isLikelyEnglishTransliteration(extracted, rawWord)) {
+            resolvedWord = cand
+            banglaMeaning = extracted
+            break
+          }
+          if (!translitFallback) {
+            resolvedWord = cand
+            translitFallback = extracted
+          }
         }
       }
     } catch {
@@ -204,7 +282,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const geminiKey = process.env.GEMINI_API_KEY || ''
   if (!banglaMeaning && geminiKey) {
     const prompt = `Give the concise dictionary entry in JSON for the English word "${rawWord}" for Bangladeshi learners:
-{"word_root":"base lemma lowercase","part_of_speech":"noun|verb|adjective|adverb|preposition","bangla_meaning":"1-3 concise natural Bangla meanings separated by comma","synonyms":["up to 3 common synonyms"],"antonyms":["up to 2 clear antonyms if any"],"example_en":"one short natural sentence"}`
+{"word_root":"base lemma lowercase","part_of_speech":"noun|verb|adjective|adverb|preposition","bangla_meaning":"1-3 concise natural Bangla meanings separated by comma (avoid phonetic transliteration)","synonyms":["up to 3 common synonyms"],"antonyms":["up to 2 clear antonyms if any"],"example_en":"one short natural sentence"}`
 
     for (const modelId of ['gemini-flash-latest', 'gemini-flash-lite-latest'] as const) {
       try {
@@ -255,13 +333,21 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
   }
 
+  let isTransliteration = false
+  if (!banglaMeaning && translitFallback) {
+    banglaMeaning = translitFallback
+    isTransliteration = true
+  } else if (banglaMeaning && isLikelyEnglishTransliteration(banglaMeaning, rawWord)) {
+    isTransliteration = true
+  }
+
   if (!banglaMeaning) {
     sendJson(res, 404, { error: 'Translation unavailable', word: rawWord }, 'no-store')
     return
   }
 
-  // 4. Auto-seed into shared Supabase dictionary when service role key is configured
-  if (supabaseUrl && serviceRoleKey) {
+  // 4. Auto-seed into shared Supabase dictionary when service role key is configured (skip pure transliterations)
+  if (supabaseUrl && serviceRoleKey && !isTransliteration) {
     void fetchWithTimeout(
       `${supabaseUrl}/rest/v1/dictionary?on_conflict=word`,
       {
@@ -302,6 +388,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       antonyms,
       example_en: exampleEn,
       source,
+      is_transliteration: isTransliteration,
     },
     'public, s-maxage=86400, stale-while-revalidate=604800',
   )

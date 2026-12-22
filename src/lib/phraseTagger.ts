@@ -93,6 +93,50 @@ export const PHRASE_LEXICON: PhraseEntry[] = [
   { phrase: 'pros and cons', tag: 'Idiom', bangla: 'সুবিধা ও অসুবিধা' },
   { phrase: 'hand in hand', tag: 'Idiom', bangla: 'হাতে হাত রেখে / একসাথে' },
   { phrase: 'once in a blue moon', tag: 'Idiom', bangla: 'কদাচিৎ / খুব কমই' },
+  { phrase: 'clamp down on', tag: 'Phrasal Verb', bangla: 'কঠোর ব্যবস্থা নেওয়া / দমন করা' },
+  { phrase: 'clamp down', tag: 'Phrasal Verb', bangla: 'কঠোর নিয়ন্ত্রণ বা দমন চালানো' },
+  { phrase: 'break into', tag: 'Phrasal Verb', bangla: 'হঠাৎ শুরু করা / ভেঙে ঢোকা / টাকা খরচ শুরু করা' },
+  { phrase: 'head out', tag: 'Phrasal Verb', bangla: 'রওনা হওয়া / বেরিয়ে পড়া' },
+  { phrase: 'lock on', tag: 'Phrasal Verb', bangla: 'লক্ষ্য স্থির করা / নিবদ্ধ করা' },
+  { phrase: 'switch off', tag: 'Phrasal Verb', bangla: 'বন্ধ করা / মনোযোগ সরিয়ে নেওয়া' },
+  { phrase: 'flood of', tag: 'Collocation', bangla: 'ঢল / প্রবল প্রবাহ / অজস্র ধারা' },
+  { phrase: 'wave of', tag: 'Collocation', bangla: 'ঢেউ / প্রবল জোয়ার' },
+  { phrase: 'spark concern', tag: 'Collocation', bangla: 'উদ্বেগ সৃষ্টি করা' },
+  { phrase: 'spark outrage', tag: 'Collocation', bangla: 'তীব্র ক্ষোভ সৃষ্টি করা' },
+  { phrase: 'draw criticism', tag: 'Collocation', bangla: 'সমালোচনার মুখে পড়া' },
+  { phrase: 'turn into', tag: 'Phrasal Verb', bangla: 'পরিণত হওয়া / রূপান্তরিত হওয়া' },
+  { phrase: 'shut down', tag: 'Phrasal Verb', bangla: 'বন্ধ করে দেওয়া' },
+  { phrase: 'step up', tag: 'Phrasal Verb', bangla: 'জোরদার করা / এগিয়ে আসা' },
+  { phrase: 'look forward to', tag: 'Phrasal Verb', bangla: 'আগ্রহ নিয়ে অপেক্ষা করা' },
+  { phrase: 'put up with', tag: 'Phrasal Verb', bangla: 'সহ্য করা / মেনে নেওয়া' },
+  { phrase: 'run out of', tag: 'Phrasal Verb', bangla: 'শেষ হয়ে যাওয়া / ফুরিয়ে যাওয়া' },
+  { phrase: 'bring up', tag: 'Phrasal Verb', bangla: 'উত্থাপন করা / লালনপালন করা' },
+  { phrase: 'carry on', tag: 'Phrasal Verb', bangla: 'চালিয়ে যাওয়া' },
+  { phrase: 'figure out', tag: 'Phrasal Verb', bangla: 'বুঝে ওঠা / সমাধান করা' },
+  { phrase: 'cut off', tag: 'Phrasal Verb', bangla: 'বিচ্ছিন্ন করা / বন্ধ করে দেওয়া' },
+  { phrase: 'hand over', tag: 'Phrasal Verb', bangla: 'হস্তান্তর করা' },
+  { phrase: 'break down', tag: 'Phrasal Verb', bangla: 'ভেঙে পড়া / বিকল হওয়া' },
+  { phrase: 'pass away', tag: 'Phrasal Verb', bangla: 'মারা যাওয়া' },
+  { phrase: 'give away', tag: 'Phrasal Verb', bangla: 'বিতরণ করা / গোপন তথ্য ফাঁস করা' },
+  { phrase: 'take off', tag: 'Phrasal Verb', bangla: 'খুলে ফেলা / উড্ডয়ন করা / দ্রুত সাফল্য পাওয়া' },
+  { phrase: 'take up', tag: 'Phrasal Verb', bangla: 'শুরু করা / গ্রহণ করা' },
+  { phrase: 'turn up', tag: 'Phrasal Verb', bangla: 'হাজির হওয়া / পাওয়া যাওয়া' },
+  { phrase: 'hold back', tag: 'Phrasal Verb', bangla: 'আটকে রাখা / সংযত রাখা' },
+  { phrase: 'lay off', tag: 'Phrasal Verb', bangla: 'ছাঁটাই করা' },
+  { phrase: 'phase out', tag: 'Phrasal Verb', bangla: 'ধাপে ধাপে তুলে নেওয়া' },
+  { phrase: 'zero in on', tag: 'Phrasal Verb', bangla: 'লক্ষ্য স্থির করা / কেন্দ্রীভূত করা' },
+  { phrase: 'deal with', tag: 'Phrasal Verb', bangla: 'মোকাবিলা করা / সামলানো' },
+  { phrase: 'call off', tag: 'Phrasal Verb', bangla: 'বাতিল করা' },
+  { phrase: 'find out', tag: 'Phrasal Verb', bangla: 'খুঁজে বের করা / জানতে পারা' },
+  { phrase: 'make up', tag: 'Phrasal Verb', bangla: 'গঠন করা / মনগড়া বানানো / মিটমাট করা' },
+  { phrase: 'pick up', tag: 'Phrasal Verb', bangla: 'তুলে নেওয়া / শেখা / গতি পাওয়া' },
+  { phrase: 'set aside', tag: 'Phrasal Verb', bangla: 'আলাদা করে রাখা / নাকচ করা' },
+  { phrase: 'wipe out', tag: 'Phrasal Verb', bangla: 'নিশ্চিহ্ন করা / মুছে ফেলা' },
+  { phrase: 'stamp out', tag: 'Phrasal Verb', bangla: 'নির্মূল করা / দমন করা' },
+  { phrase: 'rein in', tag: 'Phrasal Verb', bangla: 'লাগাম টানা / নিয়ন্ত্রণ করা' },
+  { phrase: 'bear in mind', tag: 'Idiom', bangla: 'মনে রাখা / বিবেচনায় রাখা' },
+  { phrase: 'strike a deal', tag: 'Collocation', bangla: 'চুক্তিতে পৌঁছানো' },
+  { phrase: 'make ends meet', tag: 'Idiom', bangla: 'কোনোমতে সংসার চালানো' },
 ]
 
 // Sort longest word-count/char-length first so multi-word matches take precedence
@@ -166,6 +210,33 @@ export function findPhrasesInText(text: string): TextPhraseMatch[] {
   }
 
   return matches.sort((a, b) => a.start - b.start)
+}
+
+const DYNAMIC_PHRASAL_PARTICLE_RE =
+  'up|down|out|off|away|back|into|over|around|through|aside|forward|together|apart|upon'
+const DYNAMIC_PHRASAL_PREP_RE = 'on|to|with|for|of|from'
+
+/**
+ * Detects an unseen phrasal verb (e.g. "clamps down on", "broke into") around the
+ * tapped word inside its sentence when PHRASE_LEXICON did not already match it.
+ */
+export function detectDynamicPhrasalVerb(
+  rawWord: string,
+  contextSentence?: string | null,
+): string | null {
+  const clean = rawWord.trim().toLowerCase()
+  if (!contextSentence || clean.length < 3) return null
+  const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(
+    `\\b(${escaped})\\s+(${DYNAMIC_PHRASAL_PARTICLE_RE})(?:\\s+(${DYNAMIC_PHRASAL_PREP_RE}))?\\b`,
+    'i',
+  )
+  const m = re.exec(contextSentence)
+  if (!m) return null
+  const lemmas = getLemmaCandidates(clean)
+  const baseVerb = lemmas.find(c => c !== clean && !clean.endsWith('ing')) || clean
+  const verbToken = clean.endsWith('s') && lemmas[1] ? lemmas[1] : baseVerb
+  return [verbToken, m[2].toLowerCase(), m[3]?.toLowerCase()].filter(Boolean).join(' ')
 }
 
 /**
