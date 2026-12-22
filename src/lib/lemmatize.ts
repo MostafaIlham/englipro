@@ -276,8 +276,9 @@ const BN_CONSONANT_MAP: Record<string, string> = {
 }
 
 function normalizeBanglaSkeleton(text: string): string {
+  const prepped = text.normalize('NFC').replace(/\u09CD\u09AF/g, '')
   let out = ''
-  for (const ch of text.normalize('NFC')) {
+  for (const ch of prepped) {
     const mapped = BN_CONSONANT_MAP[ch]
     if (mapped && out[out.length - 1] !== mapped) {
       out += mapped
@@ -291,6 +292,7 @@ function normalizeEnglishSkeleton(word: string): string {
     .trim()
     .toLowerCase()
     .replace(/ph/g, 'p')
+    .replace(/tch/g, 'c')
     .replace(/ch/g, 'c')
     .replace(/sh/g, 's')
     .replace(/th/g, 't')
@@ -300,9 +302,8 @@ function normalizeEnglishSkeleton(word: string): string {
     .replace(/c(?=[eiy])/g, 's')
     .replace(/[cq]/g, 'k')
     .replace(/[fv]/g, m => (m === 'f' ? 'p' : 'b'))
-    .replace(/w/g, 'b')
     .replace(/z/g, 's')
-    .replace(/[aeiouy'-]/g, '')
+    .replace(/[aeiouwy'-]/g, '')
 
   let out = ''
   for (const ch of cleaned) {
@@ -330,7 +331,7 @@ export function isLikelyEnglishTransliteration(
   const enSkel = normalizeEnglishSkeleton(enBase)
   const enFullSkel = normalizeEnglishSkeleton(englishWord)
 
-  if (bnSkel.length < 3 || enSkel.length < 3) return false
+  if (bnSkel.length < 2 || enSkel.length < 2) return false
   return bnSkel === enSkel || bnSkel === enFullSkel
 }
 
