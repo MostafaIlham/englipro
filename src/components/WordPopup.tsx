@@ -66,6 +66,69 @@ interface WordPopupProps {
   ) => void
 }
 
+interface MyMemoryMatchItem {
+  segment?: unknown
+  translation?: unknown
+  match?: unknown
+}
+
+interface MyMemoryResponsePayload {
+  responseStatus?: unknown
+  quotaFinished?: unknown
+  responseData?: {
+    translatedText?: unknown
+  } | null
+  matches?: unknown
+}
+
+interface ServerlessTranslatePayload {
+  word?: string
+  word_root?: string
+  part_of_speech?: string | null
+  bangla_meaning?: string | null
+  synonyms?: string[] | null
+  antonyms?: string[] | null
+  example_en?: string | null
+}
+
+const MYMEMORY_CONTACT_EMAIL = 'translate@englipro.app'
+
+function extractMyMemoryBangla(
+  payload: MyMemoryResponsePayload | null | undefined,
+  queryWord: string,
+  lookupTarget: string,
+): string | null {
+  if (!payload || payload.quotaFinished === true) return null
+  const translated =
+    typeof payload.responseData?.translatedText === 'string'
+      ? payload.responseData.translatedText.trim()
+      : ''
+  if (
+    payload.responseStatus === 200 &&
+    !/MYMEMORY WARNING/i.test(translated) &&
+    isValidMachineBanglaMeaning(translated, lookupTarget)
+  ) {
+    return translated
+  }
+  if (Array.isArray(payload.matches)) {
+    const normalizedQuery = queryWord.trim().toLowerCase()
+    for (const raw of payload.matches as MyMemoryMatchItem[]) {
+      const seg = typeof raw?.segment === 'string' ? raw.segment.trim().toLowerCase() : ''
+      const trans = typeof raw?.translation === 'string' ? raw.translation.trim() : ''
+      const score = Number(raw?.match ?? 0)
+      if (
+        seg === normalizedQuery &&
+        score >= 0.75 &&
+        !/MYMEMORY WARNING/i.test(trans) &&
+        isValidMachineBanglaMeaning(trans, lookupTarget)
+      ) {
+        return trans
+      }
+    }
+  }
+  return null
+}
+
 const DISTRACTOR_MEANINGS = [
   'নিরবচ্ছিন্ন; অবিরাম',
   'অস্থায়ী; ক্ষণস্থায়ী',
@@ -577,25 +640,13 @@ export default function WordPopup({
         }
 
         // 2. Not in Supabase dictionary yet -> run contextual AI + external APIs truly in parallel
-        let myMemoryExhausted = false
-        try {
-          myMemoryExhausted = sessionStorage.getItem('englipro_mymemory_exhausted') === '1'
-        } catch {
-          // ignore storage errors
-        }
-
         const [ctxSettled, dictRes, transRes, dmSynRes, dmAntRes] = await Promise.allSettled([
           fetchContextAnalysis(),
           fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(cleanWord)}`, 4000),
-          myMemoryExhausted
-            ? fetchWithTimeout(
-                `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=bn&dt=t&q=${encodeURIComponent(cleanWord)}`,
-                3500,
-              )
-            : fetchWithTimeout(
-                `https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanWord)}&langpair=en|bn`,
-                3500,
-              ),
+          fetchWithTimeout(
+            `https://api.mymemory.translated.net/get?q=${encodeURIComponent(cleanWord)}&langpair=en|bn&de=${encodeURIComponent(MYMEMORY_CONTACT_EMAIL)}`,
+            4000,
+          ),
           fetchWithTimeout(`https://api.datamuse.com/words?rel_syn=${encodeURIComponent(cleanWord)}&max=4`, 2500),
           fetchWithTimeout(`https://api.datamuse.com/words?rel_ant=${encodeURIComponent(cleanWord)}&max=4`, 2500),
         ])
@@ -726,50 +777,72 @@ export default function WordPopup({
             }
           }
 
-          // Strict translation parsing + MyMemory quota circuit-breaker
+          // Strict translation parsing across MyMemory top result, exact-segment matches,
+          // serverless /api/translate fallback, and lemma candidates
           let banglaText: string | null = null
+          let serverPayload: ServerlessTranslatePayload | null = null
+
           if (transRes.status === 'fulfilled' && transRes.value.ok) {
-            const tJson = await transRes.value.json()
-            if (myMemoryExhausted) {
-              const gtText = Array.isArray(tJson?.[0])
-                ? tJson[0].map((seg: any) => (Array.isArray(seg) ? seg[0] : '')).join('').trim()
-                : ''
-              if (isValidMachineBanglaMeaning(gtText, lookupTarget)) {
-                banglaText = gtText
-              }
-            } else {
-              const translated = tJson?.responseData?.translatedText?.trim()
-              const quotaOk = tJson?.responseStatus === 200 && !tJson?.quotaFinished
-              if (!quotaOk || /MYMEMORY WARNING/i.test(translated || '')) {
-                try {
-                  sessionStorage.setItem('englipro_mymemory_exhausted', '1')
-                } catch {
-                  // ignore storage errors
-                }
-              } else if (isValidMachineBanglaMeaning(translated, lookupTarget)) {
-                banglaText = translated
-              }
-            }
+            const tJson = (await transRes.value.json()) as MyMemoryResponsePayload
+            banglaText = extractMyMemoryBangla(tJson, cleanWord, lookupTarget)
           }
 
-          // Free backup translator if MyMemory failed or hit daily IP quota
-          if (!banglaText && !ctxMeaning && !myMemoryExhausted) {
+          if (!banglaText && !ctxMeaning) {
+            // Secondary 1: Serverless fallback (uses server IP, MyMemory + optional Gemini Flash Lite + CDN cache)
             try {
-              const gtRes = await fetchWithTimeout(
-                `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=bn&dt=t&q=${encodeURIComponent(lookupTarget)}`,
-                3500,
-              )
-              if (gtRes.ok) {
-                const gtJson = await gtRes.json()
-                const gtText = Array.isArray(gtJson?.[0])
-                  ? gtJson[0].map((seg: any) => (Array.isArray(seg) ? seg[0] : '')).join('').trim()
-                  : ''
-                if (isValidMachineBanglaMeaning(gtText, lookupTarget)) {
-                  banglaText = gtText
+              const apiParams = new URLSearchParams({
+                word: lookupTarget,
+                candidates: safeCandidates.slice(0, 4).join(','),
+              })
+              const apiRes = await fetchWithTimeout(`/api/translate?${apiParams.toString()}`, 4500)
+              const contentType = apiRes.headers.get('content-type') || ''
+              if (apiRes.ok && contentType.includes('application/json')) {
+                const payload = (await apiRes.json()) as ServerlessTranslatePayload
+                if (
+                  typeof payload?.bangla_meaning === 'string' &&
+                  isValidMachineBanglaMeaning(payload.bangla_meaning, lookupTarget)
+                ) {
+                  banglaText = payload.bangla_meaning.trim()
+                  serverPayload = payload
+                  if (dmSyns.length === 0 && Array.isArray(payload.synonyms)) {
+                    dmSyns = payload.synonyms.filter(s => typeof s === 'string').slice(0, 4)
+                  }
+                  if (dmAnts.length === 0 && Array.isArray(payload.antonyms)) {
+                    dmAnts = payload.antonyms.filter(s => typeof s === 'string').slice(0, 4)
+                  }
                 }
               }
             } catch {
-              // ignore backup translator failure
+              // Fall through to client-side lemma retry when /api/translate is unavailable (e.g. local Vite dev)
+            }
+          }
+
+          if (!banglaText && !ctxMeaning) {
+            // Secondary 2: Client-side alternate lemma retry (e.g. traversed -> traverse, pitifully -> pitiful)
+            const altCandidates = Array.from(
+              new Set(
+                [lookupTarget, ...lemmaCandidates].filter(
+                  c => c && c !== cleanWord && /^[a-z][a-z'-]*$/.test(c),
+                ),
+              ),
+            ).slice(0, 2)
+            for (const altWord of altCandidates) {
+              try {
+                const altRes = await fetchWithTimeout(
+                  `https://api.mymemory.translated.net/get?q=${encodeURIComponent(altWord)}&langpair=en|bn&de=${encodeURIComponent(MYMEMORY_CONTACT_EMAIL)}`,
+                  3500,
+                )
+                if (altRes.ok) {
+                  const altJson = (await altRes.json()) as MyMemoryResponsePayload
+                  const altBangla = extractMyMemoryBangla(altJson, altWord, lookupTarget)
+                  if (altBangla) {
+                    banglaText = altBangla
+                    break
+                  }
+                }
+              } catch {
+                // ignore secondary lemma fetch error
+              }
             }
           }
 
@@ -814,18 +887,19 @@ export default function WordPopup({
           })
 
           if (collectedSenses.length === 0 && banglaText) {
+            const fallbackPos = serverPayload?.part_of_speech || 'word'
             collectedSenses.push({
-              label: 'word',
-              partOfSpeech: 'word',
+              label: fallbackPos,
+              partOfSpeech: fallbackPos,
               banglaMeaning: banglaText,
               englishDef: '',
-              example: null,
+              example: serverPayload?.example_en || null,
             })
           }
 
           if (collectedSenses.length > 0) {
             const primary = collectedSenses[0]
-            const lemmaWord = ctxLemma || entry?.word || lookupTarget
+            const lemmaWord = ctxLemma || serverPayload?.word_root || entry?.word || lookupTarget
             const mergedSynonyms =
               (primary.isContext
                 ? primary.synonyms
@@ -843,6 +917,7 @@ export default function WordPopup({
             const realDictionaryExample =
               primary.example ||
               collectedSenses.find(s => Boolean(s.example))?.example ||
+              serverPayload?.example_en ||
               null
 
             const fallbackWord: DictionaryWord = {

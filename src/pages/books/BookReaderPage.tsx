@@ -10,9 +10,12 @@ import {
   StickyNote,
   Volume2,
   LocateFixed,
+  Sparkles,
+  Loader2,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
+import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { WordOriginInput } from '../../lib/wordRevisionRpc'
 import {
@@ -169,7 +172,7 @@ function formatCategoryLabel(category: BookRecord['category']): string {
 export default function BookReaderPage() {
   const { bookId } = useParams<{ bookId: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
 
   const [loadedBook, setLoadedBook] = useState<LoadedBookState | null>(null)
   const [loadedChapter, setLoadedChapter] = useState<LoadedChapterState | null>(null)
@@ -203,6 +206,8 @@ export default function BookReaderPage() {
   // Optional zoom lightbox for figure blocks
   const [zoomedFigure, setZoomedFigure] = useState<FigureZoomPayload | null>(null)
   const [isZoomed2x, setIsZoomed2x] = useState(false)
+  const [prewarmRunning, setPrewarmRunning] = useState(false)
+  const [prewarmStatus, setPrewarmStatus] = useState<string | null>(null)
 
   useEffect(() => {
     try {
@@ -658,6 +663,65 @@ export default function BookReaderPage() {
           </button>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {isAdmin && activeBlocks.length > 0 && (
+              <button
+                type="button"
+                disabled={prewarmRunning}
+                onClick={async () => {
+                  if (prewarmRunning || activeBlocks.length === 0) return
+                  setPrewarmRunning(true)
+                  setPrewarmStatus('শব্দ যাচাই...')
+                  try {
+                    const textParts: string[] = [activeChapterMeta.title]
+                    for (const blk of activeBlocks) {
+                      if (blk.type === 'heading' || blk.type === 'paragraph' || blk.type === 'quote') {
+                        textParts.push(blk.text)
+                      } else if (blk.type === 'list') {
+                        textParts.push(...blk.items)
+                      } else if (blk.type === 'box') {
+                        if (blk.title) textParts.push(blk.title)
+                        textParts.push(...blk.paragraphs)
+                      } else if (blk.type === 'figure' && blk.caption) {
+                        textParts.push(blk.caption)
+                      } else if (blk.type === 'table') {
+                        if (blk.header) textParts.push(...blk.header)
+                        for (const row of blk.rows) textParts.push(...row)
+                      } else if (blk.type === 'visual') {
+                        if (blk.caption) textParts.push(blk.caption)
+                        if (blk.keyTerms) textParts.push(...blk.keyTerms)
+                      }
+                    }
+                    const res = await prewarmArticleVocabulary(
+                      textParts.join('\n'),
+                      (done, total, added) => {
+                        if (total > 0) setPrewarmStatus(`${done}/${total} (${added})`)
+                      },
+                    )
+                    setPrewarmStatus(
+                      res.totalMissing === 0
+                        ? 'সব শব্দ সেভ ✓'
+                        : `নতুন ${res.addedCount}টি সেভ ✓`,
+                    )
+                    setTimeout(() => setPrewarmStatus(null), 4000)
+                  } catch {
+                    setPrewarmStatus('প্রি-সেভ ব্যর্থ')
+                    setTimeout(() => setPrewarmStatus(null), 3000)
+                  } finally {
+                    setPrewarmRunning(false)
+                  }
+                }}
+                className={`h-9 px-2.5 rounded-full border text-xs font-semibold inline-flex items-center gap-1 press transition-colors disabled:opacity-70 ${controlBtnThemeClass}`}
+                title="এই অধ্যায়ের সব অজানা শব্দ ডিকশনারিতে প্রি-সেভ করুন (Admin)"
+              >
+                {prewarmRunning ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Sparkles size={13} className={accentTextClass} />
+                )}
+                <span className="hidden md:inline">{prewarmStatus || 'শব্দ প্রি-সেভ'}</span>
+              </button>
+            )}
+
             {/* Insight Box Toggle */}
             <button
               type="button"
