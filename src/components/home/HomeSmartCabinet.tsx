@@ -165,92 +165,93 @@ export default function HomeSmartCabinet({
 
   return (
     <section
+      id="bookshelf"
       className={`${
         isNewspaper ? 'newsstand-rack' : 'walnut-cabinet'
-      } rounded-[28px] p-5 sm:p-6 text-paper shadow-e2 border border-white/10 transition-colors duration-300`}
+      } scroll-mt-16 w-full py-16 sm:py-20 text-paper transition-colors duration-300`}
     >
-      {/* Top Header Row inside Cabinet */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-        <div>
-          <span className="text-xs font-semibold text-amber-200/90 block">
-            {meta.kicker}
-          </span>
-          <h2 className="font-bold text-lg sm:text-xl text-paper">
-            {meta.title}
-          </h2>
-        </div>
-
-        <div className="flex items-center justify-between sm:justify-end gap-2 flex-wrap">
-          <div
-            role="tablist"
-            aria-label="স্মার্ট ক্যাবিনেট"
-            className="inline-flex items-center gap-1 bg-black/25 p-1 rounded-full border border-white/10"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'books'}
-              onClick={() => setActiveTab('books')}
-              className={`press px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
-                activeTab === 'books'
-                  ? 'bg-leaf text-ink shadow-e1'
-                  : 'text-white/80 hover:text-white'
-              }`}
-            >
-              <BookOpen size={13} />
-              <span>বই</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'newspaper'}
-              onClick={() => setActiveTab('newspaper')}
-              className={`press px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
-                activeTab === 'newspaper'
-                  ? 'bg-leaf text-ink shadow-e1'
-                  : 'text-white/80 hover:text-white'
-              }`}
-            >
-              <Newspaper size={13} />
-              <span>পত্রিকা</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'vault'}
-              onClick={() => setActiveTab('vault')}
-              className={`press px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
-                activeTab === 'vault'
-                  ? 'bg-leaf text-ink shadow-e1'
-                  : 'text-white/80 hover:text-white'
-              }`}
-            >
-              <Bookmark size={13} />
-              <span>শব্দ ভল্ট</span>
-            </button>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {/* Top Header Row inside Cabinet */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+          <div>
+            <span className="text-xs sm:text-sm font-bold text-[#F4B41A] tracking-wider uppercase block mb-1">
+              {meta.kicker}
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-bold text-white tracking-tight">
+              {meta.title}
+            </h2>
           </div>
 
           <Link
             to={meta.ctaTo}
-            className="group press px-3.5 py-1.5 rounded-full bg-gold hover:brightness-105 text-ink text-xs font-bold shadow-e1 inline-flex items-center gap-1 transition"
+            className="self-start sm:self-auto group press px-5 py-2.5 rounded-full bg-[#F4B41A] hover:bg-amber-400 text-[#1F1A17] text-sm font-bold shadow-lg inline-flex items-center gap-1.5 transition-all"
           >
             <span>{meta.ctaLabel}</span>
-            <ArrowRight size={13} className="arrow-slide" />
+            <ArrowRight size={15} className="arrow-slide" />
           </Link>
         </div>
-      </div>
+
+        {/* Filter Tabs Directly Below Title */}
+        <div
+          role="tablist"
+          aria-label="স্মার্ট ক্যাবিনেট"
+          className="flex flex-wrap items-center gap-2.5 mb-12"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'books'}
+            onClick={() => setActiveTab('books')}
+            className={`press px-5 py-2 rounded-full text-sm font-bold inline-flex items-center gap-2 transition-all ${
+              activeTab === 'books'
+                ? 'bg-[#F4B41A] text-[#1F1A17] shadow-md'
+                : 'bg-black/30 text-amber-100/85 hover:bg-black/45 border border-white/10'
+            }`}
+          >
+            <BookOpen size={15} />
+            <span>বই</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'newspaper'}
+            onClick={() => setActiveTab('newspaper')}
+            className={`press px-5 py-2 rounded-full text-sm font-bold inline-flex items-center gap-2 transition-all ${
+              activeTab === 'newspaper'
+                ? 'bg-[#F4B41A] text-[#1F1A17] shadow-md'
+                : 'bg-black/30 text-amber-100/85 hover:bg-black/45 border border-white/10'
+            }`}
+          >
+            <Newspaper size={15} />
+            <span>পত্রিকা</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'vault'}
+            onClick={() => setActiveTab('vault')}
+            className={`press px-5 py-2 rounded-full text-sm font-bold inline-flex items-center gap-2 transition-all ${
+              activeTab === 'vault'
+                ? 'bg-[#F4B41A] text-[#1F1A17] shadow-md'
+                : 'bg-black/30 text-amber-100/85 hover:bg-black/45 border border-white/10'
+            }`}
+          >
+            <Bookmark size={15} />
+            <span>শব্দ ভল্ট</span>
+          </button>
+        </div>
 
       {/* Tab 1: Books Shelf */}
       {activeTab === 'books' && (
         <>
           {loading ? (
-            <div className="grid grid-cols-3 gap-3 sm:gap-5 px-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 sm:gap-12 px-2 sm:px-8 pb-5">
               {[0, 1, 2].map((idx) => (
-                <div key={idx} className="flex flex-col items-center gap-2">
-                  <Skeleton className="w-20 sm:w-28 aspect-[2/3] bg-white/15 rounded-md" />
-                  <Skeleton className="h-[52px] w-full max-w-[144px] bg-white/15 rounded-xl" />
+                <div key={idx} className="flex flex-col items-center gap-3">
+                  <Skeleton className="w-36 sm:w-44 aspect-[2/3] bg-white/15 rounded-xl" />
+                  <Skeleton className="h-[56px] w-48 sm:w-52 bg-white/15 rounded-2xl" />
                 </div>
               ))}
             </div>
@@ -271,7 +272,7 @@ export default function HomeSmartCabinet({
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-3 sm:gap-5 items-end px-1">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-10 sm:gap-12 items-end px-2 sm:px-8 pb-5">
               {prioritizedBooks.map((book) => {
                 const isCompleted =
                   book.chapterCount > 0 &&
@@ -289,26 +290,26 @@ export default function HomeSmartCabinet({
                 return (
                   <div key={book.id} className="group flex flex-col items-center">
                     <span
-                      className={`mb-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold shadow-e1 ${
-                        isCompleted ? 'bg-leaf text-ink' : 'bg-gold text-ink'
+                      className={`mb-3 px-4 py-1 rounded-full text-xs font-bold shadow-md ${
+                        isCompleted ? 'bg-[#C6F68D] text-[#1F1A17]' : 'bg-[#F4B41A] text-[#1F1A17]'
                       }`}
                     >
                       {statusLabel}
                     </span>
                     <Link
                       to={book.href}
-                      className="press book-shell book-hover-tilt w-20 sm:w-28 aspect-[2/3] block"
+                      className="press book-shell book-hover-tilt w-36 sm:w-44 aspect-[2/3] rounded-r-xl rounded-l-[3px] block overflow-hidden shadow-2xl"
                     >
                       <BookCoverShell book={book} />
                     </Link>
                     <Link
                       to={book.href}
-                      className="press mt-2.5 px-2 py-1.5 rounded-xl bg-surface text-ink text-center shadow-e1 w-full max-w-[144px] h-[52px] flex flex-col justify-center"
+                      className="press mt-4 px-4 py-2.5 rounded-2xl bg-white text-[#1F1A17] text-center shadow-lg w-52 flex flex-col justify-center"
                     >
-                      <span className="font-serif font-bold text-xs text-ink group-hover:text-brand transition-colors truncate block">
+                      <span className="font-serif font-bold text-xs sm:text-sm text-[#1F1A17] group-hover:text-[#1B6B5A] transition-colors truncate block">
                         {book.title}
                       </span>
-                      <span className="text-xs text-ink-3 block truncate">
+                      <span className="text-xs font-semibold text-[#6E6259] block truncate mt-0.5">
                         {book.readChaptersCount > 0
                           ? `${toBnDigits(book.readChaptersCount)}/${toBnDigits(book.chapterCount)} পড়া`
                           : book.author || 'ইংরেজি বই'}
@@ -319,7 +320,10 @@ export default function HomeSmartCabinet({
               })}
             </div>
           )}
-          <div className="shelf-plank w-full mt-3.5" />
+          <div className="wood-ledge w-full h-5 sm:h-6 rounded-full mt-2" />
+          <p className="text-center text-xs text-amber-200/75 mt-4">
+            যেকোনো বইয়ে ক্লিক করে অধ্যায় ও Tap-to-Translate রিডার দেখে নাও
+          </p>
         </>
       )}
 
@@ -460,10 +464,10 @@ export default function HomeSmartCabinet({
               </div>
             </div>
 
-            <div className="shelf-plank w-full mt-3.5" />
+            <div className="wood-ledge w-full h-5 sm:h-6 rounded-full mt-4" />
 
             {/* Dedicated Daily Words Section (clearly separated from A–Z Word Banks) */}
-            <div className="mt-4 rounded-2xl bg-black/25 border border-white/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="mt-5 rounded-2xl bg-black/25 border border-white/15 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
                 <span className="w-10 h-10 rounded-xl bg-brand text-leaf flex items-center justify-center shrink-0 border border-leaf/30">
                   <Zap size={18} />
@@ -488,6 +492,7 @@ export default function HomeSmartCabinet({
           </>
         )
       })()}
+      </div>
     </section>
   )
 }

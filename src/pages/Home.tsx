@@ -1,29 +1,26 @@
 import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  ChevronRight,
-  Volume2,
+  ArrowDown,
   BookOpen,
+  BookmarkPlus,
+  Brain,
+  Check,
+  ChevronUp,
+  Eye,
+  Languages,
+  Layers,
   LogIn,
   LogOut,
-  User,
-  Newspaper,
-  Eye,
-  Plus,
-  ChevronUp,
-  Flame,
-  Check,
-  ArrowRight,
-  CircleCheck,
-  Target,
-  Layers,
-  Languages,
-  BookOpenCheck,
-  MoonStar,
-  GraduationCap,
   MousePointerClick,
-  CheckSquare,
+  Newspaper,
+  Plus,
   Sparkles,
+  Target,
+  Trophy,
+  User,
+  Volume2,
+  Zap,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -45,16 +42,9 @@ import HomeSmartCabinet, {
   type CabinetBookItem,
 } from '../components/home/HomeSmartCabinet'
 import WordPopup from '../components/WordPopup'
-import { ProgressRing } from '../components/ui/ProgressRing'
 import { Skeleton } from '../components/ui/Skeleton'
 const AdminArticlesTab = lazy(() => import('./admin/AdminArticlesTab'))
 const AdminBookTab = lazy(() => import('./admin/AdminBookTab'))
-
-const TODAY = new Date().toLocaleDateString('en-GB', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-})
 
 const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯']
 
@@ -70,23 +60,6 @@ function upgradeCoverUrl(url?: string | null): string | undefined {
     return url.replace(/\/(240|320|400|480)\//, '/976/')
   }
   return url
-}
-
-function HeroLevelBadge({ level }: { level?: string | null }) {
-  if (!level) return null
-  const label =
-    level === 'easy'
-      ? 'Easy'
-      : level === 'bcs'
-        ? 'BCS'
-        : level === 'advanced'
-          ? 'Advanced'
-          : level
-  return (
-    <span className="bg-leaf text-ink text-xs font-bold px-2.5 py-1 rounded-full">
-      {label}
-    </span>
-  )
 }
 
 interface WotdJoinRow {
@@ -187,6 +160,8 @@ export default function Home() {
 
   const [articles, setArticles] = useState<Article[]>([])
   const [books, setBooks] = useState<CabinetBookItem[]>([])
+  const [totalDictCount, setTotalDictCount] = useState<number | null>(null)
+  const [totalArticleCount, setTotalArticleCount] = useState<number | null>(null)
   const [savedWordsCount, setSavedWordsCount] = useState(0)
   const [activeDatesSet, setActiveDatesSet] = useState<Set<string>>(() => new Set())
   const [quizPool, setQuizPool] = useState<
@@ -235,7 +210,7 @@ export default function Home() {
       const sevenDaysAgoISO = addDhakaDaysISO(todayStr, -6)
       const sevenDaysStart = dhakaDayStartISO(sevenDaysAgoISO)
 
-      const [artsRes, storyArtsRes, booksRes, chapsRes, wotdTodayRes, dictPoolRes] = await Promise.all([
+      const [artsRes, storyArtsRes, booksRes, chapsRes, wotdTodayRes, dictPoolRes, articleCountRes] = await Promise.all([
         supabase
           .from('articles')
           .select('*')
@@ -267,9 +242,21 @@ export default function Home() {
           .maybeSingle(),
         supabase
           .from('dictionary')
-          .select('id, word, bangla_meaning')
+          .select('id, word, bangla_meaning', { count: 'exact' })
           .limit(16),
+        supabase
+          .from('articles')
+          .select('id', { count: 'exact', head: true })
+          .eq('is_published', true)
+          .neq('section', 'story'),
       ])
+
+      if (typeof dictPoolRes.count === 'number') {
+        setTotalDictCount(dictPoolRes.count)
+      }
+      if (typeof articleCountRes.count === 'number') {
+        setTotalArticleCount(articleCountRes.count)
+      }
 
       if (artsRes.data) {
         setArticles(artsRes.data as Article[])
@@ -486,26 +473,28 @@ export default function Home() {
   const currentDailyGoal = profile?.daily_goal || goal || 10
   const revisionRemaining = Math.max(0, dueReviewsCount)
 
+  const heroFeaturedBook = books[0] ?? null
+
   return (
-    <div className="max-w-4xl w-full mx-auto bg-paper px-4 pt-2 pb-28 space-y-6 animate-fade-in">
-      {/* ── Single Clean Top Header ───────────────────────────────────────── */}
+    <div className="w-full bg-[#FAF6F0] animate-fade-in">
+      {/* ── Mobile Top Header ─────────────────────────────────────────────── */}
       <header
-        className={`md:hidden sticky top-0 z-30 -mx-4 px-4 py-3 flex items-center justify-between gap-2 transition-all duration-200 ${
+        className={`md:hidden sticky top-0 z-30 px-4 py-3 flex items-center justify-between gap-2 transition-all duration-200 ${
           scrolled
-            ? 'bg-paper/85 backdrop-blur-md border-b border-ink/5'
+            ? 'bg-[#FAF6F0]/90 backdrop-blur-md border-b border-[#3B2416]/10'
             : 'bg-transparent border-b border-transparent'
         }`}
       >
         <Link to="/" className="flex items-center gap-2.5 shrink-0 press">
-          <div className="w-9 h-9 rounded-xl bg-brand text-leaf flex items-center justify-center font-serif font-bold text-lg shadow-e1">
-            E
+          <div className="w-9 h-9 rounded-xl bg-[#1B6B5A] text-white flex items-center justify-center shadow-sm">
+            <BookOpen size={18} />
           </div>
           <div>
-            <span className="font-serif font-semibold text-xl tracking-tight text-ink leading-none block">
+            <span className="font-sans font-extrabold text-lg tracking-tight text-[#1F1A17] leading-none block">
               EngliPro
             </span>
-            <span className="text-xs text-ink-3 font-medium hidden sm:block leading-tight">
-              BCS · IELTS · Reading
+            <span className="text-[11px] text-[#6E6259] font-medium block leading-tight">
+              ইংরেজি শেখার আধুনিক সঙ্গী
             </span>
           </div>
         </Link>
@@ -515,7 +504,7 @@ export default function Home() {
             <div className="inline-flex items-center rounded-full bg-gold-soft border border-gold/25 p-0.5">
               <Link
                 to="/admin"
-                className="text-xs font-semibold px-2.5 py-1 rounded-full bg-brand text-white transition-colors"
+                className="text-xs font-semibold px-2.5 py-1 rounded-full bg-[#1B6B5A] text-white transition-colors"
               >
                 Admin
               </Link>
@@ -526,7 +515,6 @@ export default function Home() {
                 className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full text-gold-ink hover:bg-gold/15 transition-colors"
               >
                 <Eye size={12} />
-                <span className="hidden sm:inline">Viewer</span>
               </button>
             </div>
           )}
@@ -534,9 +522,9 @@ export default function Home() {
             <div className="flex items-center gap-1.5">
               <Link
                 to="/more"
-                className="text-xs font-semibold px-3 py-1.5 rounded-full bg-surface text-brand border border-ink/10 flex items-center gap-1.5 shadow-e1 press"
+                className="text-xs font-semibold px-3 py-1.5 rounded-full bg-[#181817] text-white flex items-center gap-1.5 shadow-sm press"
               >
-                <User size={13} className="text-brand" />
+                <User size={13} />
                 <span className="max-w-[78px] truncate">
                   {profile?.display_name || user.email?.split('@')[0]}
                 </span>
@@ -546,7 +534,7 @@ export default function Home() {
                 onClick={() => void signOut()}
                 title="লগআউট করুন"
                 aria-label="লগআউট করুন"
-                className="p-2 rounded-full border border-ink/10 hover:border-terra/40 text-ink-3 hover:text-terra bg-surface shadow-e1 press transition-colors"
+                className="p-2 rounded-full border border-[#3B2416]/15 hover:border-terra/40 text-ink-3 hover:text-terra bg-white shadow-sm press transition-colors"
               >
                 <LogOut size={14} />
               </button>
@@ -554,335 +542,473 @@ export default function Home() {
           ) : (
             <Link
               to="/login"
-              className="text-xs font-semibold px-4 py-2 rounded-full bg-surface text-ink border border-ink/10 hover:border-brand/40 flex items-center gap-1.5 shadow-e1 press transition-colors"
+              className="text-xs font-semibold px-3.5 py-1.5 rounded-full bg-[#181817] text-white flex items-center gap-1.5 shadow-sm press transition-colors"
             >
               <LogIn size={13} />
-              <span>লগইন</span>
+              <span>অ্যাকাউন্ট</span>
             </Link>
           )}
         </div>
       </header>
 
-      {/* ── Page Greeting ─────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between gap-2">
-        <h1 className="font-serif text-[26px] sm:text-3xl font-semibold text-ink tracking-tight leading-tight">
-          আজ কী পড়বেন?
-        </h1>
-      </div>
-
-      {/* ── Inline Admin Quick-Add Bar (Hidden in Viewer Mode) ────────────── */}
-      {isAdmin && (
-        <div className="space-y-3">
-          <button
-            type="button"
-            onClick={() => setShowAdminUploader((v) => !v)}
-            className="w-full py-3 px-4 rounded-card bg-leaf-soft hover:bg-leaf border border-brand/20 text-ink text-xs font-semibold flex items-center justify-between transition-colors shadow-e1 press"
-          >
-            <span className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded-full bg-brand text-white flex items-center justify-center shrink-0">
-                {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
-              </span>
-              <span>নতুন পত্রিকা, গল্পের বই বা প্যাসেজ যোগ করুন (Admin)</span>
-            </span>
-            <span className="text-xs font-semibold text-brand shrink-0">
-              {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
-            </span>
-          </button>
-
-          {showAdminUploader && (
-            <div className="space-y-3 animate-fade-in">
-              <div className="grid grid-cols-2 gap-1.5 bg-surface p-1.5 rounded-card border border-ink/10 text-xs font-semibold shadow-e1">
-                <button
-                  type="button"
-                  onClick={() => setAdminUploadMode('article')}
-                  className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
-                    adminUploadMode === 'article'
-                      ? 'bg-brand text-white'
-                      : 'text-ink-2 hover:bg-surface-2'
-                  }`}
-                >
-                  <Newspaper size={14} />
-                  <span>পত্রিকা / আর্টিকেল</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAdminUploadMode('book')}
-                  className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
-                    adminUploadMode === 'book'
-                      ? 'bg-brand text-white'
-                      : 'text-ink-2 hover:bg-surface-2'
-                  }`}
-                >
-                  <BookOpen size={14} />
-                  <span>গল্পের বই (.pdf)</span>
-                </button>
-              </div>
-
-              <Suspense fallback={<Skeleton className="h-40 w-full rounded-card" />}>
-                {adminUploadMode === 'article' ? (
-                  <AdminArticlesTab compact onPublished={loadHomeData} />
-                ) : (
-                  <AdminBookTab onPublished={loadHomeData} />
-                )}
-              </Suspense>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ── 1. HERO CARD ("আজকের সম্পাদকীয়") ─────────────────────────────── */}
-      {homeLoading && !featuredArticle ? (
-        <div className="rounded-[28px] overflow-hidden shadow-e2 border border-ink/10 bg-surface p-4 space-y-3.5">
-          <Skeleton className="aspect-[16/9] w-full rounded-card" />
-          <Skeleton className="h-6 w-4/5" />
-          <Skeleton className="h-4 w-1/3" />
-          <Skeleton className="h-10 w-36 rounded-full" />
-        </div>
-      ) : (
-        <Link
-          to={featuredArticle?.id ? `/article/${featuredArticle.id}` : '/article/today'}
-          className="group press hover-lift block relative rounded-[28px] overflow-hidden shadow-e2 min-h-[265px] sm:min-h-[295px] bg-[#063D2F] border border-brand/20"
-        >
-          {featuredArticle?.cover_image ? (
-            <img
-              src={upgradeCoverUrl(featuredArticle.cover_image)}
-              alt={featuredArticle.title}
-              referrerPolicy="no-referrer"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none'
-              }}
-              className="img-zoom absolute inset-0 w-full h-full object-cover object-top"
-              loading="lazy"
-            />
-          ) : (
-            <div
-              aria-hidden="true"
-              className="img-zoom absolute inset-0 bg-gradient-to-br from-[#145341] via-[#0A5C46] to-[#052920]"
-            />
-          )}
-
-          {/* Editorial Gradient Readability Overlay */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-gradient-to-t from-[#052920] via-[#084535]/72 to-[#07362A]/45 pointer-events-none"
-          />
-
-          <div className="relative z-10 min-h-[265px] sm:min-h-[295px] p-5 sm:p-6 flex flex-col justify-between">
-            {/* Top Badges */}
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-white/15 text-white border border-white/20 backdrop-blur-sm">
-                  আজকের সম্পাদকীয়
-                </span>
-                <HeroLevelBadge level={featuredArticle?.level} />
-              </div>
-              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-black/25 text-white/90 backdrop-blur-sm">
-                {toBnDigits(featuredArticle?.read_minutes || 5)} মিনিট পাঠ
-              </span>
-            </div>
-
-            {/* Bottom Headline + CTA */}
-            <div className="pt-8">
-              <h2 className="font-serif text-[23px] sm:text-[29px] font-bold text-white leading-[1.22] tracking-tight max-w-2xl line-clamp-3">
-                {featuredArticle?.title ||
-                  "Bangladesh's Digital Transformation & Global Competitiveness"}
-              </h2>
-              <p className="text-xs sm:text-sm text-white/80 font-medium mt-2">
-                {featuredArticle?.author || 'EngliPro Editorial Desk'} ·{' '}
-                {featuredArticle?.published_at
-                  ? new Date(featuredArticle.published_at).toLocaleDateString(
-                      'en-GB',
-                      { day: 'numeric', month: 'short', year: 'numeric' },
-                    )
-                  : TODAY}
-              </p>
-
-              <div className="mt-4">
-                <span className="inline-flex items-center gap-1.5 py-2.5 px-5 rounded-full bg-surface group-hover:bg-leaf text-ink font-bold text-sm shadow-e1 transition-colors">
-                  <span>পড়া শুরু করুন</span>
-                  <ChevronRight size={16} strokeWidth={2.4} className="arrow-slide" />
-                </span>
-              </div>
-            </div>
-          </div>
-        </Link>
-      )}
-
-      {/* ── 2. BENTO GRID (useDailySummary: Goal Ring + Streak + WOTD) ────── */}
-      <div className="grid grid-cols-2 sm:grid-cols-12 gap-3.5 items-stretch">
-        {/* Left Tall Emerald Goal Card */}
-        <div className="group hover-lift col-span-1 sm:col-span-5 bg-gradient-to-b from-brand to-brand-800 rounded-[26px] p-4 sm:p-5 text-white flex flex-col justify-between shadow-e2 border border-white/10 min-w-0">
-          <div>
-            <p className="text-xs sm:text-sm font-semibold text-white/90">
-              আজকের শব্দ লক্ষ্য
-            </p>
-
-            <div className="my-3 flex justify-center">
-              <ProgressRing
-                value={summaryLoading ? 0 : learnedToday}
-                max={goal || 10}
-                size={96}
-                strokeWidth={8}
-                trackClassName="text-white/20 stroke-white/20"
-                progressClassName="text-leaf stroke-leaf"
+      {/* ── 1. HERO SECTION (Classic Broadsheet Newsprint Canvas, max-w-7xl) */}
+      <section className="hero-newsprint-bg border-b border-[#3B2416]/15 pt-8 pb-14 sm:pt-12 sm:pb-20 overflow-hidden">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+          {/* Inline Admin Quick-Add Bar (Hidden in Viewer Mode) */}
+          {isAdmin && (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowAdminUploader((v) => !v)}
+                className="w-full py-3 px-4 rounded-2xl bg-leaf-soft hover:bg-leaf border border-brand/20 text-ink text-xs font-semibold flex items-center justify-between transition-colors shadow-sm press"
               >
-                {summaryLoading ? (
-                  <Skeleton className="w-12 h-6 bg-white/20 rounded-md" />
-                ) : (
-                  <div className="flex items-baseline justify-center leading-none">
-                    <span className="font-sans font-bold tabular-nums text-2xl sm:text-[28px] text-white">
-                      {learnedToday}
-                    </span>
-                    <span className="font-sans font-semibold tabular-nums text-xs text-white/75 ml-0.5">
-                      /{goal}
-                    </span>
+                <span className="flex items-center gap-2">
+                  <span className="w-6 h-6 rounded-full bg-[#1B6B5A] text-white flex items-center justify-center shrink-0">
+                    {showAdminUploader ? <ChevronUp size={14} /> : <Plus size={14} />}
+                  </span>
+                  <span>নতুন পত্রিকা, গল্পের বই বা প্যাসেজ যোগ করুন (Admin)</span>
+                </span>
+                <span className="text-xs font-semibold text-[#1B6B5A] shrink-0">
+                  {showAdminUploader ? 'বন্ধ করুন' : 'খুলুন'}
+                </span>
+              </button>
+
+              {showAdminUploader && (
+                <div className="space-y-3 animate-fade-in">
+                  <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-2xl border border-[#3B2416]/10 text-xs font-semibold shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => setAdminUploadMode('article')}
+                      className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                        adminUploadMode === 'article'
+                          ? 'bg-[#1B6B5A] text-white'
+                          : 'text-ink-2 hover:bg-[#FAF6F0]'
+                      }`}
+                    >
+                      <Newspaper size={14} />
+                      <span>পত্রিকা / আর্টিকেল</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdminUploadMode('book')}
+                      className={`py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 transition-colors ${
+                        adminUploadMode === 'book'
+                          ? 'bg-[#1B6B5A] text-white'
+                          : 'text-ink-2 hover:bg-[#FAF6F0]'
+                      }`}
+                    >
+                      <BookOpen size={14} />
+                      <span>গল্পের বই (.pdf)</span>
+                    </button>
                   </div>
-                )}
-              </ProgressRing>
+
+                  <Suspense fallback={<Skeleton className="h-40 w-full rounded-2xl" />}>
+                    {adminUploadMode === 'article' ? (
+                      <AdminArticlesTab compact onPublished={loadHomeData} />
+                    ) : (
+                      <AdminBookTab onPublished={loadHomeData} />
+                    )}
+                  </Suspense>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
+            {/* Left Column: Clean Eyebrow, Cannon Headline, CTAs & Live Stats */}
+            <div className="lg:col-span-6 space-y-6">
+              <div className="flex items-center gap-3">
+                <div className="inline-flex items-center gap-2 text-sm font-bold text-[#E14B4B] tracking-wide">
+                  <span className="w-2 h-2 rounded-full bg-[#E14B4B]" />
+                  <span>পড়া, শোনা ও অনুশীলন — সম্পূর্ণ বাংলায়</span>
+                </div>
+              </div>
+
+              <div className="relative pt-4">
+                {/* Playful Mini Cannon & Firing Ball (fires across to "জীবন্ত!") */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none hidden sm:flex items-center absolute -top-3 left-1 z-20"
+                >
+                  <div className="relative flex items-center">
+                    <svg
+                      viewBox="0 0 46 30"
+                      className="w-10 h-7 cannon-recoil drop-shadow-sm"
+                    >
+                      {/* Cannon barrel angled slightly up */}
+                      <path
+                        d="M12 15 L36 7 L38 14 L14 21 Z"
+                        fill="#1F1A17"
+                      />
+                      <circle cx="13" cy="18" r="4.5" fill="#3B2416" />
+                      {/* Gold rim */}
+                      <line
+                        x1="35"
+                        y1="7"
+                        x2="37.5"
+                        y2="14.5"
+                        stroke="#F4B41A"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                      />
+                      {/* Wooden wheel */}
+                      <circle cx="20" cy="22" r="6" fill="#7D4E2D" stroke="#3B2416" strokeWidth="2" />
+                      <circle cx="20" cy="22" r="2" fill="#F4B41A" />
+                    </svg>
+
+                    {/* Muzzle flash */}
+                    <span className="cannon-flash absolute -right-2 top-0.5 w-4 h-4 rounded-full bg-[#F4B41A] blur-[1px]" />
+
+                    {/* Flying Cannonball */}
+                    <span className="cannonball-flight absolute left-8 top-1 w-3 h-3 rounded-full bg-[#1F1A17] ring-2 ring-[#F4B41A]/70 shadow-md" />
+                  </div>
+                </div>
+
+                <h1 className="text-4xl sm:text-5xl lg:text-[56px] font-bold leading-[1.15] tracking-tight text-[#1F1A17]">
+                  ইংরেজি পড়া এখন{' '}
+                  <span className="relative inline-block">
+                    <span
+                      aria-hidden="true"
+                      className="cannon-impact-burst pointer-events-none absolute -top-2 -left-2 w-10 h-10 rounded-full border-2 border-[#F4B41A] bg-[#E14B4B]/20"
+                    />
+                    <span className="jibonto-hit text-[#E14B4B]">জীবন্ত!</span>
+                  </span>
+                </h1>
+              </div>
+
+              <p className="text-base sm:text-lg text-[#5C5047] leading-relaxed max-w-xl">
+                ক্লাসিক বই আর দৈনিক ইংরেজি পত্রিকার প্রতিটি পাতা এখানে হয়ে ওঠে সহজ ও আনন্দময়।
+                অজানা শব্দে ট্যাপ করলেই বাংলা অর্থ, সাথে Leitner ফ্ল্যাশকার্ড আর স্মার্ট কুইজ — মুখস্থ নয়, বুঝে শেখো।
+              </p>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-3.5 pt-1">
+                <a
+                  href="#bookshelf"
+                  className="press px-7 py-3.5 rounded-full bg-[#1B6B5A] hover:bg-[#145547] text-white font-bold text-base shadow-lg shadow-[#1B6B5A]/25 inline-flex items-center gap-2 transition-all"
+                >
+                  <span>বইয়ের তাক খুলে দেখো</span>
+                  <ArrowDown size={16} />
+                </a>
+                <a
+                  href="#daily-quiz"
+                  className="press px-6 py-3.5 rounded-full bg-white hover:bg-[#F2EAE0] text-[#1F1A17] border-2 border-[#3B2416]/15 font-bold text-base transition-all"
+                >
+                  আজকের কুইজ
+                </a>
+              </div>
+
+              {/* Real Live DB Stats Row */}
+              <div className="pt-6 border-t border-[#3B2416]/10 flex flex-wrap items-center gap-8 sm:gap-10">
+                <div>
+                  <div className="text-2xl sm:text-3xl font-bold text-[#1B6B5A] tabular-nums">
+                    {totalDictCount !== null ? `${toBnDigits(totalDictCount)}+` : '...'}
+                  </div>
+                  <div className="text-xs sm:text-sm font-medium text-[#6E6259]">টি শব্দ</div>
+                </div>
+                <div>
+                  <div className="text-2xl sm:text-3xl font-bold text-[#1B6B5A] tabular-nums">
+                    {homeLoading && books.length === 0 ? '...' : toBnDigits(books.length)}
+                  </div>
+                  <div className="text-xs sm:text-sm font-medium text-[#6E6259]">টি ক্লাসিক বই</div>
+                </div>
+                <div>
+                  <div className="text-2xl sm:text-3xl font-bold text-[#1B6B5A] tabular-nums">
+                    {totalArticleCount !== null ? `${toBnDigits(totalArticleCount)}+` : '...'}
+                  </div>
+                  <div className="text-xs sm:text-sm font-medium text-[#6E6259]">টি পত্রিকা পাঠ</div>
+                </div>
+              </div>
             </div>
 
-            <p className="text-center text-xs text-white/90 font-medium">
-              শব্দ শেখা হয়েছে
-            </p>
-            {summaryLoading ? (
-              <Skeleton className="w-24 h-3.5 bg-white/20 mx-auto mt-1" />
-            ) : (
-              <p className="text-center text-xs text-leaf font-semibold mt-0.5">
-                {doneToday
-                  ? 'লক্ষ্য সম্পন্ন ✓'
-                  : `আর ${toBnDigits(Math.max(0, goal - learnedToday))}টি শব্দ বাকি`}
-              </p>
-            )}
+            {/* Right Column: Illustrated Standing Book Spines + Tilted Real Book on Wood Ledge */}
+            <div className="lg:col-span-6 relative flex justify-center items-center py-4">
+              <div className="relative w-full max-w-[480px] pt-8 pb-4 px-4">
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-tr from-amber-200/35 via-teal-100/25 to-rose-200/30 rounded-full blur-3xl pointer-events-none"
+                />
+
+                {/* Badge 1: Tap-to-Translate */}
+                <div className="float-badge-1 absolute top-0 left-2 sm:left-4 z-20 bg-white/95 backdrop-blur-md px-3.5 py-2 rounded-2xl shadow-lg border border-[#3B2416]/10 flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-600 flex items-center justify-center shrink-0">
+                    <Languages size={16} />
+                  </div>
+                  <div className="text-xs font-bold text-[#1F1A17] leading-tight">
+                    ট্যাপ-টু-
+                    <br />
+                    ট্রান্সলেট
+                  </div>
+                </div>
+
+                {/* Badge 2: Audio */}
+                <div
+                  className="float-badge-2 absolute top-4 right-2 sm:right-4 z-20 bg-white/95 backdrop-blur-md w-11 h-11 rounded-2xl shadow-lg border border-[#3B2416]/10 flex items-center justify-center text-[#1B6B5A]"
+                  title="অডিও উচ্চারণ"
+                >
+                  <Volume2 size={19} />
+                </div>
+
+                {/* Badge 3: Quiz */}
+                <div className="float-badge-3 absolute -bottom-3 -right-2 sm:-right-4 z-20 bg-white/95 backdrop-blur-md px-3 py-1.5 rounded-2xl shadow-lg border border-[#3B2416]/10 flex items-center gap-2">
+                  <div className="w-6 h-6 rounded-lg bg-[#E14B4B]/15 text-[#E14B4B] flex items-center justify-center shrink-0">
+                    <Sparkles size={14} />
+                  </div>
+                  <span className="text-xs font-bold text-[#1F1A17]">স্মার্ট কুইজ</span>
+                </div>
+
+                {/* Classic Animated Broadsheet Newspaper + Standing Book Spines + Tilted Book */}
+                <div className="flex items-end justify-center gap-2 sm:gap-2.5 px-2 pr-8 sm:pr-12 relative z-10">
+                  {/* Animated Folded Classic English Newspaper */}
+                  <Link
+                    to={featuredArticle?.id ? `/article/${featuredArticle.id}` : '/articles?category=newspaper'}
+                    title={featuredArticle?.title || 'দৈনিক ইংরেজি পত্রিকা পড়ুন'}
+                    className="newspaper-breeze w-28 sm:w-32 h-36 sm:h-40 rounded-t-lg rounded-b-sm bg-[#FCF8EC] border border-[#3B2416]/20 shadow-xl p-2.5 flex flex-col justify-between text-left shrink-0 relative overflow-hidden"
+                  >
+                    <div>
+                      <div className="border-t-2 border-b border-[#1F1A17] py-0.5 text-center">
+                        <span className="font-serif font-bold text-[8px] sm:text-[9px] tracking-[0.14em] uppercase text-[#1F1A17] block truncate">
+                          {featuredArticle?.source || 'THE CHRONICLE'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[7px] font-sans font-bold uppercase tracking-wider text-[#6E6259] border-b border-[#3B2416]/15 py-0.5 mt-0.5">
+                        <span>DAILY EDITION</span>
+                        <span className="text-[#E14B4B]">LIVE</span>
+                      </div>
+                      <p className="font-serif font-bold text-[9px] sm:text-[10px] leading-[1.2] text-[#1F1A17] line-clamp-3 mt-1.5">
+                        {featuredArticle?.title || 'Fears mount over global climate targets'}
+                      </p>
+                    </div>
+
+                    {/* Miniature 2-Column Newsprint Lines + CTA */}
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-2 gap-1.5 opacity-40" aria-hidden="true">
+                        <div className="space-y-1">
+                          <div className="h-0.5 bg-[#1F1A17] rounded-full w-full" />
+                          <div className="h-0.5 bg-[#1F1A17] rounded-full w-5/6" />
+                          <div className="h-0.5 bg-[#1F1A17] rounded-full w-full" />
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-0.5 bg-[#1F1A17] rounded-full w-4/5" />
+                          <div className="h-0.5 bg-[#1F1A17] rounded-full w-full" />
+                          <div className="h-0.5 bg-[#1F1A17] rounded-full w-3/4" />
+                        </div>
+                      </div>
+                      <span className="block text-center text-[9px] font-bold bg-[#1B6B5A] text-white rounded-full py-0.5 px-1.5">
+                        পত্রিকা পড়ুন →
+                      </span>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-3 bg-gradient-to-t from-[#3B2416]/12 to-transparent"
+                    />
+                  </Link>
+
+                  <div className="w-7 sm:w-9 h-36 sm:h-40 rounded-t-md bg-gradient-to-b from-[#3B82F6] to-[#1D4ED8] shadow-md relative overflow-hidden">
+                    <div className="w-full h-2 bg-amber-300/60 absolute top-5" />
+                    <div className="w-full h-2 bg-amber-300/60 absolute bottom-6" />
+                  </div>
+                  <div className="w-7 sm:w-8 h-32 sm:h-36 rounded-t-md bg-gradient-to-b from-[#8B5CF6] to-[#6D28D9] shadow-md relative overflow-hidden">
+                    <div className="w-full h-1.5 bg-white/25 absolute top-6" />
+                  </div>
+                  <div className="w-6 sm:w-8 h-28 sm:h-32 rounded-t-md bg-gradient-to-b from-[#1B6B5A] to-[#114B3F] shadow-md relative overflow-hidden">
+                    <div className="w-full h-1.5 bg-[#F4B41A]/60 absolute top-4" />
+                  </div>
+
+                  <Link
+                    to={heroFeaturedBook?.href || '/articles?category=story'}
+                    className="ml-2 sm:ml-3 -rotate-6 hover:rotate-0 hover:-translate-y-2 transition-all duration-300 w-36 sm:w-44 h-52 sm:h-60 rounded-r-xl rounded-l-sm shadow-2xl relative overflow-hidden border border-black/15 block shrink-0 bg-gradient-to-br from-[#B93822] via-[#8C2314] to-[#5C131F]"
+                  >
+                    {heroFeaturedBook?.cover_url ? (
+                      <img
+                        src={upgradeCoverUrl(heroFeaturedBook.cover_url)}
+                        alt={heroFeaturedBook.title}
+                        className="w-full h-full object-cover block"
+                      />
+                    ) : (
+                      <div className="w-full h-full p-4 flex flex-col justify-between text-center">
+                        <span className="text-[9px] font-bold uppercase tracking-widest text-amber-200">
+                          ENGLIPRO LIBRARY
+                        </span>
+                        <div className="my-auto space-y-1.5">
+                          <p className="font-serif text-xs sm:text-sm font-bold text-amber-50 leading-tight line-clamp-3">
+                            {heroFeaturedBook?.title || 'The Apology of Socrates'}
+                          </p>
+                          <div className="w-8 h-[2px] bg-amber-300/70 mx-auto rounded-full" />
+                        </div>
+                        <span className="text-[9px] font-semibold text-amber-100/90 truncate">
+                          {heroFeaturedBook?.author || 'Plato'}
+                        </span>
+                      </div>
+                    )}
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-black/40 to-transparent"
+                    />
+                    <span className="absolute bottom-2 inset-x-2 text-center text-[10px] font-bold bg-black/50 backdrop-blur-sm text-amber-100 rounded-full py-0.5 px-2">
+                      পড়তে ক্লিক করো →
+                    </span>
+                  </Link>
+                </div>
+
+                {/* 3D Beveled Wooden Ledge */}
+                <div className="wood-ledge w-full h-5 rounded-full relative z-10 -mt-1" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── 2. 3-STEP FLOW SECTION (Warm Cream, max-w-7xl) ───────────────── */}
+      <section className="py-16 sm:py-20 bg-[#FAF6F0]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="mb-10 sm:mb-12">
+            <div className="text-sm font-bold text-[#E14B4B] mb-1.5">কীভাবে শিখবে</div>
+            <h2 className="text-3xl sm:text-4xl font-bold text-[#1F1A17] tracking-tight">
+              তিন ধাপে সব শেখা কানেক্টেড
+            </h2>
           </div>
 
-          <div className="mt-4 space-y-2">
-            {!summaryLoading && revisionRemaining > 0 && (
-              <div className="w-full py-1.5 px-2.5 rounded-full bg-gold-soft text-gold-ink text-xs font-bold text-center">
-                {toBnDigits(revisionRemaining)}টি শব্দ রিভিশন বাকি
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
+            <Link to="/articles" className="warm-card p-6 sm:p-7 relative block group">
+              <div className="absolute -top-3.5 -right-3 w-9 h-9 rounded-full bg-[#E8A317] text-white font-bold text-base flex items-center justify-center shadow-md">
+                ১
               </div>
-            )}
-            <Link
-              to={revisionRemaining > 0 ? '/daily-words?tab=review' : '/daily-words'}
-              className="press w-full py-2.5 px-3 rounded-full bg-leaf hover:brightness-95 text-ink text-xs sm:text-sm font-bold text-center block shadow-e1 transition"
-            >
-              {!summaryLoading && revisionRemaining > 0
-                ? `রিভিশন করুন (${toBnDigits(Math.min(revisionRemaining, 10))}টি)`
-                : !summaryLoading && doneToday
-                  ? 'আজকের লক্ষ্য সম্পন্ন ✓'
-                  : 'শব্দ শুরু করুন'}
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center mb-5">
+                <BookOpen size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-[#1F1A17] group-hover:text-[#1B6B5A] transition-colors mb-2">
+                বই বা পত্রিকা বাছো
+              </h3>
+              <p className="text-sm sm:text-[15px] text-[#5C5047] leading-relaxed">
+                তাক থেকে ক্লাসিক বই বা আজকের ইংরেজি পত্রিকা খোলো। পড়ার সময় যেকোনো অজানা শব্দে ট্যাপ করলেই বাংলা অর্থ ভেসে উঠবে।
+              </p>
+            </Link>
+
+            <Link to="/daily-words" className="warm-card p-6 sm:p-7 relative block group">
+              <div className="absolute -top-3.5 -right-3 w-9 h-9 rounded-full bg-[#E8A317] text-white font-bold text-base flex items-center justify-center shadow-md">
+                ২
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-teal-100 text-[#1B6B5A] flex items-center justify-center mb-5">
+                <BookmarkPlus size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-[#1F1A17] group-hover:text-[#1B6B5A] transition-colors mb-2">
+                শব্দ ভল্টে সেভ করো
+              </h3>
+              <p className="text-sm sm:text-[15px] text-[#5C5047] leading-relaxed">
+                এক ক্লিকেই নতুন শব্দ তোমার ব্যক্তিগত ভল্টে জমা হবে। Leitner স্পেসড রিপিটিশন ({leitnerIntervalText} দিন) সঠিক সময়ে মনে করিয়ে দেবে।
+              </p>
+            </Link>
+
+            <Link to="/quiz" className="warm-card p-6 sm:p-7 relative block group">
+              <div className="absolute -top-3.5 -right-3 w-9 h-9 rounded-full bg-[#E8A317] text-white font-bold text-base flex items-center justify-center shadow-md">
+                ৩
+              </div>
+              <div className="w-12 h-12 rounded-2xl bg-rose-100 text-[#E14B4B] flex items-center justify-center mb-5">
+                <Trophy size={24} />
+              </div>
+              <h3 className="text-xl font-bold text-[#1F1A17] group-hover:text-[#1B6B5A] transition-colors mb-2">
+                কুইজ খেলো, দক্ষ হও
+              </h3>
+              <p className="text-sm sm:text-[15px] text-[#5C5047] leading-relaxed">
+                প্রতিদিন মাত্র ৫ মিনিটের MCQ, ফ্ল্যাশকার্ড আর রিভিউ সেশনে শব্দগুলো স্থায়ীভাবে আয়ত্ত করে নাও।
+              </p>
             </Link>
           </div>
         </div>
+      </section>
 
-        {/* Right Column: Streak + Word of the Day */}
-        <div className="col-span-1 sm:col-span-7 flex flex-col gap-3.5 min-w-0">
-          {/* Streak Card */}
-          <Link
-            to="/progress"
-            className="group press hover-lift bg-gold-soft border border-gold/25 hover:border-gold/60 rounded-[24px] p-4 sm:p-5 flex-1 flex flex-col justify-between shadow-e1 min-w-0"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-xs sm:text-sm font-bold text-gold-ink">
-                ধারাবাহিকতা
-              </p>
-              <span
-                className={`w-9 h-9 rounded-full bg-gold/15 border border-gold/30 flex items-center justify-center text-gold-ink shrink-0 ${
-                  !summaryLoading && doneToday ? 'streak-done' : ''
-                }`}
-              >
-                <Flame size={17} />
-              </span>
-            </div>
+      {/* ── 3. FEATURE HIGHLIGHTS (Full-Width Warm Sand #F2EAE0) ─────────── */}
+      <section className="py-16 sm:py-20 bg-[#F2EAE0]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="mb-10 sm:mb-12">
+            <div className="text-sm font-bold text-[#E14B4B] mb-1.5">পাঠে যা থাকে</div>
+            <h2 className="text-3xl sm:text-4xl font-bold text-[#1F1A17] tracking-tight">
+              প্রতিটি পাঠ যেন একটি ছোট অভিযান
+            </h2>
+            <p className="text-[#5C5047] mt-2 text-base">
+              শুধু শব্দ মুখস্থ নয় — কনটেক্সট, উচ্চারণ আর নিয়মিত অনুশীলনের পূর্ণাঙ্গ অভিজ্ঞতা।
+            </p>
+          </div>
 
-            {summaryLoading ? (
-              <div className="space-y-2 mt-2">
-                <Skeleton className="h-8 w-20 bg-gold/20" />
-                <Skeleton className="h-5 w-24 rounded-full bg-gold/20" />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            <Link
+              to={featuredArticle?.id ? `/article/${featuredArticle.id}` : '/articles'}
+              className="warm-card p-6 border-t-4 border-t-[#E14B4B] block"
+            >
+              <div className="w-11 h-11 rounded-xl bg-rose-100 text-[#E14B4B] flex items-center justify-center mb-4">
+                <MousePointerClick size={20} />
               </div>
-            ) : (
-              <>
-                <div className="my-2 flex items-baseline gap-1.5">
-                  <span className="font-sans text-3xl font-bold text-ink tabular-nums leading-none">
-                    {streak}
-                  </span>
-                  <span className="text-sm font-bold text-ink-2">দিন</span>
-                </div>
+              <h3 className="text-lg font-bold text-[#1F1A17] mb-1.5">ট্যাপ-টু-ট্রান্সলেট</h3>
+              <p className="text-sm text-[#5C5047] leading-relaxed">
+                পড়ার ছন্দ না হারিয়ে যেকোনো ইংরেজি শব্দে ট্যাপ করলেই তাৎক্ষণিক বাংলা অর্থ, সমার্থক ও উদাহরণ।
+              </p>
+            </Link>
 
-                <div>
-                  {doneToday ? (
-                    <span className="inline-flex items-center px-3 py-1 rounded-full bg-leaf text-ink text-xs font-bold border border-brand/15">
-                      আজ সম্পন্ন ✓
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center px-3 py-1 rounded-full bg-surface-2 text-ink-3 text-xs font-semibold">
-                      আজকের কাজ বাকি
-                    </span>
-                  )}
-                </div>
-              </>
-            )}
-          </Link>
+            <Link
+              to="/daily-words?tab=review"
+              className="warm-card p-6 border-t-4 border-t-[#4F46E5] block"
+            >
+              <div className="w-11 h-11 rounded-xl bg-indigo-100 text-[#4F46E5] flex items-center justify-center mb-4">
+                <Layers size={20} />
+              </div>
+              <h3 className="text-lg font-bold text-[#1F1A17] mb-1.5">লেইটনার ফ্ল্যাশকার্ড</h3>
+              <p className="text-sm text-[#5C5047] leading-relaxed">
+                বৈজ্ঞানিক স্পেসড রিপিটিশন ({leitnerIntervalText} দিন) পদ্ধতিতে ভুলে যাওয়ার আগেই রিভিশন।
+              </p>
+            </Link>
 
-          {/* Word of the Day Card */}
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => setWotdPopupOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                setWotdPopupOpen(true)
-              }
-            }}
-            className="group hover-lift bg-surface rounded-[24px] p-4 sm:p-5 border border-ink/10 hover:border-brand/40 shadow-e1 flex-1 flex flex-col justify-between cursor-pointer text-left min-w-0"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold tracking-wider uppercase text-ink-3">
-                Word of the Day
-              </span>
-              {featuredWord && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    playPronunciation(featuredWord.word)
-                  }}
-                  aria-label="উচ্চারণ শুনুন"
-                  title="উচ্চারণ শুনুন"
-                  className="press w-9 h-9 rounded-full bg-brand-50 hover:bg-brand text-brand hover:text-white flex items-center justify-center transition-colors shrink-0"
-                >
-                  <Volume2 size={16} />
-                </button>
-              )}
-            </div>
+            <Link
+              to="/articles?category=newspaper"
+              className="warm-card p-6 border-t-4 border-t-[#1B6B5A] block"
+            >
+              <div className="w-11 h-11 rounded-xl bg-teal-100 text-[#1B6B5A] flex items-center justify-center mb-4">
+                <Newspaper size={20} />
+              </div>
+              <h3 className="text-lg font-bold text-[#1F1A17] mb-1.5">দৈনিক ইংরেজি পত্রিকা</h3>
+              <p className="text-sm text-[#5C5047] leading-relaxed">
+                BCS ও IELTS উপযোগী সম্পাদকীয়, সাথে ৪টি শান্ত রিডার থিম ও তোমার জানা শব্দের ম্যাচ হার।
+              </p>
+            </Link>
 
-            <div className="my-1.5 min-w-0">
-              {homeLoading && !featuredWord ? (
-                <div className="space-y-2">
-                  <Skeleton className="h-6 w-24" />
-                  <Skeleton className="h-4 w-full" />
-                </div>
-              ) : (
-                <>
-                  <p className="font-serif text-2xl font-bold text-ink group-hover:text-brand transition-colors leading-tight break-words">
-                    {featuredWord?.word || 'eloquent'}
-                  </p>
-                  <p className="text-xs sm:text-sm text-ink-2 mt-1 font-medium line-clamp-2">
-                    {featuredWord?.bangla_meaning || 'বাগ্মী, প্রাঞ্জল ও সুবক্তা'}
-                  </p>
-                </>
-              )}
-            </div>
+            <Link to="/quiz" className="warm-card p-6 border-t-4 border-t-[#9333EA] block">
+              <div className="w-11 h-11 rounded-xl bg-purple-100 text-[#9333EA] flex items-center justify-center mb-4">
+                <Brain size={20} />
+              </div>
+              <h3 className="text-lg font-bold text-[#1F1A17] mb-1.5">স্মার্ট কুইজ ইঞ্জিন</h3>
+              <p className="text-sm text-[#5C5047] leading-relaxed">
+                অর্থ যাচাই, সমার্থক শব্দ ও দুর্বল শব্দের ওপর আলাদা অনুশীলন করে প্রস্তুতি ঝালিয়ে নাও।
+              </p>
+            </Link>
 
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-brand w-fit mt-1">
-              <span>বিস্তারিত</span>
-              <ArrowRight size={14} className="arrow-slide" />
-            </span>
+            <button
+              type="button"
+              onClick={() => setWotdPopupOpen(true)}
+              className="warm-card p-6 border-t-4 border-t-[#10B981] text-left w-full block"
+            >
+              <div className="w-11 h-11 rounded-xl bg-emerald-100 text-[#10B981] flex items-center justify-center mb-4">
+                <Volume2 size={20} />
+              </div>
+              <h3 className="text-lg font-bold text-[#1F1A17] mb-1.5">অডিও উচ্চারণ ও WOTD</h3>
+              <p className="text-sm text-[#5C5047] leading-relaxed">
+                প্রতিটি শব্দের সঠিক IPA ও নেটিভ অডিও উচ্চারণ, সাথে আজকের শব্দ ({featuredWord?.word || 'eloquent'})।
+              </p>
+            </button>
+
+            <Link to="/words" className="warm-card p-6 border-t-4 border-t-[#E8A317] block">
+              <div className="w-11 h-11 rounded-xl bg-amber-100 text-[#D97706] flex items-center justify-center mb-4">
+                <Target size={20} />
+              </div>
+              <h3 className="text-lg font-bold text-[#1F1A17] mb-1.5">ব্যক্তিগত শব্দ ভল্ট</h3>
+              <p className="text-sm text-[#5C5047] leading-relaxed">
+                দৈনিক শব্দ লক্ষ্য আর স্ট্রিক ট্র্যাকারের মাধ্যমে প্রতিদিন একটু একটু করে এগিয়ে যাও।
+              </p>
+            </Link>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* ── 3. SMART 3-TAB CABINET (বই · পত্রিকা · শব্দ ভল্ট) ─────────────── */}
+      {/* ── 4. SIGNATURE FULL-WIDTH WOODEN BOOKSHELF ("আমার বইয়ের তাক") ──── */}
       <HomeSmartCabinet
         books={books}
         articles={articles}
@@ -891,496 +1017,356 @@ export default function Home() {
         loading={homeLoading}
       />
 
-      {/* ── 4. INTERACTIVE 2-COLUMN ROW (12-col: 7 + 5) ──────────────────── */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
-        {/* Left (7 cols): Compact 1-Question Quick Check (Zero SRS mutation) */}
-        <div className="md:col-span-7 bg-surface rounded-[26px] p-5 border border-ink/10 shadow-e1 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-brand-50 text-brand text-xs font-bold">
-                <CircleCheck size={14} />
-                <span>দ্রুত শব্দ যাচাই</span>
-              </span>
-              <span className="text-xs font-semibold text-ink-3">
-                ১-মিনিট অনুশীলন
-              </span>
-            </div>
+      {/* ── 5. WARM CREAM SPOTLIGHT & INTERACTIVE DAILY QUIZ ────────────────── */}
+      <section id="daily-quiz" className="scroll-mt-16 bg-[#FAF6F0] text-[#1F1A17] py-16 sm:py-24">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+            {/* Left Column: Spotlight Copy, Quote, Real Daily Goal & Weekly Rhythm */}
+            <div className="lg:col-span-5 space-y-6">
+              <div className="text-xs sm:text-sm font-bold text-[#E14B4B] tracking-wider uppercase">
+                প্রতিদিনের অনুশীলন
+              </div>
+              <h2 className="text-3xl sm:text-4xl font-bold leading-tight text-[#1F1A17]">
+                মাত্র ৫ মিনিটের কুইজ, হাজার শব্দের দখল
+              </h2>
+              <blockquote className="border-l-4 border-[#1B6B5A] pl-4 italic text-[#5C5047] text-base leading-relaxed">
+                &ldquo;প্রতিদিন {toBnDigits(currentDailyGoal)}টি নতুন শব্দ কনটেক্সটে পড়া আর ৫ মিনিট রিভিশন — এটাই ইংরেজিতে সাবলীল হওয়ার সবচেয়ে কার্যকর উপায়।&rdquo;
+              </blockquote>
 
-            {currentQuickQ ? (
-              <>
-                <div className="flex items-baseline justify-between gap-2 mb-3">
-                  <h3 className="font-serif text-2xl font-bold text-ink">
-                    {currentQuickQ.word}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => playPronunciation(currentQuickQ.word)}
-                    aria-label="উচ্চারণ শুনুন"
-                    className="press w-8 h-8 rounded-full bg-brand-50 text-brand flex items-center justify-center shrink-0"
-                  >
-                    <Volume2 size={14} />
-                  </button>
+              {/* Real Live Daily Word Goal Card (Warm White Card) */}
+              <div className="warm-card p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-[#E6F4EF] text-[#1B6B5A] flex items-center justify-center shrink-0">
+                      <Target size={19} />
+                    </div>
+                    <div>
+                      <div className="text-xs text-[#6E6259] font-medium">আজকের শব্দ লক্ষ্য</div>
+                      <div className="text-lg font-bold tabular-nums text-[#1F1A17]">
+                        {toBnDigits(learnedToday)} / {toBnDigits(goal || 10)}টি শব্দ
+                      </div>
+                    </div>
+                  </div>
+                  <div className="px-3 py-1 rounded-full bg-amber-100 border border-amber-300/60 text-amber-800 text-xs font-bold tabular-nums">
+                    {toBnDigits(streak)} দিন স্ট্রিক
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {currentQuickQ.options.map((opt, idx) => {
-                    const answered = quickChoice !== null
-                    let btnClass =
-                      'bg-paper border-ink/10 text-ink hover:border-brand/50'
-                    if (answered) {
-                      if (idx === currentQuickQ.correctIndex) {
-                        btnClass = 'bg-leaf-soft border-brand text-ink font-bold'
-                      } else if (idx === quickChoice) {
-                        btnClass = 'bg-terra-soft border-terra text-terra'
-                      } else {
-                        btnClass = 'bg-paper border-ink/10 opacity-55'
-                      }
-                    }
+                <div className="w-full h-2.5 rounded-full bg-[#F2EAE0] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#1B6B5A] to-[#2BB673] transition-all duration-500"
+                    style={{
+                      width: `${Math.min(100, Math.round((learnedToday / (goal || 10)) * 100))}%`,
+                    }}
+                  />
+                </div>
 
-                    return (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs text-[#6E6259]">
+                    {doneToday
+                      ? 'আজকের দৈনিক লক্ষ্য সম্পন্ন হয়েছে!'
+                      : revisionRemaining > 0
+                        ? `${toBnDigits(revisionRemaining)}টি শব্দ রিভিশন বাকি আছে`
+                        : `আর ${toBnDigits(Math.max(0, (goal || 10) - learnedToday))}টি শব্দ শিখলেই লক্ষ্য পূরণ!`}
+                  </p>
+                  {user ? (
+                    <div className="inline-flex items-center gap-1">
+                      {([5, 10, 20] as const).map((val) => {
+                        const active = currentDailyGoal === val
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            disabled={updatingGoal}
+                            onClick={() => void handleQuickDailyGoalChange(val)}
+                            className={`press px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors disabled:opacity-60 ${
+                              active
+                                ? 'bg-[#1B6B5A] text-white border-[#1B6B5A]'
+                                : 'bg-[#FAF6F0] text-[#5C5047] border-[#3B2416]/15 hover:border-[#1B6B5A]/40'
+                            }`}
+                          >
+                            {toBnDigits(val)}টি
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <Link to="/more" className="text-xs font-bold text-[#1B6B5A] hover:underline">
+                      লক্ষ্য সেট করুন →
+                    </Link>
+                  )}
+                </div>
+
+                {goalFeedback && (
+                  <p className="text-xs font-semibold text-[#1B6B5A]">{goalFeedback}</p>
+                )}
+
+                {/* Weekly 7-Day Rhythm inside Goal Card */}
+                <div className="pt-3 border-t border-[#3B2416]/10">
+                  <div className="flex items-center justify-between text-[11px] text-[#6E6259] mb-2">
+                    <span className="font-semibold">সাপ্তাহিক চর্চা</span>
+                    <span>
+                      {user ? `${toBnDigits(activeDaysCount)}/৭ দিন সক্রিয়` : 'লগইন করলে ট্র্যাক হবে'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-7 gap-1.5 text-center">
+                    {weeklyDays.map((day) => (
+                      <div key={day.dateIso} className="flex flex-col items-center gap-1">
+                        <span
+                          className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+                            day.active && day.isToday
+                              ? 'bg-[#C6F68D] text-[#1F1A17] ring-2 ring-[#1B6B5A]'
+                              : day.active
+                                ? 'bg-[#1B6B5A] text-white'
+                                : day.isToday
+                                  ? 'bg-[#E6F4EF] border-2 border-[#1B6B5A] text-[#1B6B5A]'
+                                  : 'bg-[#F2EAE0] text-[#6E6259]'
+                          }`}
+                        >
+                          {day.active ? <Check size={12} strokeWidth={2.6} /> : '–'}
+                        </span>
+                        <span
+                          className={`text-[11px] ${
+                            day.isToday ? 'font-bold text-[#1B6B5A]' : 'text-[#6E6259]'
+                          }`}
+                        >
+                          {day.label}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Interactive Quick MCQ Quiz Widget (Clean White Card) */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="bg-white border border-[#3B2416]/10 rounded-3xl p-6 sm:p-8 shadow-xl shadow-[#3B2416]/5">
+                <div className="flex items-center justify-between mb-6">
+                  <span className="px-3.5 py-1 rounded-full bg-[#E6F4EF] text-[#1B6B5A] text-xs font-bold inline-flex items-center gap-1.5">
+                    <Zap size={14} /> দ্রুত শব্দ যাচাই (Quick MCQ)
+                  </span>
+                  <span className="text-xs font-semibold text-[#6E6259]">
+                    ১-মিনিট অনুশীলন
+                  </span>
+                </div>
+
+                {currentQuickQ ? (
+                  <>
+                    <div className="flex items-center justify-between gap-4 mb-6">
+                      <div>
+                        <div className="text-xs text-[#6E6259] mb-1">
+                          এই শব্দটির সঠিক বাংলা অর্থ কোনটি?
+                        </div>
+                        <h3 className="font-serif text-3xl sm:text-4xl font-bold text-[#1F1A17]">
+                          {currentQuickQ.word}
+                        </h3>
+                      </div>
                       <button
-                        key={`${currentQuickQ.id}_${idx}`}
                         type="button"
-                        onClick={() => {
-                          if (quickChoice === null) setQuickChoice(idx)
-                        }}
-                        className={`press text-left px-3.5 py-2.5 rounded-xl border text-xs font-medium transition-colors ${btnClass}`}
+                        onClick={() => playPronunciation(currentQuickQ.word)}
+                        className="w-12 h-12 rounded-2xl bg-[#E6F4EF] hover:bg-[#1B6B5A] text-[#1B6B5A] hover:text-white flex items-center justify-center transition-all active:scale-95"
+                        title="উচ্চারণ শোনো"
+                        aria-label="উচ্চারণ শুনুন"
                       >
-                        {opt}
+                        <Volume2 size={20} />
                       </button>
-                    )
-                  })}
-                </div>
-              </>
-            ) : (
-              <div className="py-4 text-xs text-ink-3">
-                শব্দভাণ্ডার লোড হলেই দ্রুত যাচাই চালু হবে।
-              </div>
-            )}
-          </div>
+                    </div>
 
-          <div className="mt-4 pt-3 border-t border-ink/10 flex items-center justify-between gap-2">
-            <Link
-              to="/quiz"
-              className="press text-xs font-bold text-brand hover:underline"
-            >
-              পূর্ণ কুইজ ইঞ্জিন খুলুন →
-            </Link>
-            {quickChoice !== null ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuickIdx((i) => i + 1)
-                  setQuickChoice(null)
-                }}
-                className="press px-3.5 py-1.5 rounded-full bg-brand text-white text-xs font-bold"
-              >
-                পরের প্রশ্ন →
-              </button>
-            ) : (
-              <span className="text-xs text-ink-3">সঠিক অর্থ বেছে নিন</span>
-            )}
-          </div>
-        </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {currentQuickQ.options.map((opt, idx) => {
+                        const answered = quickChoice !== null
+                        let btnClass =
+                          'bg-[#FAF6F0] hover:bg-[#F2EAE0] border-[#3B2416]/12 text-[#1F1A17]'
+                        if (answered) {
+                          if (idx === currentQuickQ.correctIndex) {
+                            btnClass =
+                              'bg-[#E6F4EF] border-[#1B6B5A] text-[#1B6B5A] font-bold'
+                          } else if (idx === quickChoice) {
+                            btnClass =
+                              'bg-rose-50 border-[#E14B4B] text-[#E14B4B] font-bold'
+                          } else {
+                            btnClass = 'bg-[#FAF6F0] border-[#3B2416]/10 text-[#6E6259] opacity-60'
+                          }
+                        }
 
-        {/* Right (5 cols): Real Weekly Practice Rhythm + Dynamic VOCAB_TRACKS */}
-        <div className="md:col-span-5 bg-surface rounded-[26px] p-5 border border-ink/10 shadow-e1 flex flex-col justify-between gap-4">
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <span className="text-xs font-bold text-brand">সাপ্তাহিক চর্চা</span>
-              <span className="text-xs font-semibold text-ink-3">
-                {user
-                  ? `${toBnDigits(activeDaysCount)}/৭ দিন সক্রিয়`
-                  : 'লগইন করলে ট্র্যাক হবে'}
-              </span>
-            </div>
+                        return (
+                          <button
+                            key={`${currentQuickQ.id}_${idx}`}
+                            type="button"
+                            onClick={() => {
+                              if (quickChoice === null) setQuickChoice(idx)
+                            }}
+                            className={`p-4 rounded-2xl border text-left text-sm sm:text-base font-semibold transition-all flex items-center gap-2.5 ${btnClass}`}
+                          >
+                            <span
+                              className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
+                                answered && idx === currentQuickQ.correctIndex
+                                  ? 'bg-[#1B6B5A] text-white'
+                                  : answered && idx === quickChoice
+                                    ? 'bg-[#E14B4B] text-white'
+                                    : 'bg-white border border-[#3B2416]/15 text-[#5C5047]'
+                              }`}
+                            >
+                              {['ক', 'খ', 'গ', 'ঘ'][idx] ?? idx + 1}
+                            </span>
+                            <span className="flex-1 leading-snug">{opt}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <div className="py-8 text-sm text-[#6E6259]">
+                    শব্দভাণ্ডার লোড হলেই দ্রুত যাচাই চালু হবে।
+                  </div>
+                )}
 
-            <div className="grid grid-cols-7 gap-1.5 text-center">
-              {weeklyDays.map((day) => (
-                <div key={day.dateIso} className="flex flex-col items-center gap-1">
-                  <span
-                    className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold ${
-                      day.active && day.isToday
-                        ? 'bg-leaf text-ink ring-2 ring-brand'
-                        : day.active
-                          ? 'bg-brand text-leaf'
-                          : day.isToday
-                            ? 'border border-dashed border-brand text-brand'
-                            : 'bg-surface-2 text-ink-3'
-                    }`}
+                <div className="mt-6 pt-5 border-t border-[#3B2416]/10 flex flex-wrap items-center justify-between gap-3">
+                  <Link
+                    to="/quiz"
+                    className="text-xs sm:text-sm font-bold text-[#1B6B5A] hover:underline"
                   >
-                    {day.active ? <Check size={14} strokeWidth={2.6} /> : '–'}
-                  </span>
-                  <span
-                    className={`text-xs ${
-                      day.isToday ? 'font-bold text-brand' : 'text-ink-3'
-                    }`}
-                  >
-                    {day.label}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 1-Tap Word Vault Track Shortcuts (Dynamic VOCAB_TRACKS + Saved Words) */}
-          <div className="pt-3.5 border-t border-ink/10 space-y-2">
-            <span className="text-xs font-bold text-ink-3 block">
-              শব্দ ভল্ট ট্র্যাক (১-ট্যাপ)
-            </span>
-            <div className="flex flex-wrap gap-2">
-              {VOCAB_TRACKS.map((track, idx) => (
-                <Link
-                  key={track.id}
-                  to={`/daily-words?track=${encodeURIComponent(track.id)}`}
-                  className={`press px-3 py-1.5 rounded-full text-xs font-bold transition-colors ${
-                    idx % 2 === 0
-                      ? 'bg-brand-50 hover:bg-brand text-brand hover:text-white'
-                      : 'bg-gold-soft hover:bg-gold text-gold-ink hover:text-ink'
-                  }`}
-                >
-                  {track.labelBn}
-                </Link>
-              ))}
-              <Link
-                to="/daily-words?tab=learned"
-                className="press px-3 py-1.5 rounded-full bg-surface-2 hover:bg-ink hover:text-white text-ink text-xs font-bold transition-colors"
-              >
-                সেভড শব্দ
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── 5A. THREE STEPS IN CONTEXT ──────────────────────────────────── */}
-      <section className="pt-2 space-y-5">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <span className="text-xs font-bold text-terra tracking-wide block mb-1">
-              কীভাবে শিখবে
-            </span>
-            <h2 className="font-bold text-2xl sm:text-[28px] text-ink leading-tight tracking-tight">
-              তিন ধাপে শব্দ শেখো <span className="hl-mark">কনটেক্সটে</span>
-            </h2>
-          </div>
-          <Link
-            to="/daily-words?tab=review"
-            className="group press text-xs font-bold text-brand inline-flex items-center gap-1"
-          >
-            <span>Leitner রিভিশন দেখুন</span>
-            <ArrowRight size={14} className="arrow-slide" />
-          </Link>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-2">
-          <Link
-            to="/articles"
-            className="art-card press group relative text-left p-6 pt-7 flex flex-col justify-between"
-          >
-            <span className="absolute -top-3.5 right-5 w-9 h-9 rounded-full bg-[#F59E0B] text-ink font-bold text-sm flex items-center justify-center shadow-md ring-4 ring-paper">
-              ১
-            </span>
-            <div className="mb-4 w-11 h-11 rounded-2xl bg-sky-100 text-sky-800 border border-ink/10 flex items-center justify-center">
-              <BookOpen size={22} />
-            </div>
-            <div>
-              <h3 className="font-bold text-base sm:text-lg text-ink group-hover:text-brand transition-colors">
-                বই বা পত্রিকা বাছো
-              </h3>
-              <p className="text-xs sm:text-[13px] text-ink-3 mt-2 leading-relaxed">
-                আলাদা তালিকা মুখস্থ না করে গল্পের বই, ক্লাসিক সাহিত্য বা সম্পাদকীয় খুলে স্বাভাবিকভাবে পড়া শুরু করো।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to={featuredArticle?.id ? `/article/${featuredArticle.id}` : '/article/today'}
-            className="art-card press group relative text-left p-6 pt-7 flex flex-col justify-between"
-          >
-            <span className="absolute -top-3.5 right-5 w-9 h-9 rounded-full bg-[#F59E0B] text-ink font-bold text-sm flex items-center justify-center shadow-md ring-4 ring-paper">
-              ২
-            </span>
-            <div className="mb-4 w-11 h-11 rounded-2xl bg-pink-100 text-pink-800 border border-ink/10 flex items-center justify-center">
-              <MousePointerClick size={22} />
-            </div>
-            <div>
-              <h3 className="font-bold text-base sm:text-lg text-ink group-hover:text-brand transition-colors">
-                শব্দে ট্যাপ করে সেভ করো
-              </h3>
-              <p className="text-xs sm:text-[13px] text-ink-3 mt-2 leading-relaxed">
-                যেকোনো অজানা ইংরেজি শব্দে চাপ দিলেই বাংলা অর্থ, IPA ও অডিও উচ্চারণ আসবে — এক ক্লিকেই ভল্টে সেভ।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to="/daily-words?tab=review"
-            className="art-card press group relative text-left p-6 pt-7 flex flex-col justify-between"
-          >
-            <span className="absolute -top-3.5 right-5 w-9 h-9 rounded-full bg-[#F59E0B] text-ink font-bold text-sm flex items-center justify-center shadow-md ring-4 ring-paper">
-              ৩
-            </span>
-            <div className="mb-4 w-11 h-11 rounded-2xl bg-indigo-100 text-indigo-800 border border-ink/10 flex items-center justify-center">
-              <GraduationCap size={22} />
-            </div>
-            <div>
-              <h3 className="font-bold text-base sm:text-lg text-ink group-hover:text-brand transition-colors">
-                রিভিশন ও কুইজ দাও
-              </h3>
-              <p className="text-xs sm:text-[13px] text-ink-3 mt-2 leading-relaxed">
-                সেভ করা শব্দগুলো {leitnerIntervalText} দিন বিরতিতে ফ্ল্যাশকার্ড ও কুইজে ফিরে এসে চর্চা পাকা করে।
-              </p>
-            </div>
-          </Link>
-        </div>
-      </section>
-
-      {/* ── 5B. WARM SAND BAND ("পাঠে যা থাকে") ──────────────────────────── */}
-      <section className="rounded-[30px] bg-[#EFE5D1] border border-ink/10 p-5 sm:p-8 space-y-6">
-        <div>
-          <span className="text-xs font-bold text-terra tracking-wide block mb-1">
-            পাঠে যা থাকে
-          </span>
-          <h2 className="font-bold text-2xl sm:text-[28px] text-ink leading-tight tracking-tight">
-            প্রতিটি পাঠ যেন একটি পূর্ণাঙ্গ অভিজ্ঞতা
-          </h2>
-          <p className="text-xs sm:text-sm text-ink-2 mt-1.5">
-            বই আর পত্রিকার মূল লেখাই থাকে — শুধু বোঝা ও অনুশীলন হয় আরও সহজ।
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-          <Link
-            to={featuredArticle?.id ? `/article/${featuredArticle.id}` : '/articles'}
-            className="art-card press text-left p-5 border-t-[4px] border-t-[#EC4899] flex flex-col gap-2.5"
-          >
-            <span className="w-9 h-9 rounded-xl bg-pink-100 text-pink-700 flex items-center justify-center">
-              <Languages size={18} />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-ink">ট্যাপ-টু-ট্রান্সলেট</h3>
-              <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                অজানা ইংরেজি শব্দে ছুঁলেই তাৎক্ষণিক বাংলা অর্থ, উচ্চারণ ও বাক্যে ব্যবহার।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to="/articles?category=story"
-            className="art-card press text-left p-5 border-t-[4px] border-t-[#7C3AED] flex flex-col gap-2.5"
-          >
-            <span className="w-9 h-9 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center">
-              <BookOpenCheck size={18} />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-ink">খোলা বই ও ডায়াগ্রাম</h3>
-              <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                অধ্যায়ভিত্তিক বইয়ের কভার, সূচিপত্র আর ঝকঝকে চার্ট সরাসরি রিডারে।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to="/daily-words?tab=review"
-            className="art-card press text-left p-5 border-t-[4px] border-t-[#0EA5E9] flex flex-col gap-2.5"
-          >
-            <span className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
-              <Layers size={18} />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-ink">Leitner ৫-বক্স</h3>
-              <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                {leitnerIntervalText} দিন বিরতিতে রিভিশন — যেগুলো কঠিন লাগে, সেগুলো আগে ফিরে আসে।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to="/daily-words?track=ielts"
-            className="art-card press text-left p-5 border-t-[4px] border-t-[#10B981] flex flex-col gap-2.5"
-          >
-            <span className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
-              <Sparkles size={18} />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-ink">IELTS ও Barron&apos;s 800</h3>
-              <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                একই দৈনিক লুপে পরীক্ষার উপযোগী শব্দ ট্র্যাক বদলে প্রস্তুতি।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to="/quiz"
-            className="art-card press text-left p-5 border-t-[4px] border-t-[#F59E0B] flex flex-col gap-2.5"
-          >
-            <span className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
-              <CheckSquare size={18} />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-ink">কুইজ ও মূল্যায়ন</h3>
-              <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                অর্থ, সমার্থক শব্দ ও দ্রুত মূল্যায়ন — ভুল শব্দ রিভিশনে যুক্ত হয়।
-              </p>
-            </div>
-          </Link>
-
-          <Link
-            to={books[0] ? books[0].href : '/articles'}
-            className="art-card press text-left p-5 border-t-[4px] border-t-[#F97316] flex flex-col gap-2.5"
-          >
-            <span className="w-9 h-9 rounded-xl bg-orange-100 text-orange-700 flex items-center justify-center">
-              <MoonStar size={18} />
-            </span>
-            <div>
-              <h3 className="font-bold text-base text-ink">Paper · Sepia · Night</h3>
-              <p className="text-xs text-ink-3 mt-1 leading-relaxed">
-                দিনে বা রাতে চোখের আরামের জন্য ৩টি শান্ত রিডার থিম ও ফন্ট কন্ট্রোল।
-              </p>
-            </div>
-          </Link>
-        </div>
-      </section>
-
-      {/* ── 5C. DAILY GOAL & VAULT ROUTINE ──────────────────────────────── */}
-      <section className="pt-2 pb-2 grid grid-cols-1 md:grid-cols-12 gap-7 items-center">
-        <div className="md:col-span-7 space-y-4">
-          <div>
-            <span className="text-xs font-bold text-terra tracking-wide block mb-1">
-              দৈনিক লক্ষ্য ও ভল্ট রুটিন
-            </span>
-            <h2 className="font-bold text-2xl sm:text-[30px] text-ink leading-[1.24] tracking-tight">
-              নিজের সময় বুঝে লক্ষ্য ঠিক করো, চাপ ছাড়াই এগোও
-            </h2>
-          </div>
-
-          <p className="text-xs sm:text-sm text-ink-3 leading-relaxed">
-            শব্দ ভল্টে{' '}
-            {VOCAB_TRACKS.map((t, i) => (
-              <span key={t.id}>
-                <strong className="text-ink">{t.labelBn}</strong>
-                {i < VOCAB_TRACKS.length - 1 ? ', ' : ''}
-              </span>
-            ))}{' '}
-            ট্র্যাক রয়েছে। পছন্দের ট্র্যাক ও দৈনিক লক্ষ্য বেছে নিলেই আপনার আজকের সেট ও রিভিশন রুটিন সাজানো থাকবে।
-          </p>
-
-          <ul className="space-y-2 text-xs sm:text-sm font-medium text-ink">
-            <li className="flex items-center gap-2.5">
-              <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center shrink-0">
-                <Check size={12} strokeWidth={3} />
-              </span>
-              <span>
-                বর্তমান দৈনিক লক্ষ্য:{' '}
-                <strong className="text-brand">
-                  প্রতিদিন {toBnDigits(currentDailyGoal)}টি শব্দ
-                </strong>
-              </span>
-            </li>
-            <li className="flex items-center gap-2.5">
-              <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center shrink-0">
-                <Check size={12} strokeWidth={3} />
-              </span>
-              <span>লক্ষ্য পূরণ হলেই ধারাবাহিকতা (Streak) বাড়ে ও নতুন সেট খোলে</span>
-            </li>
-            <li className="flex items-center gap-2.5">
-              <span className="w-5 h-5 rounded-full bg-brand text-white flex items-center justify-center shrink-0">
-                <Check size={12} strokeWidth={3} />
-              </span>
-              <span>মোবাইল ও ডেস্কটপে একই অগ্রগতি সিঙ্ক থাকে</span>
-            </li>
-          </ul>
-
-          <div className="pt-1 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-ink-3">লক্ষ্য বদলান:</span>
-            {user ? (
-              <div className="inline-flex items-center gap-1.5 flex-wrap">
-                {([5, 10, 20] as const).map((val) => {
-                  const active = currentDailyGoal === val
-                  return (
+                    পূর্ণ কুইজ ইঞ্জিন খুলুন →
+                  </Link>
+                  {quickChoice !== null ? (
                     <button
-                      key={val}
                       type="button"
-                      disabled={updatingGoal}
-                      onClick={() => void handleQuickDailyGoalChange(val)}
-                      className={`press px-3 py-1 rounded-full text-xs font-bold border transition-colors disabled:opacity-60 ${
-                        active
-                          ? 'bg-brand text-white border-brand shadow-e1'
-                          : 'bg-surface text-ink-2 border-ink/15 hover:border-brand/50'
-                      }`}
+                      onClick={() => {
+                        setQuickIdx((i) => i + 1)
+                        setQuickChoice(null)
+                      }}
+                      className="px-5 py-2 rounded-full bg-[#1B6B5A] hover:bg-[#145547] text-white text-xs sm:text-sm font-bold transition-all active:scale-95"
                     >
-                      {toBnDigits(val)}টি
+                      পরবর্তী প্রশ্ন →
                     </button>
-                  )
-                })}
+                  ) : (
+                    <span className="text-xs sm:text-sm text-[#6E6259]">
+                      সঠিক উত্তর বেছে নিন
+                    </span>
+                  )}
+                </div>
               </div>
-            ) : (
-              <Link
-                to="/more"
-                className="text-xs font-bold text-brand hover:underline"
-              >
-                সেটিংস থেকে লক্ষ্য ঠিক করুন →
-              </Link>
-            )}
-            {goalFeedback && (
-              <span className="text-xs font-semibold text-brand">
-                {goalFeedback}
-              </span>
-            )}
-          </div>
-        </div>
 
-        <div className="md:col-span-5 flex flex-col items-center justify-center gap-5">
-          <div className="flex items-center justify-center gap-3.5 py-2">
-            <Link
-              to="/daily-words"
-              title="শব্দ ভল্ট"
-              className="sticker-tile press w-20 h-20 sm:w-24 sm:h-24 -rotate-3 flex items-center justify-center text-sky-700"
-            >
-              <BookOpen size={34} />
-            </Link>
-            <Link
-              to="/quiz"
-              title="দৈনিক লক্ষ্য ও কুইজ"
-              className="sticker-tile press w-20 h-20 sm:w-24 sm:h-24 translate-y-2 rotate-1 flex items-center justify-center text-brand"
-            >
-              <Target size={36} />
-            </Link>
-            <Link
-              to="/progress"
-              title="ধারাবাহিকতা"
-              className="sticker-tile press w-20 h-20 sm:w-24 sm:h-24 -rotate-2 flex items-center justify-center text-gold-ink"
-            >
-              <Flame size={34} />
-            </Link>
+              {/* 1-Tap Vocab Track Shortcuts */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-xs font-bold text-[#6E6259] mr-1">ট্র্যাক:</span>
+                {VOCAB_TRACKS.map((track) => (
+                  <Link
+                    key={track.id}
+                    to={`/daily-words?track=${encodeURIComponent(track.id)}`}
+                    className="px-3.5 py-1.5 rounded-full bg-white hover:bg-[#1B6B5A] border border-[#3B2416]/12 text-xs font-bold text-[#1F1A17] hover:text-white shadow-sm transition-colors"
+                  >
+                    {track.labelBn}
+                  </Link>
+                ))}
+                <Link
+                  to="/words"
+                  className="px-3.5 py-1.5 rounded-full bg-amber-100 hover:bg-[#F4B41A] border border-amber-300/60 text-xs font-bold text-amber-900 transition-colors"
+                >
+                  সেভড ভল্ট ({toBnDigits(savedWordsCount)})
+                </Link>
+              </div>
+            </div>
           </div>
-
-          <Link
-            to="/daily-words"
-            className="press px-5 py-2.5 rounded-full bg-brand hover:bg-brand-800 text-white text-xs sm:text-sm font-bold shadow-e1 transition-colors"
-          >
-            শব্দ ভল্ট ও ট্র্যাক খুলুন →
-          </Link>
         </div>
       </section>
 
-      {/* ── 5D. WARM DARK EDITORIAL FOOTER BAND (No Landing Page Preview Button) */}
-      <footer className="rounded-[24px] bg-[#1E1A16] text-paper/85 px-6 py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-sm font-bold text-paper">
-            <span className="text-[#F59E0B]">EngliPro</span> — বই, পত্রিকা ও কনটেক্সচুয়াল ভোকাবুলারি শেখার প্ল্যাটফর্ম।
-          </p>
-          <p className="text-xs text-paper/70">
-            নিয়মিত পড়া, ট্যাপ করে অর্থ জানা এবং Leitner ৫-বক্সে ({leitnerIntervalText} দিন) স্থায়ী চর্চা।
-          </p>
+      {/* ── 6. FULL-WIDTH DEEP EMERALD 4-COLUMN FOOTER ────────────────────── */}
+      <footer className="bg-[#123D33] text-emerald-100/80 py-14 border-t border-white/10">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-10 pb-10 border-b border-white/15">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2.5 text-white">
+                <div className="w-8 h-8 rounded-lg bg-[#F4B41A] text-[#1F1A17] flex items-center justify-center">
+                  <BookOpen size={16} />
+                </div>
+                <span className="font-sans font-extrabold text-lg">EngliPro</span>
+              </div>
+              <p className="text-sm leading-relaxed text-emerald-100/75">
+                বাংলাদেশের শিক্ষার্থীদের জন্য ক্লাসিক সাহিত্য, ইংরেজি পত্রিকা ও Leitner ৫-বক্সে ({leitnerIntervalText} দিন) স্মার্ট ভোকাবুলারি শেখার আধুনিক প্ল্যাটফর্ম।
+              </p>
+            </div>
+
+            <div>
+              <h4 className="text-white font-bold text-sm mb-3.5">প্ল্যাটফর্ম</h4>
+              <ul className="space-y-2 text-sm">
+                <li>
+                  <Link to="/articles?category=story" className="hover:text-white transition-colors">
+                    আমার বইয়ের তাক
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/articles?category=newspaper" className="hover:text-white transition-colors">
+                    দৈনিক পত্রিকা
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/quiz" className="hover:text-white transition-colors">
+                    কুইজ ইঞ্জিন
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/daily-words?tab=review" className="hover:text-white transition-colors">
+                    লেইটনার শব্দ ভল্ট
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="text-white font-bold text-sm mb-3.5">প্রস্তুতি</h4>
+              <ul className="space-y-2 text-sm">
+                <li>
+                  <Link to="/ielts" className="hover:text-white transition-colors">
+                    IELTS Vocabulary
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/barrons-800" className="hover:text-white transition-colors">
+                    Barron&apos;s 800 শব্দ
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/articles" className="hover:text-white transition-colors">
+                    সব পাঠ ও লাইব্রেরি
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/revision" className="hover:text-white transition-colors">
+                    দৈনিক রিভিশন
+                  </Link>
+                </li>
+              </ul>
+            </div>
+
+            <div>
+              <h4 className="text-white font-bold text-sm mb-3.5">সহায়তা</h4>
+              <ul className="space-y-2 text-sm">
+                <li>
+                  <Link to="/progress" className="hover:text-white transition-colors">
+                    অগ্রগতি ও স্ট্রিক
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/words" className="hover:text-white transition-colors">
+                    সংরক্ষিত শব্দভাণ্ডার
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/more" className="hover:text-white transition-colors">
+                    দৈনিক লক্ষ্য ও সেটিংস
+                  </Link>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div className="pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-emerald-100/60">
+            <span>© ২০২৬ EngliPro · বাংলায় ইংরেজি শেখার আধুনিক সঙ্গী</span>
+            <span>স্বত্ব সংরক্ষিত</span>
+          </div>
         </div>
-        <Link
-          to="/articles"
-          className="press shrink-0 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-bold text-leaf transition-colors text-center"
-        >
-          সব পাঠ ও লাইব্রেরি →
-        </Link>
       </footer>
 
       <WordPopup
