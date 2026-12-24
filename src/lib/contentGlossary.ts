@@ -176,6 +176,7 @@ function chunkUnits(units: SentenceUnit[]): SentenceUnit[][] {
 async function requestGlossaryChunk(
   chunk: SentenceUnit[],
   accessToken: string,
+  signal?: AbortSignal,
 ): Promise<{ items: ApiGlossaryItem[]; status: number; error: string | null }> {
   const res = await fetch('/api/glossary', {
     method: 'POST',
@@ -186,6 +187,7 @@ async function requestGlossaryChunk(
     body: JSON.stringify({
       sentences: chunk.map(u => ({ i: u.i, text: u.text, targets: u.targets })),
     }),
+    signal,
   })
   const contentType = res.headers.get('content-type') || ''
   if (!contentType.includes('application/json')) {
@@ -236,7 +238,7 @@ export async function prewarmContentGlossary(
   contentKey: string,
   text: string,
   onProgress?: (processedSentences: number, totalSentences: number, savedRows: number) => void,
-  options?: { forceRefresh?: boolean; shouldAbort?: () => boolean },
+  options?: { forceRefresh?: boolean; shouldAbort?: () => boolean; signal?: AbortSignal },
 ): Promise<GlossaryPrewarmResult> {
   const result: GlossaryPrewarmResult = {
     totalSentences: 0,
@@ -271,21 +273,24 @@ export async function prewarmContentGlossary(
   if (units.length === 0) return result
 
   for (const chunk of chunkUnits(units)) {
-    if (options?.shouldAbort?.()) break
+    if (options?.shouldAbort?.() || options?.signal?.aborted) break
 
-    let response = await requestGlossaryChunk(chunk, accessToken).catch(() => ({
+    let response = await requestGlossaryChunk(chunk, accessToken, options?.signal).catch(() => ({
       items: [] as ApiGlossaryItem[],
       status: 0,
-      error: 'Network error',
+      error: options?.signal?.aborted ? 'Aborted' : 'Network error',
     }))
-    if (response.status === 429 && !options?.shouldAbort?.()) {
+    if (options?.shouldAbort?.() || options?.signal?.aborted) break
+    if (response.status === 429 && !options?.shouldAbort?.() && !options?.signal?.aborted) {
       await sleep(8000)
-      response = await requestGlossaryChunk(chunk, accessToken).catch(() => ({
+      if (options?.shouldAbort?.() || options?.signal?.aborted) break
+      response = await requestGlossaryChunk(chunk, accessToken, options?.signal).catch(() => ({
         items: [] as ApiGlossaryItem[],
         status: 0,
-        error: 'Network error',
+        error: options?.signal?.aborted ? 'Aborted' : 'Network error',
       }))
     }
+    if (options?.shouldAbort?.() || options?.signal?.aborted) break
 
     if (response.error) {
       result.failedChunks += 1

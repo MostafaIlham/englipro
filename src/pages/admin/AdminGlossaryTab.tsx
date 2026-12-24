@@ -10,7 +10,6 @@ import {
   Square,
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
-import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
 import {
   extractTextFromBookBlocks,
   prewarmContentGlossary,
@@ -46,10 +45,11 @@ export default function AdminGlossaryTab() {
   const [forceRefresh, setForceRefresh] = useState(false)
 
   const [runningKey, setRunningKey] = useState<string | null>(null)
+  const [stopping, setStopping] = useState(false)
   const [statusText, setStatusText] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [doneMsg, setDoneMsg] = useState<string | null>(null)
-  const abortRef = useRef(false)
+  const abortCtrlRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     let active = true
@@ -88,19 +88,23 @@ export default function AdminGlossaryTab() {
     void loadContent()
     return () => {
       active = false
-      abortRef.current = true
+      abortCtrlRef.current?.abort()
     }
   }, [])
+
+  const isAborted = () => Boolean(abortCtrlRef.current?.signal.aborted)
+
+  const handleStop = () => {
+    setStopping(true)
+    abortCtrlRef.current?.abort()
+  }
 
   const runGlossaryItem = async (
     contentKey: string,
     label: string,
     text: string,
   ): Promise<{ savedGlossary: number; savedDict: number; error: string | null }> => {
-    setStatusText(`${label}: ডিকশনারি চেক...`)
-    const dictRes = await prewarmArticleVocabulary(text)
-    if (abortRef.current) return { savedGlossary: 0, savedDict: dictRes.addedCount, error: null }
-
+    setStatusText(`${label}: গ্লসারি তৈরি হচ্ছে...`)
     const glossRes = await prewarmContentGlossary(
       contentKey,
       text,
@@ -109,23 +113,27 @@ export default function AdminGlossaryTab() {
           setStatusText(`${label}: বাক্য ${doneSent}/${totalSent} (${savedRows} শব্দ)`)
         }
       },
-      { forceRefresh, shouldAbort: () => abortRef.current },
+      {
+        forceRefresh,
+        shouldAbort: isAborted,
+        signal: abortCtrlRef.current?.signal,
+      },
     )
     return {
       savedGlossary: glossRes.savedRows,
-      savedDict: dictRes.addedCount,
-      error: glossRes.error,
+      savedDict: 0,
+      error: isAborted() ? null : glossRes.error,
     }
   }
 
   const handleRunBook = async (book: BookSummary) => {
     if (runningKey) return
-    abortRef.current = false
+    abortCtrlRef.current = new AbortController()
+    setStopping(false)
     setRunningKey(`book:${book.id}`)
     setErrorMsg(null)
     setDoneMsg(null)
     let totalSaved = 0
-    let totalDict = 0
     try {
       const { data: chapters, error } = await supabase
         .from('book_chapters')
@@ -136,7 +144,7 @@ export default function AdminGlossaryTab() {
       if (error) throw error
       const list = (chapters ?? []) as ChapterRow[]
       for (let i = 0; i < list.length; i++) {
-        if (abortRef.current) break
+        if (isAborted()) break
         const ch = list[i]
         const text = extractTextFromBookBlocks(
           ch.title,
@@ -149,28 +157,29 @@ export default function AdminGlossaryTab() {
           text,
         )
         totalSaved += res.savedGlossary
-        totalDict += res.savedDict
         if (res.error) {
           setErrorMsg(res.error)
           break
         }
       }
       setDoneMsg(
-        abortRef.current
+        isAborted()
           ? `থামানো হয়েছে — ${totalSaved}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`
-          : `"${book.title}" সম্পন্ন: +${totalSaved}টি গ্লসারি ও +${totalDict}টি ডিকশনারি শব্দ সেভ হয়েছে।`,
+          : `"${book.title}" সম্পন্ন: +${totalSaved}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`,
       )
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'গ্লসারি তৈরিতে ত্রুটি হয়েছে')
     } finally {
       setRunningKey(null)
+      setStopping(false)
       setStatusText(null)
     }
   }
 
   const handleRunArticle = async (article: ArticleSummary) => {
     if (runningKey) return
-    abortRef.current = false
+    abortCtrlRef.current = new AbortController()
+    setStopping(false)
     setRunningKey(`article:${article.id}`)
     setErrorMsg(null)
     setDoneMsg(null)
@@ -178,29 +187,30 @@ export default function AdminGlossaryTab() {
       const text = `${article.title}\n${article.body_md}`
       const res = await runGlossaryItem(`article:${article.id}`, article.title.slice(0, 36), text)
       if (res.error) setErrorMsg(res.error)
-      else {
-        setDoneMsg(
-          `"${article.title}" সম্পন্ন: +${res.savedGlossary}টি গ্লসারি ও +${res.savedDict}টি ডিকশনারি শব্দ।`,
-        )
+      else if (isAborted()) {
+        setDoneMsg(`থামানো হয়েছে — ${res.savedGlossary}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`)
+      } else {
+        setDoneMsg(`"${article.title}" সম্পন্ন: +${res.savedGlossary}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`)
       }
     } finally {
       setRunningKey(null)
+      setStopping(false)
       setStatusText(null)
     }
   }
 
   const handleRunAll = async () => {
     if (runningKey) return
-    abortRef.current = false
+    abortCtrlRef.current = new AbortController()
+    setStopping(false)
     setRunningKey('all')
     setErrorMsg(null)
     setDoneMsg(null)
     let totalSaved = 0
-    let totalDict = 0
 
     try {
       for (const book of books) {
-        if (abortRef.current) break
+        if (isAborted()) break
         const { data: chapters } = await supabase
           .from('book_chapters')
           .select('id, idx, title, published_blocks')
@@ -209,7 +219,7 @@ export default function AdminGlossaryTab() {
           .order('idx', { ascending: true })
         const list = (chapters ?? []) as ChapterRow[]
         for (let i = 0; i < list.length; i++) {
-          if (abortRef.current) break
+          if (isAborted()) break
           const ch = list[i]
           const text = extractTextFromBookBlocks(
             ch.title,
@@ -222,17 +232,16 @@ export default function AdminGlossaryTab() {
             text,
           )
           totalSaved += res.savedGlossary
-          totalDict += res.savedDict
           if (res.error) {
             setErrorMsg(res.error)
-            abortRef.current = true
+            abortCtrlRef.current?.abort()
             break
           }
         }
       }
 
       for (let i = 0; i < articles.length; i++) {
-        if (abortRef.current) break
+        if (isAborted()) break
         const art = articles[i]
         const res = await runGlossaryItem(
           `article:${art.id}`,
@@ -240,7 +249,6 @@ export default function AdminGlossaryTab() {
           `${art.title}\n${art.body_md}`,
         )
         totalSaved += res.savedGlossary
-        totalDict += res.savedDict
         if (res.error) {
           setErrorMsg(res.error)
           break
@@ -248,10 +256,13 @@ export default function AdminGlossaryTab() {
       }
 
       setDoneMsg(
-        `মোট +${totalSaved}টি কনটেক্সট গ্লসারি এন্ট্রি এবং +${totalDict}টি ডিকশনারি শব্দ সেভ হয়েছে।`,
+        isAborted()
+          ? `থামানো হয়েছে — মোট +${totalSaved}টি কনটেক্সট গ্লসারি এন্ট্রি সেভ হয়েছে।`
+          : `মোট +${totalSaved}টি কনটেক্সট গ্লসারি এন্ট্রি সেভ হয়েছে।`,
       )
     } finally {
       setRunningKey(null)
+      setStopping(false)
       setStatusText(null)
     }
   }
@@ -274,13 +285,12 @@ export default function AdminGlossaryTab() {
             {runningKey ? (
               <button
                 type="button"
-                onClick={() => {
-                  abortRef.current = true
-                }}
-                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1.5 press"
+                disabled={stopping}
+                onClick={handleStop}
+                className="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold inline-flex items-center gap-1.5 press disabled:opacity-60"
               >
                 <Square size={13} />
-                <span>থামান</span>
+                <span>{stopping ? 'থামানো হচ্ছে...' : 'থামান'}</span>
               </button>
             ) : (
               <button
