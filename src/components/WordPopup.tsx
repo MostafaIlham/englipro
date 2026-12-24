@@ -1623,9 +1623,19 @@ export default function WordPopup({
                 ) : (
                   <div className="mt-3 flex items-start justify-between gap-2 flex-wrap">
                     {hasValidBangla ? (
-                      <p className="font-sans font-semibold text-xl sm:text-[22px] leading-[1.6] text-brand-900">
-                        {wordData.bangla_meaning}
-                      </p>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-sans font-semibold text-xl sm:text-[22px] leading-[1.6] text-brand-900">
+                          {wordData.bangla_meaning}
+                        </p>
+                        {contextUpgraded &&
+                          otherSenses.length > 0 &&
+                          otherSenses[0] !== wordData.bangla_meaning && (
+                            <p className="mt-1 text-xs text-ink-3 font-medium">
+                              <span className="text-ink-2 font-semibold">মূল / সাধারণ অর্থ:</span>{' '}
+                              {otherSenses[0]}
+                            </p>
+                          )}
+                      </div>
                     ) : (
                       <p className="text-sm font-medium text-ink-3">
                         বাংলা অর্থ পাওয়া যায়নি (নিচে ইংরেজি সংজ্ঞা দেখুন)

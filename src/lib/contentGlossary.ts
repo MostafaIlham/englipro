@@ -53,14 +53,14 @@ export interface GlossaryPrewarmResult {
 
 /** Function words whose meaning rarely depends on context; they stay on the shared dictionary. */
 const GLOSSARY_SKIP_WORDS = new Set([
-  'a', 'an', 'the', 'and', 'or', 'but', 'nor', 'if', 'of', 'in', 'on', 'at', 'by', 'for',
+  'a', 'an', 'the', 'and', 'or', 'but', 'nor', 'if', 'of', 'in', 'on', 'at', 'for',
   'with', 'from', 'as', 'is', 'am', 'are', 'was', 'were', 'be', 'been', 'being', 'it', 'its',
   'he', 'him', 'his', 'she', 'her', 'hers', 'they', 'them', 'their', 'theirs', 'we', 'us',
   'our', 'ours', 'you', 'your', 'yours', 'i', 'me', 'my', 'mine', 'this', 'that', 'these',
   'those', 'there', 'here', 'has', 'have', 'had', 'do', 'does', 'did', 'not', 'no', 'so',
   'than', 'then', 'which', 'who', 'whom', 'whose', 'what', 'when', 'where', 'why', 'how',
   'will', 'would', 'shall', 'should', 'can', 'could', 'may', 'might', 'must', 'into', 'onto',
-  'up', 'down', 'out', 'off', 'over', 'about', 'very', 'just', 'also', 'too', 'to',
+  'up', 'down', 'out', 'off', 'very', 'just', 'also', 'too', 'to',
 ])
 
 const MAX_SENTENCES_PER_CHUNK = 8
