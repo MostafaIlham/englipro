@@ -310,6 +310,45 @@ export default function WordPopup({
       // ignore storage errors
     }
     try {
+      const { data: sessionData } = await supabase.auth.getSession()
+      const accessToken = sessionData.session?.access_token
+      if (accessToken) {
+        const ctxController = new AbortController()
+        const ctxTimer = setTimeout(() => ctxController.abort(), timeoutMs)
+        try {
+          const apiRes = await fetch('/api/translate', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({ word: cleanWord, sentence: contextSentence }),
+            signal: ctxController.signal,
+          })
+          const ct = apiRes.headers.get('content-type') || ''
+          if (apiRes.ok && ct.includes('application/json')) {
+            const ctxData = (await apiRes.json()) as Record<string, unknown>
+            const candidateBangla =
+              (typeof ctxData?.bangla_meaning_for_this_sentence === 'string' &&
+                ctxData.bangla_meaning_for_this_sentence) ||
+              (typeof ctxData?.bangla_meaning === 'string' && ctxData.bangla_meaning) ||
+              null
+            if (isValidBanglaMeaning(candidateBangla, cleanWord)) {
+              try {
+                sessionStorage.setItem(cacheKey, JSON.stringify(ctxData))
+              } catch {
+                // ignore storage errors
+              }
+              return ctxData
+            }
+          }
+        } catch {
+          // Fall through to Supabase Edge Function backup
+        } finally {
+          clearTimeout(ctxTimer)
+        }
+      }
+
       const invokePromise = supabase.functions.invoke('ai-import-article', {
         body: { mode: 'context_word', word: cleanWord, sentence: contextSentence },
       })
@@ -1624,6 +1663,14 @@ export default function WordPopup({
                   <div className="mt-3 flex items-start justify-between gap-2 flex-wrap">
                     {hasValidBangla ? (
                       <div className="min-w-0 flex-1">
+                        {contextUpgraded &&
+                          otherSenses.length > 0 &&
+                          otherSenses[0] !== wordData.bangla_meaning && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 mb-1 rounded-full bg-brand-50 text-brand text-[11px] font-semibold border border-brand/15">
+                              <Sparkles size={10} />
+                              <span>এই বাক্যে অর্থ</span>
+                            </span>
+                          )}
                         <p className="font-sans font-semibold text-xl sm:text-[22px] leading-[1.6] text-brand-900">
                           {wordData.bangla_meaning}
                         </p>

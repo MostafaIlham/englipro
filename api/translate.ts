@@ -168,11 +168,116 @@ function sendJson(res: ServerResponse, statusCode: number, body: Record<string, 
   res.end(JSON.stringify(body))
 }
 
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer)
+    total += buf.length
+    if (total > 8_000) throw new Error('Body too large')
+    chunks.push(buf)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8')
+  return raw ? JSON.parse(raw) : null
+}
+
+async function handleContextWordPost(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const geminiKey = process.env.GEMINI_API_KEY || ''
+  if (!geminiKey) {
+    sendJson(res, 503, { error: 'GEMINI_API_KEY not configured' }, 'no-store')
+    return
+  }
+  const authHeader = req.headers.authorization || ''
+  if (!/^Bearer\s+\S+$/.test(authHeader)) {
+    sendJson(res, 401, { error: 'Missing bearer token' }, 'no-store')
+    return
+  }
+
+  const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').replace(/\/$/, '')
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || ''
+  if (!supabaseUrl || !anonKey) {
+    sendJson(res, 500, { error: 'Supabase not configured' }, 'no-store')
+    return
+  }
+  const userRes = await fetchWithTimeout(
+    `${supabaseUrl}/auth/v1/user`,
+    { headers: { apikey: anonKey, Authorization: authHeader } },
+    3500,
+  ).catch(() => null)
+  if (!userRes?.ok) {
+    sendJson(res, 401, { error: 'Unauthorized' }, 'no-store')
+    return
+  }
+
+  let parsedBody: { word?: unknown; sentence?: unknown } | null = null
+  try {
+    parsedBody = (await readJsonBody(req)) as { word?: unknown; sentence?: unknown } | null
+  } catch {
+    parsedBody = null
+  }
+  const word = typeof parsedBody?.word === 'string' ? parsedBody.word.trim() : ''
+  const sentence = typeof parsedBody?.sentence === 'string' ? parsedBody.sentence.trim().slice(0, 600) : ''
+  if (!word || word.length > 60 || !sentence) {
+    sendJson(res, 400, { error: 'Missing word or sentence' }, 'no-store')
+    return
+  }
+
+  const ctxPrompt = `Analyze the English word "${word}" strictly as it is used in this exact sentence:
+"${sentence}"
+
+Rules:
+- "lemma": base dictionary headword (e.g. "contain" for "contained").
+- "form": the exact word form as tapped ("${word}").
+- "pos": part of speech in THIS sentence ("noun" | "verb" | "adjective" | "adverb" | "preposition" | "conjunction" | "pronoun" | "determiner").
+- "bangla_meaning_for_this_sentence": accurate, natural Bangla meaning for THIS sentence's specific sense ONLY (concise, e.g. for "Without, the night was cold" -> "বাইরে").
+- "bangla_other_senses": 1-3 other common Bangla meanings of the lemma (e.g. ["ছাড়া"] if different, empty array if none).
+- "english_definition": concise English definition for THIS sentence's sense.
+- "synonyms": max 3 common, exam-relevant English synonyms strictly for THIS sentence's sense.
+- "antonyms": max 2 clear English antonyms strictly for THIS sentence's sense ONLY if genuinely confident; otherwise [].
+- "collocations": array starting with the exact 2-4 word phrase from this sentence containing "${word}", followed by up to 2 real common collocations of the lemma.
+
+Return strictly valid JSON:
+{"lemma":"...","form":"...","pos":"...","bangla_meaning_for_this_sentence":"...","bangla_other_senses":["..."],"english_definition":"...","synonyms":["..."],"antonyms":["..."],"collocations":["..."]}`
+
+  for (const modelId of ['gemini-flash-latest', 'gemini-flash-lite-latest'] as const) {
+    try {
+      const gRes = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: ctxPrompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+          }),
+        },
+        12_000,
+      )
+      if (!gRes.ok) continue
+      const gJson = (await gRes.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      }
+      const txt = gJson?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || ''
+      if (!txt) continue
+      const parsed = JSON.parse(txt) as Record<string, unknown>
+      sendJson(res, 200, parsed, 'no-store')
+      return
+    } catch {
+      // Try next Gemini model
+    }
+  }
+  sendJson(res, 502, { error: 'Gemini busy' }, 'no-store')
+}
+
 /**
  * Serverless public translation fallback for guest lookups when the client's
  * browser IP hits MyMemory quota or MyMemory returns an untranslated token.
  */
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (req.method === 'POST') {
+    await handleContextWordPost(req, res)
+    return
+  }
   if (req.method !== 'GET') {
     sendJson(res, 405, { error: 'Method not allowed' }, 'no-store')
     return

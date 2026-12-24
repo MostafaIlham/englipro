@@ -1,6 +1,7 @@
 {
   "functions": {
-    "api/glossary.ts": { "maxDuration": 60 }
+    "api/glossary.ts": { "maxDuration": 60 },
+    "api/translate.ts": { "maxDuration": 30 }
   },
   "rewrites": [
     { "source": "/((?!api/).*)", "destination": "/index.html" }
