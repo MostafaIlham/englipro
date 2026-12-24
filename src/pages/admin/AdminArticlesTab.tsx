@@ -7,6 +7,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
+import { prewarmContentGlossary } from '../../lib/contentGlossary'
 import type { Article } from '../../types'
 
 interface LiveNewsArticle {
@@ -337,9 +338,13 @@ export default function AdminArticlesTab({
         )
       }
 
-      // 4. Auto-prewarm missing vocabulary words in the background when published
+      // 4. Auto-prewarm missing vocabulary words and context glossary when published
       if (isPublished && bodyMd.trim()) {
-        void prewarmArticleVocabulary(`${title.trim()}\n${bodyMd.trim()}`)
+        const fullText = `${title.trim()}\n${bodyMd.trim()}`
+        void prewarmArticleVocabulary(fullText)
+        if (artRow?.id) {
+          void prewarmContentGlossary(`article:${artRow.id}`, fullText)
+        }
       }
 
       setSaveMsg({

@@ -16,6 +16,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
+import { prewarmContentGlossary } from '../../lib/contentGlossary'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { WordOriginInput } from '../../lib/wordRevisionRpc'
 import {
@@ -691,18 +692,31 @@ export default function BookReaderPage() {
                         if (blk.keyTerms) textParts.push(...blk.keyTerms)
                       }
                     }
+                    const fullChapterText = textParts.join('\n')
                     const res = await prewarmArticleVocabulary(
-                      textParts.join('\n'),
+                      fullChapterText,
                       (done, total, added) => {
                         if (total > 0) setPrewarmStatus(`${done}/${total} (${added})`)
                       },
                     )
-                    setPrewarmStatus(
-                      res.totalMissing === 0
-                        ? 'সব শব্দ সেভ ✓'
-                        : `নতুন ${res.addedCount}টি সেভ ✓`,
+                    setPrewarmStatus('গ্লসারি তৈরি হচ্ছে...')
+                    const glossRes = await prewarmContentGlossary(
+                      `chapter:${activeChapterMeta.id}`,
+                      fullChapterText,
+                      (doneSent, totalSent, savedRows) => {
+                        if (totalSent > 0) {
+                          setPrewarmStatus(`গ্লসারি ${doneSent}/${totalSent} (${savedRows})`)
+                        }
+                      },
                     )
-                    setTimeout(() => setPrewarmStatus(null), 4000)
+                    if (glossRes.error && glossRes.savedRows === 0) {
+                      setPrewarmStatus(`শব্দ ${res.addedCount}, গ্লসারি: ${glossRes.error}`)
+                    } else if (res.totalMissing === 0 && glossRes.savedRows === 0) {
+                      setPrewarmStatus('সব শব্দ ও গ্লসারি সেভ ✓')
+                    } else {
+                      setPrewarmStatus(`+${res.addedCount} শব্দ, +${glossRes.savedRows} গ্লসারি ✓`)
+                    }
+                    setTimeout(() => setPrewarmStatus(null), 5000)
                   } catch {
                     setPrewarmStatus('প্রি-সেভ ব্যর্থ')
                     setTimeout(() => setPrewarmStatus(null), 3000)
@@ -998,6 +1012,7 @@ export default function BookReaderPage() {
         word={selectedWord}
         contextSentence={selectedSentence}
         matchedPhrase={selectedPhrase}
+        contentKey={activeChapterMeta ? `chapter:${activeChapterMeta.id}` : null}
         origin={
           book
             ? ({

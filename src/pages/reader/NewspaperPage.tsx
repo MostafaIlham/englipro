@@ -25,6 +25,7 @@ import { useAuth } from '../../context/AuthContext'
 import { cleanArticleText } from '../../lib/cleanArticleText'
 import { parseBookCallout } from '../../lib/bookCallouts'
 import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
+import { prewarmContentGlossary } from '../../lib/contentGlossary'
 import type { WordOriginInput, WordOriginType } from '../../lib/wordRevisionRpc'
 import {
   getArticleNotes,
@@ -994,20 +995,33 @@ export default function NewspaperPage() {
                   setPrewarmRunning(true)
                   setPrewarmStatus('শব্দ যাচাই হচ্ছে...')
                   try {
+                    const fullText = `${article.title}\n${article.body_md}`
                     const res = await prewarmArticleVocabulary(
-                      `${article.title}\n${article.body_md}`,
+                      fullText,
                       (done, total, added) => {
                         if (total > 0) {
                           setPrewarmStatus(`${done}/${total} (${added} সেভ)`)
                         }
                       },
                     )
-                    if (res.totalMissing === 0) {
-                      setPrewarmStatus('সব শব্দ আগে থেকেই সেভ ✓')
+                    setPrewarmStatus('কনটেক্সট গ্লসারি তৈরি হচ্ছে...')
+                    const glossRes = await prewarmContentGlossary(
+                      `article:${article.id}`,
+                      fullText,
+                      (doneSent, totalSent, savedRows) => {
+                        if (totalSent > 0) {
+                          setPrewarmStatus(`গ্লসারি ${doneSent}/${totalSent} (${savedRows})`)
+                        }
+                      },
+                    )
+                    if (glossRes.error && glossRes.savedRows === 0) {
+                      setPrewarmStatus(`শব্দ ${res.addedCount}, গ্লসারি ত্রুটি: ${glossRes.error}`)
+                    } else if (res.totalMissing === 0 && glossRes.savedRows === 0) {
+                      setPrewarmStatus('সব শব্দ ও গ্লসারি সেভ ✓')
                     } else {
-                      setPrewarmStatus(`নতুন ${res.addedCount}টি শব্দ সেভ ✓`)
+                      setPrewarmStatus(`নতুন ${res.addedCount} শব্দ + ${glossRes.savedRows} গ্লসারি ✓`)
                     }
-                    setTimeout(() => setPrewarmStatus(null), 4000)
+                    setTimeout(() => setPrewarmStatus(null), 5000)
                   } catch {
                     setPrewarmStatus('প্রি-সেভ ব্যর্থ')
                     setTimeout(() => setPrewarmStatus(null), 3000)
@@ -1599,6 +1613,7 @@ export default function NewspaperPage() {
         word={selectedWord}
         contextSentence={selectedSentence}
         matchedPhrase={selectedPhrase}
+        contentKey={article ? `article:${article.id}` : null}
         origin={
           article
             ? (() => {

@@ -27,6 +27,7 @@ import {
   shouldSkipLookupToken,
 } from '../lib/lemmatize'
 import { getWordStability } from '../lib/fsrsScheduler'
+import { lookupContentGlossary } from '../lib/contentGlossary'
 import {
   saveWordFromReading,
   unsaveWordFromReading,
@@ -51,6 +52,8 @@ interface WordPopupProps {
   word: string | null
   contextSentence?: string | null
   matchedPhrase?: PhraseEntry | null
+  /** 'article:<id>' or 'chapter:<id>' — enables the precomputed context glossary lookup */
+  contentKey?: string | null
   origin?: WordOriginInput | null
   sourceTitle?: string | null
   sourceType?: string | null
@@ -250,6 +253,7 @@ export default function WordPopup({
   word,
   contextSentence,
   matchedPhrase,
+  contentKey,
   origin,
   sourceTitle,
   sourceType,
@@ -471,6 +475,8 @@ export default function WordPopup({
       }
 
       // Non-blocking dynamic phrasal verb lookup if PHRASE_LEXICON did not tag it
+      // (skipped once the context glossary supplies an authoritative phrase)
+      let phraseLocked = false
       const dynPhraseText = !matchedPhrase
         ? detectDynamicPhrasalVerb(cleanWord, contextSentence)
         : null
@@ -481,13 +487,14 @@ export default function WordPopup({
               `https://api.mymemory.translated.net/get?q=${encodeURIComponent(dynPhraseText)}&langpair=en|bn&de=${encodeURIComponent(MYMEMORY_CONTACT_EMAIL)}`,
               3500,
             )
-            if (!phraseRes.ok || !isMounted) return
+            if (!phraseRes.ok || !isMounted || phraseLocked) return
             const phraseJson = (await phraseRes.json()) as MyMemoryResponsePayload
             const phraseBangla = extractMyMemoryBangla(phraseJson, dynPhraseText, dynPhraseText)
             if (
               phraseBangla &&
               !isLikelyEnglishTransliteration(phraseBangla, dynPhraseText) &&
-              isMounted
+              isMounted &&
+              !phraseLocked
             ) {
               setDynamicPhrase({
                 phrase: dynPhraseText,
@@ -527,6 +534,105 @@ export default function WordPopup({
       }
 
       try {
+        // -1. Precomputed context glossary for this article/chapter (meaning IN THIS sentence)
+        if (contentKey) {
+          try {
+            const glossCandidates = getLemmaCandidates(cleanWord)
+              .filter(c => /^[a-z][a-z'-]*$/.test(c))
+              .slice(0, 6)
+            const [gloss, dictLookup] = await Promise.all([
+              lookupContentGlossary(contentKey, cleanWord, contextSentence),
+              glossCandidates.length > 0
+                ? supabase
+                    .from('dictionary')
+                    .select('*')
+                    .or(
+                      `word.in.(${glossCandidates.join(',')}),word_root.in.(${glossCandidates.join(',')})`,
+                    )
+                    .limit(8)
+                : Promise.resolve({ data: null }),
+            ])
+
+            if (gloss && isValidBanglaMeaning(gloss.bangla_meaning, cleanWord)) {
+              const lemma = (gloss.lemma || cleanWord).toLowerCase()
+              const dictRows = ((dictLookup as { data: unknown }).data ?? []) as DictionaryWord[]
+              const baseRow =
+                dictRows.find(r => r.word.toLowerCase() === lemma) ??
+                dictRows.find(r => r.word.toLowerCase() === cleanWord) ??
+                dictRows.find(r => r.word_root?.toLowerCase() === lemma) ??
+                null
+              const englishDef = gloss.english_definition?.trim() || ''
+
+              const glossWord: DictionaryWord = baseRow
+                ? {
+                    ...baseRow,
+                    part_of_speech: gloss.part_of_speech || baseRow.part_of_speech,
+                    bangla_meaning: gloss.bangla_meaning,
+                    synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 4) : null,
+                    antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 4) : null,
+                    example_bn: englishDef ? `English: ${englishDef}` : baseRow.example_bn,
+                  }
+                : {
+                    id: `fallback-${lemma}`,
+                    word: lemma,
+                    word_root: lemma,
+                    phonetic: null,
+                    part_of_speech: gloss.part_of_speech || 'word',
+                    difficulty: 'bcs',
+                    bangla_meaning: gloss.bangla_meaning,
+                    synonyms: null,
+                    antonyms: null,
+                    example_en: null,
+                    example_bn: englishDef ? `English: ${englishDef}` : null,
+                    topic: 'general',
+                    created_at: new Date().toISOString(),
+                  }
+
+              if (isMounted) {
+                setTappedForm(cleanWord)
+                setWordData(glossWord)
+                setIsFallback(!baseRow)
+                setContextUpgraded(true)
+                if (
+                  baseRow?.bangla_meaning &&
+                  baseRow.bangla_meaning !== gloss.bangla_meaning &&
+                  isValidBanglaMeaning(baseRow.bangla_meaning, baseRow.word)
+                ) {
+                  setOtherSenses([baseRow.bangla_meaning])
+                }
+                if (!matchedPhrase && gloss.phrase && gloss.phrase_bangla) {
+                  phraseLocked = true
+                  setDynamicPhrase({
+                    phrase: gloss.phrase,
+                    tag: gloss.phrase.split(' ').length >= 2 && gloss.part_of_speech === 'verb'
+                      ? 'Phrasal Verb'
+                      : 'Collocation',
+                    bangla: gloss.phrase_bangla,
+                  })
+                }
+
+                if (user && baseRow) {
+                  const { data: savedRows } = await supabase
+                    .from('user_words')
+                    .select('is_saved, note')
+                    .eq('user_id', user.id)
+                    .eq('word_id', baseRow.id)
+                    .limit(1)
+                  const savedRow = savedRows?.[0]
+                  if (savedRow?.is_saved && isMounted) {
+                    setIsSaved(true)
+                    setGuessRevealed(true)
+                    if (savedRow.note) setNote(savedRow.note)
+                  }
+                }
+              }
+              return
+            }
+          } catch {
+            // Glossary unavailable (e.g. table not migrated yet) — continue with the normal lookup chain
+          }
+        }
+
         // 0. Check browser localStorage cache first (0 network calls on repeat taps)
         try {
           const rawCached = localStorage.getItem(localCacheKey)
