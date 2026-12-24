@@ -16,6 +16,7 @@ import {
   extractTextFromBookBlocks,
   prewarmContentGlossary,
 } from '../../lib/contentGlossary'
+import { runDictionaryCleanup } from '../../lib/dictionaryCleanup'
 import type { PublishedContentBlock } from '../../types/bookBlocks'
 
 interface ArticleSummary {
@@ -376,6 +377,43 @@ export default function AdminGlossaryTab() {
     }
   }
 
+  const handleDictionaryCleanup = async (mode: 'suspicious' | 'all') => {
+    if (runningKey) return
+    abortCtrlRef.current = new AbortController()
+    setStopping(false)
+    setRunningKey(`cleanup:${mode}`)
+    setErrorMsg(null)
+    setDoneMsg(null)
+    setStatusText('ডিকশনারি স্ক্যান হচ্ছে...')
+    try {
+      const res = await runDictionaryCleanup({
+        mode,
+        signal: abortCtrlRef.current.signal,
+        onProgress: p => {
+          if (p.flaggedRows === 0) {
+            setStatusText(`স্ক্যান হয়েছে ${p.scannedRows}টি শব্দ...`)
+          } else {
+            setStatusText(
+              `ডিকশনারি ক্লিনআপ: ${p.processedRows}/${p.flaggedRows} যাচাই · ${p.fixedRows}টি ঠিক হয়েছে`,
+            )
+          }
+        },
+      })
+      if (res.error) setErrorMsg(res.error)
+      else if (isAborted()) {
+        setDoneMsg(`থামানো হয়েছে — ${res.fixedRows}টি ডিকশনারি শব্দ ঠিক করা হয়েছে।`)
+      } else {
+        setDoneMsg(
+          `ডিকশনারি অডিট সম্পন্ন: ${res.scannedRows}টির মধ্যে ${res.flaggedRows}টি যাচাই হয়ে ${res.fixedRows}টি শব্দ ঠিক হয়েছে ✓`,
+        )
+      }
+    } finally {
+      setRunningKey(null)
+      setStopping(false)
+      setStatusText(null)
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="card-plain space-y-3">
@@ -425,6 +463,31 @@ export default function AdminGlossaryTab() {
           />
           <span>আগে সেভ করা বাক্যগুলোও নতুন Synonym/Antonym-সহ রিফ্রেশ করুন</span>
         </label>
+
+        <div className="pt-2 border-t border-[#EFECE4] flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-slate-600">
+            <span className="font-bold text-[#0B2A22]">ধাপ ৩ · পুরোনো ডিকশনারি ক্লিনআপ:</span>{' '}
+            ভুল অর্থ, ভুল POS বা অদ্ভুত synonym ঠিক করুন
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={Boolean(runningKey)}
+              onClick={() => void handleDictionaryCleanup('suspicious')}
+              className="px-3 py-1.5 rounded-lg bg-white border border-[#E8E3DA] hover:border-[#08543F] text-xs font-bold text-[#08543F] disabled:opacity-50 press"
+            >
+              সন্দেহজনক শব্দ ঠিক করুন
+            </button>
+            <button
+              type="button"
+              disabled={Boolean(runningKey)}
+              onClick={() => void handleDictionaryCleanup('all')}
+              className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 hover:border-amber-400 text-xs font-bold text-amber-900 disabled:opacity-50 press"
+            >
+              সব ডিকশনারি অডিট করুন
+            </button>
+          </div>
+        </div>
 
         {statusText && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-900 flex items-center gap-2">
