@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   FileText,
   Loader2,
   Play,
@@ -20,27 +22,57 @@ interface ArticleSummary {
   id: string
   title: string
   subtitle: string | null
+  source: string | null
   section: string | null
   body_md: string
 }
 
-interface BookSummary {
+interface BookRow {
   id: string
   title: string
   author: string | null
-  chapterCount: number
 }
 
-interface ChapterRow {
+interface StudioChapterRow {
   id: string
+  book_id: string
   idx: number
   title: string
   published_blocks: PublishedContentBlock[]
 }
 
+interface BookChapterItem {
+  id: string
+  contentKey: string
+  label: string
+  loadText: () => string
+}
+
+interface UnifiedBookGroup {
+  groupKey: string
+  title: string
+  subtitle: string | null
+  chapters: BookChapterItem[]
+}
+
+function extractChapterOrder(label: string): number {
+  const numMatch = label.match(/(?:chapter|part|ch\.?)\s*(\d+)/i) || label.match(/\b(\d+)\b/)
+  if (numMatch) return parseInt(numMatch[1], 10)
+  const romanMatch = label.match(/\b(X|IX|VIII|VII|VI|IV|V|III|II|I)\b/)
+  if (romanMatch) {
+    const map: Record<string, number> = {
+      I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9, X: 10,
+    }
+    return map[romanMatch[1]] ?? 999
+  }
+  return 999
+}
+
 export default function AdminGlossaryTab() {
-  const [articles, setArticles] = useState<ArticleSummary[]>([])
-  const [books, setBooks] = useState<BookSummary[]>([])
+  const [rawArticles, setRawArticles] = useState<ArticleSummary[]>([])
+  const [studioBooks, setStudioBooks] = useState<BookRow[]>([])
+  const [studioChapters, setStudioChapters] = useState<StudioChapterRow[]>([])
+  const [expandedBookKey, setExpandedBookKey] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [forceRefresh, setForceRefresh] = useState(false)
 
@@ -58,7 +90,7 @@ export default function AdminGlossaryTab() {
       const [artRes, bookRes, chapRes] = await Promise.all([
         supabase
           .from('articles')
-          .select('id, title, subtitle, section, body_md')
+          .select('id, title, subtitle, source, section, body_md')
           .eq('is_published', true)
           .order('published_at', { ascending: false }),
         supabase
@@ -68,21 +100,14 @@ export default function AdminGlossaryTab() {
           .order('created_at', { ascending: false }),
         supabase
           .from('book_chapters')
-          .select('id, book_id')
-          .not('published_at', 'is', null),
+          .select('id, book_id, idx, title, published_blocks')
+          .not('published_at', 'is', null)
+          .order('idx', { ascending: true }),
       ])
       if (!active) return
-      setArticles((artRes.data ?? []) as ArticleSummary[])
-      const counts = new Map<string, number>()
-      for (const ch of (chapRes.data ?? []) as Array<{ id: string; book_id: string }>) {
-        counts.set(ch.book_id, (counts.get(ch.book_id) ?? 0) + 1)
-      }
-      setBooks(
-        ((bookRes.data ?? []) as Array<{ id: string; title: string; author: string | null }>).map(b => ({
-          ...b,
-          chapterCount: counts.get(b.id) ?? 0,
-        })),
-      )
+      setRawArticles((artRes.data ?? []) as ArticleSummary[])
+      setStudioBooks((bookRes.data ?? []) as BookRow[])
+      setStudioChapters((chapRes.data ?? []) as StudioChapterRow[])
       setLoading(false)
     }
     void loadContent()
@@ -91,6 +116,83 @@ export default function AdminGlossaryTab() {
       abortCtrlRef.current?.abort()
     }
   }, [])
+
+  const { books, articles } = useMemo(() => {
+    const groupedMap = new Map<string, ArticleSummary[]>()
+    for (const art of rawArticles) {
+      if (art.source) {
+        const sec = (art.section || 'newspaper').toLowerCase()
+        const k = `${sec}::${art.source}`
+        const list = groupedMap.get(k) || []
+        list.push(art)
+        groupedMap.set(k, list)
+      }
+    }
+
+    const storyBookBuckets = new Map<string, { title: string; items: ArticleSummary[] }>()
+    const standaloneArticles: ArticleSummary[] = []
+
+    for (const art of rawArticles) {
+      const sec = (art.section || 'newspaper').toLowerCase()
+      const k = art.source ? `${sec}::${art.source}` : ''
+      const group = k ? groupedMap.get(k) || [art] : [art]
+      const isBook =
+        sec === 'story' ||
+        (Boolean(art.source) && group.length > 1 && group.every(c => c.title.startsWith(`${c.source} — `)))
+
+      if (isBook) {
+        const bookName = (art.source || art.title).trim()
+        const bucketKey = `story:${bookName.toLowerCase()}`
+        const bucket = storyBookBuckets.get(bucketKey) || { title: bookName, items: [] }
+        bucket.items.push(art)
+        storyBookBuckets.set(bucketKey, bucket)
+      } else {
+        standaloneArticles.push(art)
+      }
+    }
+
+    const unifiedBooks: UnifiedBookGroup[] = []
+
+    for (const b of studioBooks) {
+      const chs = studioChapters.filter(c => c.book_id === b.id)
+      unifiedBooks.push({
+        groupKey: `studio:${b.id}`,
+        title: b.title,
+        subtitle: b.author,
+        chapters: chs.map(ch => ({
+          id: ch.id,
+          contentKey: `chapter:${ch.id}`,
+          label: ch.title,
+          loadText: () =>
+            extractTextFromBookBlocks(
+              ch.title,
+              Array.isArray(ch.published_blocks) ? ch.published_blocks : [],
+            ),
+        })),
+      })
+    }
+
+    for (const [bucketKey, bucket] of storyBookBuckets.entries()) {
+      const sorted = [...bucket.items].sort((a, b) => {
+        const la = a.subtitle || a.title
+        const lb = b.subtitle || b.title
+        return extractChapterOrder(la) - extractChapterOrder(lb) || la.localeCompare(lb)
+      })
+      unifiedBooks.push({
+        groupKey: bucketKey,
+        title: bucket.title,
+        subtitle: null,
+        chapters: sorted.map(art => ({
+          id: art.id,
+          contentKey: `article:${art.id}`,
+          label: art.subtitle || art.title.replace(`${bucket.title} — `, '').trim() || art.title,
+          loadText: () => `${art.title}\n${art.body_md}`,
+        })),
+      })
+    }
+
+    return { books: unifiedBooks, articles: standaloneArticles }
+  }, [rawArticles, studioBooks, studioChapters])
 
   const isAborted = () => Boolean(abortCtrlRef.current?.signal.aborted)
 
@@ -103,7 +205,7 @@ export default function AdminGlossaryTab() {
     contentKey: string,
     label: string,
     text: string,
-  ): Promise<{ savedGlossary: number; savedDict: number; error: string | null }> => {
+  ): Promise<{ savedGlossary: number; error: string | null }> => {
     setStatusText(`${label}: গ্লসারি তৈরি হচ্ছে...`)
     const glossRes = await prewarmContentGlossary(
       contentKey,
@@ -121,39 +223,27 @@ export default function AdminGlossaryTab() {
     )
     return {
       savedGlossary: glossRes.savedRows,
-      savedDict: 0,
       error: isAborted() ? null : glossRes.error,
     }
   }
 
-  const handleRunBook = async (book: BookSummary) => {
+  const handleRunBook = async (book: UnifiedBookGroup) => {
     if (runningKey) return
     abortCtrlRef.current = new AbortController()
     setStopping(false)
-    setRunningKey(`book:${book.id}`)
+    setRunningKey(book.groupKey)
     setErrorMsg(null)
     setDoneMsg(null)
     let totalSaved = 0
     try {
-      const { data: chapters, error } = await supabase
-        .from('book_chapters')
-        .select('id, idx, title, published_blocks')
-        .eq('book_id', book.id)
-        .not('published_at', 'is', null)
-        .order('idx', { ascending: true })
-      if (error) throw error
-      const list = (chapters ?? []) as ChapterRow[]
-      for (let i = 0; i < list.length; i++) {
+      for (let i = 0; i < book.chapters.length; i++) {
         if (isAborted()) break
-        const ch = list[i]
-        const text = extractTextFromBookBlocks(
-          ch.title,
-          Array.isArray(ch.published_blocks) ? ch.published_blocks : [],
-        )
+        const ch = book.chapters[i]
+        const text = ch.loadText()
         if (!text.trim()) continue
         const res = await runGlossaryItem(
-          `chapter:${ch.id}`,
-          `${book.title} (${i + 1}/${list.length})`,
+          ch.contentKey,
+          `${book.title} (${i + 1}/${book.chapters.length})`,
           text,
         )
         totalSaved += res.savedGlossary
@@ -167,8 +257,29 @@ export default function AdminGlossaryTab() {
           ? `থামানো হয়েছে — ${totalSaved}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`
           : `"${book.title}" সম্পন্ন: +${totalSaved}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`,
       )
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'গ্লসারি তৈরিতে ত্রুটি হয়েছে')
+    } finally {
+      setRunningKey(null)
+      setStopping(false)
+      setStatusText(null)
+    }
+  }
+
+  const handleRunChapter = async (bookTitle: string, ch: BookChapterItem) => {
+    if (runningKey) return
+    abortCtrlRef.current = new AbortController()
+    setStopping(false)
+    setRunningKey(`ch:${ch.id}`)
+    setErrorMsg(null)
+    setDoneMsg(null)
+    try {
+      const text = ch.loadText()
+      const res = await runGlossaryItem(ch.contentKey, `${bookTitle} · ${ch.label}`, text)
+      if (res.error) setErrorMsg(res.error)
+      else if (isAborted()) {
+        setDoneMsg(`থামানো হয়েছে — ${res.savedGlossary}টি গ্লসারি এন্ট্রি সেভ হয়েছে।`)
+      } else {
+        setDoneMsg(`"${bookTitle} — ${ch.label}" সম্পন্ন: +${res.savedGlossary}টি গ্লসারি এন্ট্রি।`)
+      }
     } finally {
       setRunningKey(null)
       setStopping(false)
@@ -211,24 +322,14 @@ export default function AdminGlossaryTab() {
     try {
       for (const book of books) {
         if (isAborted()) break
-        const { data: chapters } = await supabase
-          .from('book_chapters')
-          .select('id, idx, title, published_blocks')
-          .eq('book_id', book.id)
-          .not('published_at', 'is', null)
-          .order('idx', { ascending: true })
-        const list = (chapters ?? []) as ChapterRow[]
-        for (let i = 0; i < list.length; i++) {
+        for (let i = 0; i < book.chapters.length; i++) {
           if (isAborted()) break
-          const ch = list[i]
-          const text = extractTextFromBookBlocks(
-            ch.title,
-            Array.isArray(ch.published_blocks) ? ch.published_blocks : [],
-          )
+          const ch = book.chapters[i]
+          const text = ch.loadText()
           if (!text.trim()) continue
           const res = await runGlossaryItem(
-            `chapter:${ch.id}`,
-            `${book.title} (${i + 1}/${list.length})`,
+            ch.contentKey,
+            `${book.title} (${i + 1}/${book.chapters.length})`,
             text,
           )
           totalSaved += res.savedGlossary
@@ -346,7 +447,7 @@ export default function AdminGlossaryTab() {
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {/* Books */}
+          {/* Books (grouped with expandable chapter list) */}
           <div className="card-plain space-y-2.5">
             <h3 className="text-sm font-bold text-[#0B2A22] flex items-center gap-1.5">
               <BookOpen size={15} className="text-[#08543F]" />
@@ -356,35 +457,80 @@ export default function AdminGlossaryTab() {
               <p className="text-xs text-slate-500">কোনো পাবলিশড বই নেই।</p>
             ) : (
               <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                {books.map(book => (
-                  <div
-                    key={book.id}
-                    className="p-2.5 rounded-xl border border-[#E8E3DA] bg-[#FCFBF8] flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[#0B2A22] truncate">{book.title}</p>
-                      <p className="text-[11px] text-slate-500">{book.chapterCount}টি অধ্যায়</p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={Boolean(runningKey)}
-                      onClick={() => void handleRunBook(book)}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-[#E8E3DA] hover:border-[#08543F] text-xs font-bold text-[#08543F] inline-flex items-center gap-1 shrink-0 disabled:opacity-50 press"
+                {books.map(book => {
+                  const isExpanded = expandedBookKey === book.groupKey
+                  return (
+                    <div
+                      key={book.groupKey}
+                      className="rounded-xl border border-[#E8E3DA] bg-[#FCFBF8] overflow-hidden"
                     >
-                      <RefreshCw size={12} />
-                      <span>চালান</span>
-                    </button>
-                  </div>
-                ))}
+                      <div className="p-2.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedBookKey(prev => (prev === book.groupKey ? null : book.groupKey))
+                          }
+                          className="min-w-0 flex-1 flex items-center gap-2 text-left"
+                        >
+                          {isExpanded ? (
+                            <ChevronDown size={15} className="text-[#08543F] shrink-0" />
+                          ) : (
+                            <ChevronRight size={15} className="text-slate-500 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#0B2A22] truncate">{book.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {book.chapters.length}টি অধ্যায় · ক্লিক করে দেখুন
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(runningKey) || book.chapters.length === 0}
+                          onClick={() => void handleRunBook(book)}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-[#E8E3DA] hover:border-[#08543F] text-xs font-bold text-[#08543F] inline-flex items-center gap-1 shrink-0 disabled:opacity-50 press"
+                        >
+                          <RefreshCw size={12} />
+                          <span>পুরো বই</span>
+                        </button>
+                      </div>
+
+                      {isExpanded && book.chapters.length > 0 && (
+                        <div className="border-t border-[#E8E3DA] bg-white/70 divide-y divide-[#EFECE4]">
+                          {book.chapters.map((ch, idx) => (
+                            <div
+                              key={ch.id}
+                              className="px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <span className="text-xs text-[#0B2A22] truncate">
+                                <span className="text-slate-400 mr-1.5">{idx + 1}.</span>
+                                {ch.label}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={Boolean(runningKey)}
+                                onClick={() => void handleRunChapter(book.title, ch)}
+                                className="px-2.5 py-1 rounded-md bg-white border border-[#E8E3DA] hover:border-[#08543F] text-[11px] font-bold text-[#08543F] inline-flex items-center gap-1 shrink-0 disabled:opacity-50 press"
+                              >
+                                <RefreshCw size={11} />
+                                <span>চালান</span>
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>
 
-          {/* Articles & Legacy Story Chapters */}
+          {/* Newspaper / Standalone Articles */}
           <div className="card-plain space-y-2.5">
             <h3 className="text-sm font-bold text-[#0B2A22] flex items-center gap-1.5">
               <FileText size={15} className="text-[#08543F]" />
-              <span>আর্টিকেল ও স্টোরি ({articles.length})</span>
+              <span>পত্রিকা ও আর্টিকেল ({articles.length})</span>
             </h3>
             {articles.length === 0 ? (
               <p className="text-xs text-slate-500">কোনো পাবলিশড আর্টিকেল নেই।</p>
