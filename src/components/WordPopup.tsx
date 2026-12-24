@@ -283,11 +283,16 @@ export default function WordPopup({
   const [contextUpgraded, setContextUpgraded] = useState(false)
   const [contextLoading, setContextLoading] = useState(false)
   const [contextError, setContextError] = useState<string | null>(null)
-  const [dynamicPhrase, setDynamicPhrase] = useState<PhraseEntry | null>(null)
+  const [dynamicPhrase, setDynamicPhrase] = useState<(PhraseEntry & { requiresVerb?: boolean }) | null>(null)
   const [dragY, setDragY] = useState(0)
   const [dragStartY, setDragStartY] = useState<number | null>(null)
 
-  const effectivePhrase = matchedPhrase || dynamicPhrase
+  const effectivePhrase =
+    matchedPhrase ||
+    (dynamicPhrase &&
+    (!dynamicPhrase.requiresVerb || wordData?.part_of_speech?.toLowerCase().includes('verb'))
+      ? dynamicPhrase
+      : null)
 
   // Save state
   const [isSaved, setIsSaved] = useState(false)
@@ -539,6 +544,7 @@ export default function WordPopup({
                 phrase: dynPhraseText,
                 tag: 'Phrasal Verb',
                 bangla: phraseBangla,
+                requiresVerb: true,
               })
             }
           } catch {
