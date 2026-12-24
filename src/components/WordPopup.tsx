@@ -598,7 +598,6 @@ export default function WordPopup({
               const baseRow =
                 dictRows.find(r => r.word.toLowerCase() === lemma) ??
                 dictRows.find(r => r.word.toLowerCase() === cleanWord) ??
-                dictRows.find(r => r.word_root?.toLowerCase() === lemma) ??
                 null
               const englishDef = gloss.english_definition?.trim() || ''
 
@@ -618,6 +617,8 @@ export default function WordPopup({
               const glossWord: DictionaryWord = baseRow
                 ? {
                     ...baseRow,
+                    word: lemma,
+                    word_root: lemma,
                     part_of_speech: gloss.part_of_speech || baseRow.part_of_speech,
                     bangla_meaning: gloss.bangla_meaning,
                     synonyms: glossSyns,

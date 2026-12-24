@@ -249,7 +249,10 @@ export default function AdminGlossaryTab() {
         totalSaved += res.savedGlossary
         if (res.error) {
           setErrorMsg(res.error)
-          break
+          if (/login|Admin|configured|Unauthorized/i.test(res.error)) {
+            abortCtrlRef.current?.abort()
+            break
+          }
         }
       }
       setDoneMsg(
@@ -335,8 +338,10 @@ export default function AdminGlossaryTab() {
           totalSaved += res.savedGlossary
           if (res.error) {
             setErrorMsg(res.error)
-            abortCtrlRef.current?.abort()
-            break
+            if (/login|Admin|configured|Unauthorized/i.test(res.error)) {
+              abortCtrlRef.current?.abort()
+              break
+            }
           }
         }
       }
@@ -352,7 +357,10 @@ export default function AdminGlossaryTab() {
         totalSaved += res.savedGlossary
         if (res.error) {
           setErrorMsg(res.error)
-          break
+          if (/login|Admin|configured|Unauthorized/i.test(res.error)) {
+            abortCtrlRef.current?.abort()
+            break
+          }
         }
       }
 

@@ -281,8 +281,8 @@ export async function prewarmContentGlossary(
       error: options?.signal?.aborted ? 'Aborted' : 'Network error',
     }))
     if (options?.shouldAbort?.() || options?.signal?.aborted) break
-    if (response.status === 429 && !options?.shouldAbort?.() && !options?.signal?.aborted) {
-      await sleep(8000)
+    if ((response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504 || (response.status === 0 && response.error !== 'Aborted')) && !options?.shouldAbort?.() && !options?.signal?.aborted) {
+      await sleep(response.status === 429 ? 8000 : 3500)
       if (options?.shouldAbort?.() || options?.signal?.aborted) break
       response = await requestGlossaryChunk(chunk, accessToken, options?.signal).catch(() => ({
         items: [] as ApiGlossaryItem[],
@@ -295,7 +295,7 @@ export async function prewarmContentGlossary(
     if (response.error) {
       result.failedChunks += 1
       result.error = response.error
-      if (response.status === 401 || response.status === 403 || response.status === 503 || response.status === 404) {
+      if (response.status === 401 || response.status === 403 || response.status === 404 || (response.status === 503 && /configured/i.test(response.error))) {
         break
       }
     } else {
