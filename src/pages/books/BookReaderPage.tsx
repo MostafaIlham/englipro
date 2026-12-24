@@ -16,7 +16,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../context/AuthContext'
 import { prewarmArticleVocabulary } from '../../lib/prewarmDictionary'
-import { prewarmContentGlossary } from '../../lib/contentGlossary'
+import { extractTextFromBookBlocks, prewarmContentGlossary } from '../../lib/contentGlossary'
 import type { PhraseEntry } from '../../lib/phraseTagger'
 import type { WordOriginInput } from '../../lib/wordRevisionRpc'
 import {
@@ -673,26 +673,10 @@ export default function BookReaderPage() {
                   setPrewarmRunning(true)
                   setPrewarmStatus('শব্দ যাচাই...')
                   try {
-                    const textParts: string[] = [activeChapterMeta.title]
-                    for (const blk of activeBlocks) {
-                      if (blk.type === 'heading' || blk.type === 'paragraph' || blk.type === 'quote') {
-                        textParts.push(blk.text)
-                      } else if (blk.type === 'list') {
-                        textParts.push(...blk.items)
-                      } else if (blk.type === 'box') {
-                        if (blk.title) textParts.push(blk.title)
-                        textParts.push(...blk.paragraphs)
-                      } else if (blk.type === 'figure' && blk.caption) {
-                        textParts.push(blk.caption)
-                      } else if (blk.type === 'table') {
-                        if (blk.header) textParts.push(...blk.header)
-                        for (const row of blk.rows) textParts.push(...row)
-                      } else if (blk.type === 'visual') {
-                        if (blk.caption) textParts.push(blk.caption)
-                        if (blk.keyTerms) textParts.push(...blk.keyTerms)
-                      }
-                    }
-                    const fullChapterText = textParts.join('\n')
+                    const fullChapterText = extractTextFromBookBlocks(
+                      activeChapterMeta.title,
+                      activeBlocks,
+                    )
                     const res = await prewarmArticleVocabulary(
                       fullChapterText,
                       (done, total, added) => {

@@ -602,13 +602,26 @@ export default function WordPopup({
                 null
               const englishDef = gloss.english_definition?.trim() || ''
 
+              const glossSyns =
+                gloss.synonyms && gloss.synonyms.length > 0
+                  ? gloss.synonyms.slice(0, 3)
+                  : baseRow?.synonyms
+                    ? baseRow.synonyms.slice(0, 4)
+                    : null
+              const glossAnts =
+                gloss.antonyms && gloss.antonyms.length > 0
+                  ? gloss.antonyms.slice(0, 2)
+                  : baseRow?.antonyms
+                    ? baseRow.antonyms.slice(0, 4)
+                    : null
+
               const glossWord: DictionaryWord = baseRow
                 ? {
                     ...baseRow,
                     part_of_speech: gloss.part_of_speech || baseRow.part_of_speech,
                     bangla_meaning: gloss.bangla_meaning,
-                    synonyms: baseRow.synonyms ? baseRow.synonyms.slice(0, 4) : null,
-                    antonyms: baseRow.antonyms ? baseRow.antonyms.slice(0, 4) : null,
+                    synonyms: glossSyns,
+                    antonyms: glossAnts,
                     example_bn: englishDef ? `English: ${englishDef}` : baseRow.example_bn,
                   }
                 : {
@@ -619,8 +632,8 @@ export default function WordPopup({
                     part_of_speech: gloss.part_of_speech || 'word',
                     difficulty: 'bcs',
                     bangla_meaning: gloss.bangla_meaning,
-                    synonyms: null,
-                    antonyms: null,
+                    synonyms: glossSyns,
+                    antonyms: glossAnts,
                     example_en: null,
                     example_bn: englishDef ? `English: ${englishDef}` : null,
                     topic: 'general',
@@ -632,12 +645,19 @@ export default function WordPopup({
                 setWordData(glossWord)
                 setIsFallback(!baseRow)
                 setContextUpgraded(true)
-                if (
-                  baseRow?.bangla_meaning &&
-                  baseRow.bangla_meaning !== gloss.bangla_meaning &&
-                  isValidBanglaMeaning(baseRow.bangla_meaning, baseRow.word)
-                ) {
-                  setOtherSenses([baseRow.bangla_meaning])
+                const altSenses: string[] = []
+                for (const cand of [gloss.general_bangla, baseRow?.bangla_meaning]) {
+                  if (
+                    cand &&
+                    cand.trim() !== gloss.bangla_meaning.trim() &&
+                    isValidBanglaMeaning(cand, lemma) &&
+                    !altSenses.includes(cand.trim())
+                  ) {
+                    altSenses.push(cand.trim())
+                  }
+                }
+                if (altSenses.length > 0) {
+                  setOtherSenses(altSenses)
                 }
                 if (!matchedPhrase && gloss.phrase && gloss.phrase_bangla) {
                   phraseLocked = true

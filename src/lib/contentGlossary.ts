@@ -5,6 +5,7 @@ import {
   isValidBanglaMeaning,
   normalizeWordToken,
 } from './lemmatize'
+import type { PublishedContentBlock } from '../types/bookBlocks'
 
 /**
  * Context-aware reading glossary: one Bangla meaning per (content, word, sentence).
@@ -20,7 +21,10 @@ export interface ContentGlossaryRow {
   sentence: string
   part_of_speech: string | null
   bangla_meaning: string
+  general_bangla: string | null
   english_definition: string | null
+  synonyms: string[] | null
+  antonyms: string[] | null
   phrase: string | null
   phrase_bangla: string | null
 }
@@ -38,7 +42,10 @@ interface ApiGlossaryItem {
   l: string
   p: string | null
   b: string
+  gb: string | null
   d: string | null
+  syn: string[] | null
+  ant: string[] | null
   ph: string | null
   pb: string | null
 }
@@ -193,15 +200,43 @@ async function requestGlossaryChunk(
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
+/** Extracts readable English text from compiled Book Studio blocks for glossary pre-warming. */
+export function extractTextFromBookBlocks(
+  chapterTitle: string,
+  blocks: PublishedContentBlock[],
+): string {
+  const parts: string[] = chapterTitle ? [chapterTitle] : []
+  for (const blk of blocks) {
+    if (blk.type === 'heading' || blk.type === 'paragraph' || blk.type === 'quote') {
+      parts.push(blk.text)
+    } else if (blk.type === 'list') {
+      parts.push(...blk.items)
+    } else if (blk.type === 'box') {
+      if (blk.title) parts.push(blk.title)
+      parts.push(...blk.paragraphs)
+    } else if (blk.type === 'figure' && blk.caption) {
+      parts.push(blk.caption)
+    } else if (blk.type === 'table') {
+      if (blk.header) parts.push(...blk.header)
+      for (const row of blk.rows) parts.push(...row)
+    } else if (blk.type === 'visual') {
+      if (blk.caption) parts.push(blk.caption)
+      if (blk.keyTerms) parts.push(...blk.keyTerms)
+    }
+  }
+  return parts.join('\n')
+}
+
 /**
  * Admin-only: generates the context glossary for one article/chapter via /api/glossary
  * (Gemini) and stores it in public.content_glossary. Already-processed sentences are
- * skipped, so the call is safe to re-run after a partial failure.
+ * skipped unless `options.forceRefresh` is true.
  */
 export async function prewarmContentGlossary(
   contentKey: string,
   text: string,
   onProgress?: (processedSentences: number, totalSentences: number, savedRows: number) => void,
+  options?: { forceRefresh?: boolean; shouldAbort?: () => boolean },
 ): Promise<GlossaryPrewarmResult> {
   const result: GlossaryPrewarmResult = {
     totalSentences: 0,
@@ -219,26 +254,31 @@ export async function prewarmContentGlossary(
   }
 
   const allUnits = buildSentenceUnits(text)
-  const { data: existing } = await supabase
-    .from('content_glossary')
-    .select('sentence_key')
-    .eq('content_key', contentKey)
-    .limit(5000)
-  const doneKeys = new Set(
-    ((existing ?? []) as Array<{ sentence_key: string }>).map(r => r.sentence_key),
-  )
+  let doneKeys = new Set<string>()
+  if (!options?.forceRefresh) {
+    const { data: existing } = await supabase
+      .from('content_glossary')
+      .select('sentence_key')
+      .eq('content_key', contentKey)
+      .limit(5000)
+    doneKeys = new Set(
+      ((existing ?? []) as Array<{ sentence_key: string }>).map(r => r.sentence_key),
+    )
+  }
   const units = allUnits.filter(u => !doneKeys.has(u.key))
   result.totalSentences = units.length
   onProgress?.(0, units.length, 0)
   if (units.length === 0) return result
 
   for (const chunk of chunkUnits(units)) {
+    if (options?.shouldAbort?.()) break
+
     let response = await requestGlossaryChunk(chunk, accessToken).catch(() => ({
       items: [] as ApiGlossaryItem[],
       status: 0,
       error: 'Network error',
     }))
-    if (response.status === 429) {
+    if (response.status === 429 && !options?.shouldAbort?.()) {
       await sleep(8000)
       response = await requestGlossaryChunk(chunk, accessToken).catch(() => ({
         items: [] as ApiGlossaryItem[],
@@ -250,7 +290,6 @@ export async function prewarmContentGlossary(
     if (response.error) {
       result.failedChunks += 1
       result.error = response.error
-      // Configuration / permission problems will not fix themselves on the next chunk
       if (response.status === 401 || response.status === 403 || response.status === 503 || response.status === 404) {
         break
       }
@@ -261,6 +300,10 @@ export async function prewarmContentGlossary(
         const unit = byIndex.get(item.s)
         if (!unit || !isValidBanglaMeaning(item.b, item.w)) continue
         if (isLikelyEnglishTransliteration(item.b, item.w)) continue
+        const gb =
+          item.gb && isValidBanglaMeaning(item.gb, item.w) && item.gb.trim() !== item.b.trim()
+            ? item.gb.trim()
+            : null
         rows.push({
           content_key: contentKey,
           word: item.w,
@@ -269,7 +312,10 @@ export async function prewarmContentGlossary(
           sentence: unit.text,
           part_of_speech: item.p,
           bangla_meaning: item.b,
+          general_bangla: gb,
           english_definition: item.d,
+          synonyms: Array.isArray(item.syn) && item.syn.length > 0 ? item.syn.slice(0, 3) : null,
+          antonyms: Array.isArray(item.ant) && item.ant.length > 0 ? item.ant.slice(0, 2) : null,
           phrase: item.ph,
           phrase_bangla: item.pb,
         })
@@ -289,7 +335,6 @@ export async function prewarmContentGlossary(
 
     result.processedSentences += chunk.length
     onProgress?.(result.processedSentences, result.totalSentences, result.savedRows)
-    // Stay well under Gemini free-tier requests-per-minute
     await sleep(1500)
   }
 
@@ -308,7 +353,7 @@ export async function lookupContentGlossary(
   const { data, error } = await supabase
     .from('content_glossary')
     .select(
-      'content_key, word, lemma, sentence_key, sentence, part_of_speech, bangla_meaning, english_definition, phrase, phrase_bangla',
+      'content_key, word, lemma, sentence_key, sentence, part_of_speech, bangla_meaning, general_bangla, english_definition, synonyms, antonyms, phrase, phrase_bangla',
     )
     .eq('content_key', contentKey)
     .eq('word', word)

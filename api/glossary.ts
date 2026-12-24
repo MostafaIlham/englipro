@@ -25,7 +25,10 @@ interface RawGlossaryItem {
   l?: unknown
   p?: unknown
   b?: unknown
+  gb?: unknown
   d?: unknown
+  syn?: unknown
+  ant?: unknown
   ph?: unknown
   pb?: unknown
 }
@@ -36,7 +39,10 @@ interface GlossaryItem {
   l: string
   p: string | null
   b: string
+  gb: string | null
   d: string | null
+  syn: string[] | null
+  ant: string[] | null
   ph: string | null
   pb: string | null
 }
@@ -135,10 +141,13 @@ Rules:
 - "l": its dictionary lemma, lowercase (e.g. "clamps" -> "clamp", "betokened" -> "betoken").
 - "p": part of speech in this sentence: noun | verb | adjective | adverb | preposition | conjunction | pronoun | determiner | interjection.
 - "b": natural, concise Bangla meaning for THIS sentence's sense only (1-4 words; at most two options separated by ", "). Prefer the figurative/idiomatic sense when the sentence uses it (e.g. "a flood of videos" -> "ঢল", "frivolous remark" -> "হালকা, চপল", "grave voice" -> "গম্ভীর"). Never write English sounds in Bangla script (no transliteration like "ক্ল্যাম্প") unless the word is a proper noun or a loanword normally used in Bangla.
+- "gb": general/primary Bangla meaning of the lemma ONLY when "b" is a context-specific or figurative sense that differs from its usual meaning (e.g. for "Without, the night was cold": b="বাইরে", gb="ছাড়া"; for "flood of": b="ঢল", gb="বন্যা"). Omit "gb" when "b" is already the usual meaning.
 - "d": short English definition of this sense (max 12 words).
+- "syn": array of 1-3 common, learner-friendly English synonyms strictly matching THIS sentence's sense and POS (use [] for function words like prepositions/pronouns/conjunctions if none fit cleanly).
+- "ant": array of 0-2 clear English antonyms strictly matching THIS sentence's sense (empty array [] if no clear opposite).
 - If the target is part of a phrasal verb, idiom or fixed collocation IN THIS SENTENCE (e.g. "clamp down on", "break into" money, "a flood of", "head out"), also add "ph": the base form of the whole phrase (lowercase, lemmatized verb) and "pb": the Bangla meaning of the whole phrase in this sentence. Otherwise omit "ph" and "pb".
 
-Return strictly valid JSON: {"items":[{"s":1,"w":"...","l":"...","p":"...","b":"...","d":"...","ph":"...","pb":"..."}]}
+Return strictly valid JSON: {"items":[{"s":1,"w":"...","l":"...","p":"...","b":"...","gb":"...","d":"...","syn":["..."],"ant":["..."],"ph":"...","pb":"..."}]}
 
 Sentences:
 ${lines}`
@@ -164,14 +173,27 @@ function normalizeItems(raw: unknown, sentences: SentenceInput[]): GlossaryItem[
       ? entry.l.trim().toLowerCase()
       : w
     const p = typeof entry.p === 'string' && entry.p.trim() ? entry.p.trim().toLowerCase().slice(0, 20) : null
+    const gbRaw = typeof entry.gb === 'string' ? entry.gb.trim() : ''
+    const gb = gbRaw && gbRaw !== b && /[\u0980-\u09FF]/.test(gbRaw) ? gbRaw.slice(0, 80) : null
     const d = typeof entry.d === 'string' && entry.d.trim() ? entry.d.trim().slice(0, 160) : null
+    const cleanWordList = (val: unknown, max: number): string[] | null => {
+      if (!Array.isArray(val)) return null
+      const cleaned = val
+        .filter((x): x is string => typeof x === 'string')
+        .map(x => x.trim().toLowerCase())
+        .filter(x => /^[a-z][a-z' -]{1,32}$/.test(x) && x !== w && x !== l)
+      const unique = Array.from(new Set(cleaned)).slice(0, max)
+      return unique.length > 0 ? unique : null
+    }
+    const syn = cleanWordList(entry.syn, 3)
+    const ant = cleanWordList(entry.ant, 2)
     const ph = typeof entry.ph === 'string' && /^[a-z][a-z' -]{2,40}$/.test(entry.ph.trim().toLowerCase())
       ? entry.ph.trim().toLowerCase()
       : null
     const pbRaw = typeof entry.pb === 'string' ? entry.pb.trim() : ''
     const pb = ph && pbRaw && /[\u0980-\u09FF]/.test(pbRaw) ? pbRaw.slice(0, 80) : null
 
-    out.push({ s, w, l, p, b: b.slice(0, 80), d, ph: pb ? ph : null, pb })
+    out.push({ s, w, l, p, b: b.slice(0, 80), gb, d, syn, ant, ph: pb ? ph : null, pb })
   }
   return out
 }

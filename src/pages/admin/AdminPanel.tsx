@@ -11,8 +11,9 @@ import Logo from '../../components/Logo'
 import AdminArticlesTab from './AdminArticlesTab'
 import AdminBookTab from './AdminBookTab'
 import AdminBookStudioTab from './AdminBookStudioTab'
+import AdminGlossaryTab from './AdminGlossaryTab'
 
-type AdminTab = 'csv' | 'wotd' | 'articles' | 'books' | 'book-studio'
+type AdminTab = 'csv' | 'wotd' | 'articles' | 'books' | 'book-studio' | 'glossary'
 
 interface ParsedCsvWord {
   word: string
@@ -323,7 +324,7 @@ export default function AdminPanel() {
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 sm:grid-cols-5 gap-1 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
+      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1 bg-white p-1.5 rounded-2xl border border-[#E8E3DA] shadow-sm text-xs font-bold">
         <button
           onClick={() => setActiveTab('articles')}
           className={`py-2.5 px-1.5 rounded-xl flex items-center justify-center gap-1 transition-all ${
@@ -369,6 +370,15 @@ export default function AdminPanel() {
           <Sparkles size={14} />
           <span>WOTD</span>
         </button>
+        <button
+          onClick={() => setActiveTab('glossary')}
+          className={`py-2.5 px-2 rounded-xl flex items-center justify-center gap-1 transition-all whitespace-nowrap ${
+            activeTab === 'glossary' ? 'bg-[#08543F] text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50'
+          }`}
+        >
+          <Sparkles size={14} />
+          <span>Glossary</span>
+        </button>
       </div>
 
       {/* ── TAB 0: Articles & AI Importer ──────────────────────────────── */}
@@ -379,6 +389,9 @@ export default function AdminPanel() {
 
       {/* ── TAB 0C: Book Studio OCR Pipeline ───────────────────────────── */}
       {activeTab === 'book-studio' && <AdminBookStudioTab />}
+
+      {/* ── TAB 0D: Batch Context Glossary Generator ───────────────────── */}
+      {activeTab === 'glossary' && <AdminGlossaryTab />}
 
       {/* ── TAB 1: CSV Import ──────────────────────────────────────────── */}
       {activeTab === 'csv' && (
